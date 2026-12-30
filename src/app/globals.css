@@ -114,3 +114,41 @@
     display: none;
   }
 }
+
+/* The editor on larger screens. */
+@utility studio-grid {
+  display: grid;
+  height: 100dvh;
+  grid-template:
+    'top top top' 48px
+    'media preview inspector' minmax(0, 1fr)
+    'tools tools tools' 48px
+    'timeline timeline timeline' clamp(200px, 36dvh, 420px) / clamp(216px, 21vw, 300px) minmax(0, 1fr) clamp(224px, 21vw, 300px);
+}
+
+/* The editor on phones: one column, or preview and timeline side by side when the phone is turned. */
+@utility studio-grid-compact {
+  position: relative;
+  display: grid;
+  height: 100dvh;
+  grid-template:
+    'top' 48px
+    'preview' minmax(0, 1fr)
+    'timeline' clamp(168px, 34dvh, 320px)
+    'tools' auto / minmax(0, 1fr);
+
+  @media (max-height: 499px) and (min-width: 560px) {
+    grid-template:
+      'top top' 44px
+      'preview timeline' minmax(0, 1fr)
+      'tools tools' auto / 42% minmax(0, 1fr);
+  }
+}
+
+/* Absolute, so that its content cannot push the preview away. */
+@utility studio-sheet {
+  position: absolute;
+  inset: 0;
+  grid-row: timeline-start / tools-end;
+  grid-column: timeline-start / timeline-end;
+}

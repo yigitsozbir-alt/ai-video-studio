@@ -52,6 +52,9 @@ async function request<T>(method: string, path: string, json?: unknown, init?: R
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }
 
+/** Browsers refuse larger bodies on requests that outlive the page. */
+const KEEPALIVE_BYTES = 60_000;
+
 export const api = {
   async listProjects() {
     return (await request<{ projects: ProjectSummary[] }>('GET', '/projects')).projects;
@@ -62,8 +65,11 @@ export const api = {
   openProject(projectId: string) {
     return request<{ project: StoredProject; assets: Asset[] }>('GET', `/projects/${projectId}`);
   },
+  /** With `keepalive` the request outlives the page, if it is small enough. */
   saveProject(projectId: string, document: ProjectDocument, baseRevision: number, keepalive = false) {
-    return request<{ revision: number }>('PUT', `/projects/${projectId}`, { document, baseRevision }, { keepalive });
+    const body = { document, baseRevision };
+    const fits = keepalive && new Blob([JSON.stringify(body)]).size < KEEPALIVE_BYTES;
+    return request<{ revision: number }>('PUT', `/projects/${projectId}`, body, { keepalive: fits });
   },
   deleteProject(projectId: string) {
     return request<void>('DELETE', `/projects/${projectId}`);

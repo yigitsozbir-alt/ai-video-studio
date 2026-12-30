@@ -14,6 +14,11 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   allowedDevOrigins: localAddresses,
+  // The badge would cover the toolbar on phones. Errors are still shown.
+  devIndicators: false,
+  // Keeps `next dev` from writing instructions for coding agents into the project.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
 };
 
 export default nextConfig;
