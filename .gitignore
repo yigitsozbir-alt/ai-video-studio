@@ -1,0 +1,22 @@
+node_modules/
+.next/
+.remotion/
+next-env.d.ts
+*.tsbuildinfo
+
+# Yüklenen medya, projeler ve dışa aktarımlar
+/data/
+
+# Test çıktıları
+/test-results/
+/playwright-report/
+/blob-report/
+/coverage/
+/.tmp/
+
+.env
+.env.*
+!.env.example
+
+.DS_Store
+*.log
