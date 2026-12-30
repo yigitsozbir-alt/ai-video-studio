@@ -4,7 +4,7 @@ import * as projectsRoute from '../../src/app/api/projects/route.ts';
 import * as uploadRoute from '../../src/app/api/uploads/[uploadId]/route.ts';
 import * as uploadsRoute from '../../src/app/api/uploads/route.ts';
 import type { Asset } from '../../src/core/asset.ts';
-import type { StoredProject } from '../../src/server/projects.ts';
+import type { StoredProject } from '../../src/core/project.ts';
 import type { UploadState } from '../../src/server/uploads.ts';
 
 /** Calls route handlers the way Next.js does, without a running server. */

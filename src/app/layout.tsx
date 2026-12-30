@@ -1,21 +1,25 @@
 import type { Metadata, Viewport } from 'next';
+import type { ReactNode } from 'react';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'AI Video Studio',
-  description: 'Tarayıcıda çalışan video editörü',
+  title: { default: 'AI Video Studio', template: '%s · AI Video Studio' },
+  description: 'Tarayıcıda video kesin, ses ekleyin ve MP4 olarak dışa aktarın',
+  applicationName: 'AI Video Studio',
+  appleWebApp: { capable: true, title: 'Video Studio', statusBarStyle: 'black' },
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
+  themeColor: '#0f0f10',
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="tr">
-      <body>{children}</body>
+      <body className="font-sans antialiased">{children}</body>
     </html>
   );
 }

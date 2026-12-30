@@ -15,6 +15,7 @@ import { listDirectory } from './files.ts';
  *
  *   preview.mp4 / preview.webp  light picture for the editor, without sound
  *   audio.m4a                   the sound, used in the preview and in the export
+ *   cover.jpg                   one larger picture for lists
  *   strip.jpg                   thumbnails for the timeline
  *   peaks.bin                   waveform, one byte per peak
  *
@@ -103,6 +104,7 @@ async function prepareImage(input: string, directory: string, metadata: Metadata
     await Promise.all([
       fitted(3840).webp({ quality: 92 }).toFile(path.join(directory, 'render.webp')),
       fitted(1600).webp({ quality: 85 }).toFile(path.join(directory, 'preview.webp')),
+      makeCover(input, directory),
       sharp(input)
         .autoOrient()
         .resize(strip.width, strip.height, { fit: 'cover' })
@@ -169,6 +171,17 @@ async function prepareWith(
   const duration = Number(result.streams[0]?.duration ?? result.format.duration);
   if (!Number.isFinite(duration) || duration <= 0) throw unreadable();
 
+  if (picture) {
+    const still = file('still.png');
+    // One second in, because many videos open on black. Short ones use the first frame.
+    const at = duration > 2 ? 1 : 0;
+    await ffmpeg(tools, file('preview.mp4'), ['-frames:v', '1', '-f', 'image2', '-update', '1', still], {
+      signal,
+      inputOptions: ['-ss', String(at)],
+    });
+    await makeCover(still, directory);
+    await rm(still, { force: true });
+  }
   const strip = picture ? await makeStrip(tools, directory, picture, duration, signal) : null;
   onProgress(0.96);
   if (audio) await makePeaks(tools, file('audio.m4a'), file('peaks.bin'), signal);
@@ -285,6 +298,15 @@ function videoOutput(stream: ProbeStream, picture: Picture, purpose: 'preview' |
 
 function stripCell(width: number, height: number): { width: number; height: number } {
   return { width: clamp(Math.round((STRIP_HEIGHT * width) / height), 24, 320), height: STRIP_HEIGHT };
+}
+
+async function makeCover(picture: string, directory: string): Promise<void> {
+  await sharp(picture)
+    .autoOrient()
+    .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true })
+    .flatten({ background: '#1c1c1f' })
+    .jpeg({ quality: 80 })
+    .toFile(path.join(directory, 'cover.jpg'));
 }
 
 async function makeStrip(

@@ -20,10 +20,12 @@
     "check": "npm run lint && npm run typecheck && npm run test"
   },
   "dependencies": {
+    "@fontsource-variable/ibm-plex-sans": "6.0.2",
     "@remotion/bundler": "4.0.553",
     "@remotion/media": "4.0.553",
     "@remotion/player": "4.0.553",
     "@remotion/renderer": "4.0.553",
+    "lucide-react": "1.97.0",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",

@@ -3,7 +3,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { nominalFrameRate, PeakCollector, prepareMedia } from '../../src/server/ingest.ts';
-import { ffmpegBundled, makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';
+import { decodeBarcode, ffmpegBundled, makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';
 
 let root: string;
 let remove: () => Promise<void>;
@@ -46,6 +46,7 @@ describe('ordinary video', () => {
 
     const strip = await sharp(out('strip.jpg')).metadata();
     expect([strip.width, strip.height]).toEqual([320, 90]);
+    expect(await decodeBarcode(await readFile(out('cover.jpg')))).toBe('3:0');
     expect(steps.at(-1)).toBe(1);
     expect(steps).toEqual(steps.toSorted((a, b) => a - b));
   });

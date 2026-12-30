@@ -34,6 +34,7 @@ const PUBLIC_FILES: Record<string, string> = {
   'preview.mp4': 'video/mp4',
   'preview.webp': 'image/webp',
   'audio.m4a': 'audio/mp4',
+  'cover.jpg': 'image/jpeg',
   'strip.jpg': 'image/jpeg',
   'peaks.bin': 'application/octet-stream',
 };
@@ -59,6 +60,7 @@ function toAsset(projectId: string, stored: StoredAsset): Asset {
     media: prepared?.media ?? null,
     pictureUrl: prepared?.picture ? url(prepared.picture) : null,
     audioUrl: prepared?.hasAudioFile ? url('audio.m4a') : null,
+    coverUrl: prepared?.picture ? url('cover.jpg') : null,
     strip: prepared?.strip ? { url: url('strip.jpg'), ...prepared.strip } : null,
     waveform: prepared?.peaksPerSecond ? { url: url('peaks.bin'), peaksPerSecond: prepared.peaksPerSecond } : null,
   };

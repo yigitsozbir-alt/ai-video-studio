@@ -12,7 +12,7 @@ import type { MediaMap } from '../../src/core/asset.ts';
 import type { ProjectDocument } from '../../src/core/document.ts';
 import { addAsset } from '../../src/core/timeline.ts';
 import { preparationIdle } from '../../src/server/assets.ts';
-import type { StoredProject } from '../../src/server/projects.ts';
+import type { StoredProject } from '../../src/core/project.ts';
 import { call, createProject, expectFailure, listMedia, send, startUpload, upload, uploadOf } from '../support/api.ts';
 import { makeVideo, readFrames, temporaryDirectory, tone } from '../support/media.ts';
 
@@ -49,7 +49,7 @@ describe('projects', () => {
       updatedAt: project.updatedAt,
       duration: 0,
       aspect: '16:9',
-      coverAssetId: null,
+      coverUrl: null,
     });
 
     const opened = await call(projectRoute.GET, 'GET', { projectId: project.id });
@@ -140,7 +140,7 @@ describe('uploads', () => {
     // The stored file is the uploaded one, byte for byte, and every address works.
     const stored = await readFile(path.join(root, 'data/projects', projectId, 'media', ready!.id, 'original'));
     expect(stored.equals(video)).toBe(true);
-    for (const url of [ready!.pictureUrl, ready!.audioUrl, ready!.strip!.url, ready!.waveform!.url]) {
+    for (const url of [ready!.pictureUrl, ready!.audioUrl, ready!.coverUrl, ready!.strip!.url, ready!.waveform!.url]) {
       const [, , , project, , assetId, file] = url!.split('/');
       const response = await getFile(project!, assetId!, file!);
       expect(response.status).toBe(200);

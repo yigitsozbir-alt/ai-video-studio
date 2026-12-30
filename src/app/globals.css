@@ -1,1 +1,116 @@
 @import 'tailwindcss';
+@import '@fontsource-variable/ibm-plex-sans';
+
+/*
+ * The studio borrows from an editing bench: grey surfaces that leave the colour
+ * to the footage, and one grease-pencil yellow for whatever is marked right now.
+ */
+@theme {
+  --font-sans: 'IBM Plex Sans Variable', system-ui, sans-serif;
+
+  --color-bench: #0f0f10;
+  --color-panel: #171718;
+  --color-raised: #232325;
+  --color-lifted: #2e2e31;
+  --color-line: rgb(237 237 237 / 0.09);
+
+  --color-ink: #ededed;
+  --color-soft: #adadb2;
+  --color-faint: #8a8a90;
+
+  --color-mark: #f2b93b;
+  --color-mark-ink: #1d1503;
+  --color-sound: #63b59d;
+  --color-sound-deep: #1d332d;
+  --color-bad: #f07167;
+
+  --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+  --default-transition-timing-function: var(--ease-settle);
+  --default-transition-duration: 150ms;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-bench);
+    color: var(--color-ink);
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  button,
+  label,
+  summary {
+    touch-action: manipulation;
+  }
+
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-mark);
+    outline-offset: 2px;
+  }
+
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.6);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 1ms !important;
+      transition-duration: 1ms !important;
+    }
+  }
+}
+
+/* One slider everywhere: thin track, filled up to the thumb. */
+@utility slider {
+  --fill: 0%;
+  appearance: none;
+  height: 28px;
+  width: 100%;
+  background: linear-gradient(to right, var(--color-soft) var(--fill), var(--color-lifted) var(--fill)) no-repeat center /
+    100% 4px;
+  cursor: pointer;
+  touch-action: none;
+
+  &::-webkit-slider-thumb {
+    appearance: none;
+    height: 16px;
+    width: 16px;
+    border-radius: 8px;
+    background: var(--color-ink);
+    box-shadow: 0 0 0 4px var(--color-panel);
+  }
+
+  &::-moz-range-thumb {
+    height: 16px;
+    width: 16px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--color-ink);
+    box-shadow: 0 0 0 4px var(--color-panel);
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+}
+
+@utility scrollbar-quiet {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-lifted) transparent;
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

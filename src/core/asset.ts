@@ -44,6 +44,7 @@ export interface Asset {
   /** Light picture source for the preview: an MP4 without sound, or an image. */
   pictureUrl: string | null;
   audioUrl: string | null;
+  coverUrl: string | null;
   strip: ThumbnailStrip | null;
   waveform: Waveform | null;
 }

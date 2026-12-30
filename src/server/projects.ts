@@ -1,30 +1,11 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { createDocument, documentDuration, documentSchema, type ProjectDocument } from '../core/document.ts';
 import { createId } from '../core/ids.ts';
+import type { ProjectSummary, StoredProject } from '../core/project.ts';
 import { HttpError } from './errors.ts';
 import { listDirectory, readJson, writeJson } from './files.ts';
 import { withLock } from './lock.ts';
 import { paths } from './paths.ts';
-
-export interface StoredProject {
-  id: string;
-  /** Goes up by one with every save. Used to notice edits from another device. */
-  revision: number;
-  createdAt: string;
-  updatedAt: string;
-  document: ProjectDocument;
-}
-
-export interface ProjectSummary {
-  id: string;
-  name: string;
-  updatedAt: string;
-  /** Seconds. */
-  duration: number;
-  aspect: ProjectDocument['settings']['aspect'];
-  /** Asset whose first thumbnail represents the project. */
-  coverAssetId: string | null;
-}
 
 const projectLock = (projectId: string) => `project:${projectId}`;
 
@@ -55,12 +36,17 @@ export async function listProjects(): Promise<ProjectSummary[]> {
       name: document.name,
       duration: documentDuration(document) / document.settings.fps,
       aspect: document.settings.aspect,
-      coverAssetId:
-        document.tracks
-          .toReversed()
-          .flatMap((track) => (track.kind === 'video' ? track.clips : []))
-          .at(0)?.assetId ?? null,
+      coverUrl: coverUrl(id, document),
     }));
+}
+
+/** The first picture of the main track, or of an overlay when that one is empty. */
+function coverUrl(projectId: string, document: ProjectDocument): string | null {
+  const clip = document.tracks
+    .toReversed()
+    .flatMap((track) => (track.kind === 'video' ? track.clips : []))
+    .at(0);
+  return clip ? `/api/projects/${projectId}/media/${clip.assetId}/cover.jpg` : null;
 }
 
 export async function createProject(name: string, document?: ProjectDocument): Promise<StoredProject> {
