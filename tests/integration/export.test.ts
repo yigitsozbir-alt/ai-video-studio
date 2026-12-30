@@ -7,9 +7,18 @@ import * as exportRoute from '../../src/app/api/projects/[projectId]/exports/[jo
 import * as exportsRoute from '../../src/app/api/projects/[projectId]/exports/route.ts';
 import * as assetRoute from '../../src/app/api/projects/[projectId]/media/[assetId]/route.ts';
 import type { Asset } from '../../src/core/asset.ts';
-import { createDocument, createTrack, type Clip, type ProjectDocument, type Track } from '../../src/core/document.ts';
+import {
+  createDocument,
+  createTrack,
+  DEFAULT_LAYOUT,
+  type Clip,
+  type ClipLayout,
+  type ProjectDocument,
+  type Track,
+  type VideoClip,
+} from '../../src/core/document.ts';
 import type { ExportJob } from '../../src/core/export.ts';
-import { createClip, DEFAULT_LAYOUT } from '../../src/core/timeline.ts';
+import { createClip } from '../../src/core/timeline.ts';
 import { preparationIdle } from '../../src/server/assets.ts';
 import { exportsIdle } from '../../src/server/exports.ts';
 import { call, createProject, expectFailure, listMedia, upload } from '../support/api.ts';
@@ -50,7 +59,7 @@ afterAll(async () => {
   await remove();
 });
 
-type Placement = Partial<Omit<Clip, 'kind'>> & { layout?: object };
+type Placement = Partial<Omit<VideoClip, 'kind' | 'layout'>> & { layout?: Partial<ClipLayout> };
 
 function clip(asset: Asset, { layout, ...placement }: Placement): Clip {
   const base = createClip(asset.id, asset.media!, 30);

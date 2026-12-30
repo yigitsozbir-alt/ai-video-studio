@@ -1,20 +1,43 @@
 import type { MediaInfo, MediaMap } from './asset.ts';
+import { retimeLine } from './captions.ts';
 import {
   ASPECT_RATIOS,
   ASPECT_RATIO_IDS,
+  assetOf,
   clipEnd,
   createTrack,
+  DEFAULT_CAPTION_STYLE,
+  DEFAULT_LAYOUT,
+  DEFAULT_TEXT_STYLE,
+  isPlayingClip,
+  isVisualClip,
   laneOf,
+  MAX_SPEED,
   MAX_VOLUME,
+  MIN_SPEED,
+  NEUTRAL_COLOR,
+  NEUTRAL_LOOK,
   type AspectRatio,
+  type Captions,
+  type CaptionStyle,
   type Clip,
   type ClipLayout,
+  type ColorCorrection,
   type FrameRate,
+  type Look,
+  type MediaClip,
+  type Motion,
   type ProjectDocument,
   type ProjectSettings,
+  type TextClip,
+  type TextStyle,
   type Track,
+  type Transition,
+  type VideoClip,
 } from './document.ts';
 import { createId } from './ids.ts';
+import { shiftEffects, shiftMotion, stretchEffects, stretchMotion } from './motion.ts';
+import { handlesOf, longestDuration } from './source-time.ts';
 import { clamp, sourceFrameCount } from './time.ts';
 
 /**
@@ -24,8 +47,7 @@ import { clamp, sourceFrameCount } from './time.ts';
  */
 
 const IMAGE_SECONDS = 5;
-
-export const DEFAULT_LAYOUT: ClipLayout = { fit: 'contain', scale: 1, x: 0, y: 0, rotation: 0, opacity: 1 };
+const TITLE_SECONDS = 3;
 
 export interface ClipLocation {
   track: Track;
@@ -54,8 +76,8 @@ export function isMagnetic(document: ProjectDocument, track: Track): boolean {
   return document.settings.magnet && track.id === mainTrack(document).id;
 }
 
-function hasVisualClips(document: ProjectDocument): boolean {
-  return document.tracks.some((track) => track.kind === 'video' && track.clips.length > 0);
+function hasPictures(document: ProjectDocument): boolean {
+  return document.tracks.some((track) => track.clips.some((clip) => clip.kind === 'video' || clip.kind === 'image'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -108,13 +130,16 @@ function clampFades<T extends Clip>(clip: T): T {
   return fadeIn === clip.fadeIn && fadeOut === clip.fadeOut ? clip : { ...clip, fadeIn, fadeOut };
 }
 
-/** Longest duration the clip may have from its current source start. */
-export function availableFrames(clip: Clip, media: MediaMap, fps: number): number {
-  if (clip.kind === 'image') return Number.POSITIVE_INFINITY;
-  const info = media[clip.assetId];
-  // Unknown source: never let the clip grow past what it already uses.
-  if (!info) return clip.duration;
-  return Math.max(clip.duration, sourceFrameCount(info.duration, fps) - clip.sourceStart);
+/**
+ * What is timed from the start of a clip stays on the same frames of the picture
+ * when that start moves by `offset`.
+ */
+function shiftStart<T extends Clip>(clip: T, offset: number): T {
+  const next = { ...clip };
+  if (isPlayingClip(next)) next.sourceStart = Math.max(0, next.sourceStart + offset * next.speed);
+  if (isVisualClip(next)) next.motion = shiftMotion(next.motion, offset);
+  if (next.kind === 'video' || next.kind === 'image') next.effects = shiftEffects(next.effects, offset);
+  return next;
 }
 
 /**
@@ -184,7 +209,7 @@ export function placeClip(document: ProjectDocument, clip: Clip, target: Target)
 /* Adding media                                                        */
 /* ------------------------------------------------------------------ */
 
-export function createClip(assetId: string, info: MediaInfo, fps: number): Clip {
+export function createClip(assetId: string, info: MediaInfo, fps: number): MediaClip {
   const base = {
     id: createId(),
     assetId,
@@ -196,9 +221,44 @@ export function createClip(assetId: string, info: MediaInfo, fps: number): Clip 
     fadeIn: 0,
     fadeOut: 0,
   };
+  const picture = {
+    layout: { ...DEFAULT_LAYOUT },
+    motion: null,
+    transition: null,
+    pane: null,
+    color: null,
+    effects: [],
+  };
+  if (info.kind === 'image') return { kind: 'image', ...base, ...picture };
+  const playback = { speed: 1, duck: 1 };
   return info.kind === 'audio'
-    ? { kind: 'audio', ...base }
-    : { kind: info.kind, ...base, layout: { ...DEFAULT_LAYOUT } };
+    ? { kind: 'audio', ...base, ...playback }
+    : { kind: 'video', ...base, ...playback, ...picture };
+}
+
+export function createTitle(text: string, fps: number, change: Partial<Omit<TextClip, 'kind' | 'text'>> = {}): TextClip {
+  return {
+    kind: 'text',
+    id: createId(),
+    start: 0,
+    duration: TITLE_SECONDS * fps,
+    fadeIn: 0,
+    fadeOut: 0,
+    layout: { ...DEFAULT_LAYOUT },
+    motion: null,
+    transition: null,
+    text,
+    style: { ...DEFAULT_TEXT_STYLE },
+    animation: 'rise',
+    ...change,
+  };
+}
+
+/** Adds a title at the playhead, on top of the picture. */
+export function addTitle(document: ProjectDocument, text: string, at: number): AddResult {
+  const { fps } = document.settings;
+  const clip = createTitle(text, fps, { start: Math.max(0, Math.round(at)), fadeOut: Math.round(fps * 0.3) });
+  return { document: placeInLane(document, clip), clipId: clip.id };
 }
 
 function closestAspect(width: number, height: number): AspectRatio {
@@ -217,7 +277,7 @@ function closestFrameRate(fps: number): FrameRate {
 
 /** Lets the first picture decide the format, unless the user already chose one. */
 function adoptFormat(document: ProjectDocument, info: MediaInfo, media: MediaMap): ProjectDocument {
-  if (!document.settings.autoFormat || hasVisualClips(document) || info.width === 0 || info.height === 0) {
+  if (!document.settings.autoFormat || hasPictures(document) || info.width === 0 || info.height === 0) {
     return document;
   }
   const withAspect = {
@@ -261,7 +321,7 @@ export function addAsset(
 
   const prepared = adoptFormat(document, info, media);
   const clip = createClip(assetId, info, prepared.settings.fps);
-  if (options.overlay && hasVisualClips(prepared)) {
+  if (options.overlay && hasPictures(prepared)) {
     return { document: placeInLane(prepared, { ...clip, start: at }), clipId: clip.id };
   }
   const main = mainTrack(prepared);
@@ -347,25 +407,20 @@ export function trimClip(
   if (!located) return document;
   const { track, clip, clipIndex } = located;
   const magnetic = isMagnetic(document, track);
+  const handles = handlesOf(clip, media, document.settings.fps);
   const wanted = Math.round(frame);
   let next: Clip;
 
   if (edge === 'end') {
     const following = magnetic ? undefined : track.clips[clipIndex + 1];
-    const longest = clip.start + availableFrames(clip, media, document.settings.fps);
+    const longest = clipEnd(clip) + handles.after;
     const end = clamp(wanted, clip.start + 1, Math.min(longest, following?.start ?? Number.POSITIVE_INFINITY));
     next = { ...clip, duration: end - clip.start };
   } else {
     const previous = magnetic ? undefined : track.clips[clipIndex - 1];
-    const sourceLimit = clip.kind === 'image' ? Number.NEGATIVE_INFINITY : clip.start - clip.sourceStart;
     const trackLimit = magnetic ? Number.NEGATIVE_INFINITY : previous ? clipEnd(previous) : 0;
-    const start = clamp(wanted, Math.max(sourceLimit, trackLimit), clipEnd(clip) - 1);
-    next = {
-      ...clip,
-      start,
-      duration: clipEnd(clip) - start,
-      sourceStart: clip.kind === 'image' ? 0 : clip.sourceStart + (start - clip.start),
-    };
+    const start = clamp(wanted, Math.max(clip.start - handles.before, trackLimit), clipEnd(clip) - 1);
+    next = shiftStart({ ...clip, start, duration: clipEnd(clip) - start }, start - clip.start);
   }
   if (next.start === clip.start && next.duration === clip.duration) return document;
   const clips = track.clips.with(clipIndex, clampFades(next));
@@ -389,14 +444,11 @@ export function splitClip(document: ProjectDocument, clipId: string, frame: numb
   const { track, clip, clipIndex } = located;
   const offset = cut - clip.start;
   const left = clampFades({ ...clip, duration: offset, fadeOut: 0 });
-  const right = clampFades({
-    ...clip,
-    id: createId(),
-    start: cut,
-    duration: clip.duration - offset,
-    sourceStart: clip.kind === 'image' ? 0 : clip.sourceStart + offset,
-    fadeIn: 0,
-  });
+  const right = clampFades(
+    withoutTransition(
+      shiftStart({ ...clip, id: createId(), start: cut, duration: clip.duration - offset, fadeIn: 0 }, offset),
+    ),
+  );
   return {
     document: replaceTrack(document, track.id, () => ({
       ...track,
@@ -404,6 +456,11 @@ export function splitClip(document: ProjectDocument, clipId: string, frame: numb
     })),
     rightId: right.id,
   };
+}
+
+/** A piece that did not come in with a transition before does not get one from its copy or its other half. */
+function withoutTransition(clip: Clip): Clip {
+  return isVisualClip(clip) && clip.transition ? { ...clip, transition: null } : clip;
 }
 
 /** Removes a clip. With `ripple`, later clips on the same track move up. */
@@ -420,17 +477,22 @@ export function removeClip(document: ProjectDocument, clipId: string, { ripple =
 /** Removes every clip that uses an asset, for when the asset itself is deleted. */
 export function removeAssetClips(document: ProjectDocument, assetId: string): ProjectDocument {
   if (!usesAsset(document, assetId)) return document;
+  const { captions } = document;
   return settle({
     ...document,
+    captions: captions && { ...captions, lines: captions.lines.filter((line) => line.assetId !== assetId) },
     tracks: document.tracks.map((track) => ({
       ...track,
-      clips: track.clips.filter((clip) => clip.assetId !== assetId),
+      clips: track.clips.filter((clip) => assetOf(clip) !== assetId),
     })),
   });
 }
 
 export function usesAsset(document: ProjectDocument, assetId: string): boolean {
-  return document.tracks.some((track) => track.clips.some((clip) => clip.assetId === assetId));
+  return (
+    document.tracks.some((track) => track.clips.some((clip) => assetOf(clip) === assetId)) ||
+    (document.captions?.lines.some((line) => line.assetId === assetId) ?? false)
+  );
 }
 
 /** Places a copy right after the original, or in the nearest free space. */
@@ -438,7 +500,7 @@ export function duplicateClip(document: ProjectDocument, clipId: string): AddRes
   const located = locateClip(document, clipId);
   if (!located) return null;
   const { track, clip, clipIndex } = located;
-  const copy = { ...clip, id: createId() };
+  const copy = withoutTransition({ ...clip, id: createId() });
   if (isMagnetic(document, track)) {
     const clips = track.clips.toSpliced(clipIndex + 1, 0, copy);
     return { document: settle(replaceTrack(document, track.id, () => ({ ...track, clips }))), clipId: copy.id };
@@ -446,12 +508,20 @@ export function duplicateClip(document: ProjectDocument, clipId: string): AddRes
   return { document: placeClip(document, copy, { trackId: track.id, start: clipEnd(clip) }), clipId: copy.id };
 }
 
+/** Changes to one clip. What does not fit its kind is ignored. */
 export interface ClipPatch {
   volume?: number;
   muted?: boolean;
+  duck?: number;
   fadeIn?: number;
   fadeOut?: number;
   layout?: Partial<ClipLayout>;
+  motion?: Motion | null;
+  transition?: Transition | null;
+  color?: Partial<ColorCorrection>;
+  text?: string;
+  style?: Partial<TextStyle>;
+  animation?: TextClip['animation'];
 }
 
 export function updateClip(document: ProjectDocument, clipId: string, patch: ClipPatch): ProjectDocument {
@@ -459,23 +529,82 @@ export function updateClip(document: ProjectDocument, clipId: string, patch: Cli
   if (!located) return document;
   const { track, clip, clipIndex } = located;
   const next = structuredClone(clip);
-  if (patch.volume !== undefined) next.volume = clamp(patch.volume, 0, MAX_VOLUME);
-  if (patch.muted !== undefined) next.muted = patch.muted;
   // The fade being edited yields to the other one, so neither jumps.
   if (patch.fadeIn !== undefined) next.fadeIn = clamp(Math.round(patch.fadeIn), 0, clip.duration - next.fadeOut);
   if (patch.fadeOut !== undefined) next.fadeOut = clamp(Math.round(patch.fadeOut), 0, clip.duration - next.fadeIn);
-  if (patch.layout && next.kind !== 'audio') {
-    const layout = { ...next.layout, ...patch.layout };
-    next.layout = {
-      fit: layout.fit,
-      scale: clamp(layout.scale, 0.1, 5),
-      x: clamp(layout.x, -2, 2),
-      y: clamp(layout.y, -2, 2),
-      rotation: clamp(layout.rotation, -180, 180),
-      opacity: clamp(layout.opacity, 0, 1),
-    };
+  if (next.kind !== 'text') {
+    if (patch.volume !== undefined) next.volume = clamp(patch.volume, 0, MAX_VOLUME);
+    if (patch.muted !== undefined) next.muted = patch.muted;
+  }
+  if (isPlayingClip(next) && patch.duck !== undefined) next.duck = clamp(patch.duck, 0, 1);
+  if (isVisualClip(next)) {
+    if (patch.layout) next.layout = clampLayout({ ...next.layout, ...patch.layout });
+    if (patch.motion !== undefined) next.motion = patch.motion;
+    if (patch.transition !== undefined) next.transition = patch.transition;
+  }
+  if ((next.kind === 'video' || next.kind === 'image') && patch.color) {
+    next.color = tidyColor({ ...(next.color ?? NEUTRAL_COLOR), ...patch.color });
+  }
+  if (next.kind === 'text') {
+    if (patch.text !== undefined && patch.text.trim() !== '') next.text = patch.text.slice(0, 500);
+    if (patch.style) next.style = { ...next.style, ...patch.style };
+    if (patch.animation !== undefined) next.animation = patch.animation;
   }
   return replaceTrack(document, track.id, () => ({ ...track, clips: track.clips.with(clipIndex, next) }));
+}
+
+function clampLayout(layout: ClipLayout): ClipLayout {
+  return {
+    fit: layout.fit,
+    scale: clamp(layout.scale, 0.1, 5),
+    x: clamp(layout.x, -2, 2),
+    y: clamp(layout.y, -2, 2),
+    rotation: clamp(layout.rotation, -180, 180),
+    opacity: clamp(layout.opacity, 0, 1),
+  };
+}
+
+function clampColor<T extends ColorCorrection>(color: T): T {
+  const next = { ...color };
+  for (const key of Object.keys(NEUTRAL_COLOR) as (keyof ColorCorrection)[]) {
+    const limit = key === 'exposure' ? 3 : 1;
+    next[key] = clamp(next[key], -limit, limit) as T[keyof ColorCorrection];
+  }
+  return next;
+}
+
+/** Null when it changes nothing, so such clips are drawn without the extra work. */
+function tidyColor(color: ColorCorrection): ColorCorrection | null {
+  return Object.values(color).every((value) => value === 0) ? null : clampColor(color);
+}
+
+/** Changes the speed and keeps the part of the source that is shown, so the clip gets shorter or longer. */
+export function setClipSpeed(
+  document: ProjectDocument,
+  clipId: string,
+  speed: number,
+  media: MediaMap,
+): ProjectDocument {
+  const located = locateClip(document, clipId);
+  if (!located || !isPlayingClip(located.clip)) return document;
+  const { track, clip, clipIndex } = located;
+  const nextSpeed = clamp(speed, MIN_SPEED, MAX_SPEED);
+  if (nextSpeed === clip.speed) return document;
+  const ratio = clip.speed / nextSpeed;
+  const wanted = Math.max(1, Math.round(clip.duration * ratio));
+  const following = isMagnetic(document, track) ? undefined : track.clips[clipIndex + 1];
+  const room = following ? following.start - clip.start : Number.POSITIVE_INFINITY;
+  const next: Clip = { ...clip, speed: nextSpeed, duration: wanted };
+  next.duration = Math.min(wanted, room, longestDuration(next, media, document.settings.fps));
+  next.fadeIn = Math.round(clip.fadeIn * ratio);
+  next.fadeOut = Math.round(clip.fadeOut * ratio);
+  if (next.kind === 'video') {
+    next.motion = stretchMotion(next.motion, ratio);
+    next.effects = stretchEffects(next.effects, ratio);
+  }
+  return settle(
+    replaceTrack(document, track.id, () => ({ ...track, clips: track.clips.with(clipIndex, clampFades(next)) })),
+  );
 }
 
 /** Moves the sound of a video clip to an audio track, in sync with the picture. */
@@ -484,9 +613,48 @@ export function detachAudio(document: ProjectDocument, clipId: string, media: Me
   if (!located || located.clip.kind !== 'video' || located.clip.muted) return null;
   const { clip } = located;
   if (!media[clip.assetId]?.hasAudio) return null;
-  const { layout: _layout, ...shared } = clip;
-  const audio: Clip = { ...shared, kind: 'audio', id: createId() };
+  const audio: Clip = { ...soundOf(clip), id: createId() };
   return { document: placeInLane(updateClip(document, clipId, { muted: true }), audio), clipId: audio.id };
+}
+
+function soundOf(clip: VideoClip): Extract<Clip, { kind: 'audio' }> {
+  const { id, assetId, start, duration, sourceStart, volume, muted, fadeIn, fadeOut, speed, duck } = clip;
+  return { kind: 'audio', id, assetId, start, duration, sourceStart, volume, muted, fadeIn, fadeOut, speed, duck };
+}
+
+/* ------------------------------------------------------------------ */
+/* Look and captions                                                   */
+/* ------------------------------------------------------------------ */
+
+/** Null removes the look. */
+export function updateLook(document: ProjectDocument, patch: Partial<Look> | null): ProjectDocument {
+  if (patch === null) return document.look === null ? document : { ...document, look: null };
+  return { ...document, look: clampColor({ ...(document.look ?? NEUTRAL_LOOK), ...patch }) };
+}
+
+export function updateCaptions(
+  document: ProjectDocument,
+  patch: { hidden?: boolean; style?: Partial<CaptionStyle>; lines?: Captions['lines'] },
+): ProjectDocument {
+  const current = document.captions ?? { hidden: false, style: DEFAULT_CAPTION_STYLE, lines: [] };
+  return {
+    ...document,
+    captions: { ...current, ...patch, style: { ...current.style, ...patch.style } },
+  };
+}
+
+/** Changes the wording of a caption. An empty text removes the line. */
+export function updateCaptionLine(document: ProjectDocument, lineId: string, text: string): ProjectDocument {
+  const { captions } = document;
+  const line = captions?.lines.find(({ id }) => id === lineId);
+  const cleaned = text.replace(/\s+/g, ' ').trim().slice(0, 500);
+  if (!captions || !line || line.text === cleaned) return document;
+  return updateCaptions(document, {
+    lines:
+      cleaned === ''
+        ? captions.lines.filter(({ id }) => id !== lineId)
+        : captions.lines.map((other) => (other.id === lineId ? retimeLine(line, cleaned) : other)),
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -528,24 +696,32 @@ function changeFrameRate(document: ProjectDocument, fps: FrameRate, media: Media
     let previousEnd = 0;
     const clips = track.clips.map((clip) => {
       const start = Math.max(previousEnd, convert(clip.start));
-      let duration = Math.max(1, convert(clipEnd(clip)) - start);
-      let sourceStart = convert(clip.sourceStart);
-      const info = media[clip.assetId];
-      if (clip.kind !== 'image' && info) {
-        // Rounding may ask for one frame more than the source has.
-        const total = sourceFrameCount(info.duration, fps);
-        sourceStart = Math.min(sourceStart, total - 1);
-        duration = Math.min(duration, total - sourceStart);
-      }
-      previousEnd = start + duration;
-      return clampFades({
+      const next: Clip = {
         ...clip,
         start,
-        duration,
-        sourceStart,
+        duration: Math.max(1, convert(clipEnd(clip)) - start),
         fadeIn: convert(clip.fadeIn),
         fadeOut: convert(clip.fadeOut),
-      });
+      };
+      if (isPlayingClip(next)) {
+        next.sourceStart = convert(next.sourceStart);
+        const info = media[next.assetId];
+        if (info) {
+          // Rounding may ask for one frame more than the source has.
+          const total = sourceFrameCount(info.duration, fps);
+          next.sourceStart = Math.min(next.sourceStart, Math.max(0, total - next.speed));
+          next.duration = Math.min(next.duration, Math.max(1, Math.floor((total - next.sourceStart) / next.speed)));
+        }
+      }
+      if (isVisualClip(next)) {
+        next.motion = stretchMotion(next.motion, ratio);
+        if (next.transition) {
+          next.transition = { ...next.transition, duration: Math.max(2, convert(next.transition.duration)) };
+        }
+      }
+      if (next.kind === 'video' || next.kind === 'image') next.effects = stretchEffects(next.effects, ratio);
+      previousEnd = clipEnd(next);
+      return clampFades(next);
     });
     return { ...track, clips };
   });

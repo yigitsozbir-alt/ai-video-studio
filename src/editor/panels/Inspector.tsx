@@ -3,15 +3,19 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import {
   ASPECT_RATIO_IDS,
   ASPECT_RATIOS,
+  assetOf,
+  DEFAULT_LAYOUT,
   FRAME_RATES,
+  isMediaClip,
   MAX_VOLUME,
   type AspectRatio,
   type Clip,
   type ClipLayout,
+  type MediaClip,
   type VisualClip,
 } from '@/core/document';
 import { formatTimecode } from '@/core/time';
-import { DEFAULT_LAYOUT, locateClip, setFrameRate, updateClip, updateSettings, type ClipPatch } from '@/core/timeline';
+import { locateClip, setFrameRate, updateClip, updateSettings, type ClipPatch } from '@/core/timeline';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { Segmented } from '@/ui/Segmented';
@@ -34,12 +38,13 @@ export function useSelectedClip(): Clip | null {
 /** Properties of the selected clip, or of the project when nothing is selected. */
 export function Inspector() {
   const clip = useSelectedClip();
-  const asset = useEditorState((state) => state.assets.find(({ id }) => id === clip?.assetId));
+  const asset = useEditorState((state) => (clip ? state.assets.find(({ id }) => id === assetOf(clip)) : undefined));
+  const title = clip?.kind === 'text' ? clip.text : (asset?.name ?? 'Medya bulunamadı');
   const { fps } = useDocument().settings;
   return (
     <div className="scrollbar-quiet h-full overflow-y-auto">
       <header className="flex h-14 flex-col justify-center px-4">
-        <h2 className="truncate text-sm font-medium">{clip ? (asset?.name ?? 'Medya bulunamadı') : 'Proje ayarları'}</h2>
+        <h2 className="truncate text-sm font-medium">{clip ? title : 'Proje ayarları'}</h2>
         {clip && <p className="text-xs text-faint tabular-nums">{formatTimecode(clip.duration, fps)}</p>}
       </header>
       {clip ? (
@@ -49,7 +54,7 @@ export function Inspector() {
               <PictureControls clip={clip} />
             </Section>
           )}
-          {hasSound(clip, asset?.media?.hasAudio) && (
+          {isMediaClip(clip) && hasSound(clip, asset?.media?.hasAudio) && (
             <Section title="Ses">
               <SoundControls clip={clip} />
             </Section>
@@ -90,7 +95,7 @@ function useClipPatch(clip: Clip) {
   };
 }
 
-export function SoundControls({ clip }: { clip: Clip }) {
+export function SoundControls({ clip }: { clip: MediaClip }) {
   const editor = useEditor();
   const { show, commit, apply } = useClipPatch(clip);
   return (

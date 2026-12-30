@@ -5,17 +5,23 @@ import {
   createDocument,
   documentSchema,
   FRAME_RATES,
+  isPlayingClip,
+  TRANSITION_KINDS,
   type ProjectDocument,
 } from '../../src/core/document.ts';
 import { commit, createHistory, redo, undo } from '../../src/core/history.ts';
+import { handlesOf, sourceFrameAt } from '../../src/core/source-time.ts';
 import { sourceFrameCount } from '../../src/core/time.ts';
+import { piecesOf } from '../../src/core/transition.ts';
 import {
   addAsset,
+  addTitle,
   detachAudio,
   duplicateClip,
   mainTrack,
   moveClip,
   removeClip,
+  setClipSpeed,
   setFrameRate,
   settle,
   splitClip,
@@ -43,6 +49,15 @@ const operation = fc.oneof(
   fc.record({ type: fc.constant('duplicate' as const), clip: pick }),
   fc.record({ type: fc.constant('detach' as const), clip: pick }),
   fc.record({ type: fc.constant('fade' as const), clip: pick, fadeIn: frame, fadeOut: frame }),
+  fc.record({ type: fc.constant('speed' as const), clip: pick, speed: fc.constantFrom(0.25, 0.5, 0.8, 1, 1.3, 2, 4) }),
+  fc.record({ type: fc.constant('title' as const), at: frame }),
+  fc.record({ type: fc.constant('move camera' as const), clip: pick, to: fc.integer({ min: 1, max: 200 }) }),
+  fc.record({
+    type: fc.constant('transition' as const),
+    clip: pick,
+    kind: fc.constantFrom(...TRANSITION_KINDS),
+    duration: fc.integer({ min: 2, max: 60 }),
+  }),
   fc.record({ type: fc.constant('magnet' as const), on: fc.boolean() }),
   fc.record({ type: fc.constant('fps' as const), fps: fc.constantFrom(...FRAME_RATES) }),
 );
@@ -54,6 +69,7 @@ function choose<T>(items: T[], index: number): T | undefined {
 
 function apply(document: ProjectDocument, op: Operation): ProjectDocument {
   if (op.type === 'add') return addAsset(document, op.asset, media, op)?.document ?? document;
+  if (op.type === 'title') return addTitle(document, 'Başlık', op.at).document;
   if (op.type === 'magnet') return updateSettings(document, { magnet: op.on });
   if (op.type === 'fps') return setFrameRate(document, op.fps, media);
   const clipId = choose(document.tracks.flatMap((track) => track.clips), op.clip)?.id;
@@ -75,6 +91,29 @@ function apply(document: ProjectDocument, op: Operation): ProjectDocument {
       return detachAudio(document, clipId, media)?.document ?? document;
     case 'fade':
       return updateClip(document, clipId, op);
+    case 'speed':
+      return setClipSpeed(document, clipId, op.speed, media);
+    case 'move camera':
+      return updateClip(document, clipId, {
+        motion: { easing: 'smooth', keys: [{ at: 0, x: 0, y: 0, scale: 1 }, { at: op.to, x: 0.1, y: 0, scale: 1.2 }] },
+      });
+    case 'transition':
+      return updateClip(document, clipId, { transition: { kind: op.kind, duration: op.duration, direction: 'left' } });
+  }
+}
+
+/** Transitions only ever show frames that the sources have, and never more than two clips at once. */
+function assertDrawable(document: ProjectDocument) {
+  const { fps } = document.settings;
+  for (const track of document.tracks) {
+    const pieces = piecesOf(track.clips, (clip) => handlesOf(clip, media, fps));
+    pieces.forEach(({ clip, from, until }, index) => {
+      expect(from).toBeGreaterThanOrEqual(index < 2 ? 0 : pieces[index - 2]!.until);
+      if (!isPlayingClip(clip)) return;
+      const total = sourceFrameCount(media[clip.assetId as keyof typeof media].duration, fps);
+      expect(sourceFrameAt(clip, from - clip.start)).toBeGreaterThanOrEqual(-1e-6);
+      if (until - from > 1) expect(sourceFrameAt(clip, until - clip.start)).toBeLessThanOrEqual(total + 1e-6);
+    });
   }
 }
 
@@ -85,11 +124,13 @@ function assertHealthy(document: ProjectDocument) {
   for (const track of document.tracks) {
     if (track.id !== main.id) expect(track.clips.length).toBeGreaterThan(0);
     for (const clip of track.clips) {
-      if (clip.kind === 'image') continue;
+      if (!isPlayingClip(clip)) continue;
       const total = sourceFrameCount(media[clip.assetId as keyof typeof media].duration, document.settings.fps);
-      expect(clip.sourceStart + clip.duration).toBeLessThanOrEqual(total);
+      // The last frame shown exists. A single frame may be shorter than a sped-up step.
+      if (clip.duration > 1) expect(sourceFrameAt(clip, clip.duration)).toBeLessThanOrEqual(total + 1e-6);
     }
   }
+  assertDrawable(document);
   if (document.settings.magnet) {
     main.clips.forEach((clip, index) => {
       expect(clip.start).toBe(index === 0 ? 0 : clipEnd(main.clips[index - 1]!));

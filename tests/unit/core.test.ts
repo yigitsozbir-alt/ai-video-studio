@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createDocument, documentSchema } from '../../src/core/document.ts';
-import { fadeLevel } from '../../src/core/envelope.ts';
+import { fadeLevel } from '../../src/core/sound.ts';
 import { commit, createHistory, redo, rewrite, undo } from '../../src/core/history.ts';
 import { createId } from '../../src/core/ids.ts';
 import { parseRange } from '../../src/core/range.ts';

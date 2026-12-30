@@ -1,5 +1,5 @@
 import { mkdir, rm } from 'node:fs/promises';
-import { createDocument, documentDuration, documentSchema, type ProjectDocument } from '../core/document.ts';
+import { assetOf, createDocument, documentDuration, documentSchema, type ProjectDocument } from '../core/document.ts';
 import { createId } from '../core/ids.ts';
 import type { ProjectSummary, StoredProject } from '../core/project.ts';
 import { HttpError } from './errors.ts';
@@ -12,7 +12,8 @@ const projectLock = (projectId: string) => `project:${projectId}`;
 export async function getProject(projectId: string): Promise<StoredProject> {
   const project = await readJson<StoredProject>(paths.projectFile(projectId));
   if (!project) throw new HttpError(404, 'project_not_found', 'Proje bulunamadı. Silinmiş olabilir.');
-  return project;
+  // Fills in what older versions did not know yet.
+  return { ...project, document: documentSchema.parse(project.document) };
 }
 
 export async function listProjects(): Promise<ProjectSummary[]> {
@@ -42,11 +43,12 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 
 /** The first picture of the main track, or of an overlay when that one is empty. */
 function coverUrl(projectId: string, document: ProjectDocument): string | null {
-  const clip = document.tracks
+  const assetId = document.tracks
     .toReversed()
     .flatMap((track) => (track.kind === 'video' ? track.clips : []))
-    .at(0);
-  return clip ? `/api/projects/${projectId}/media/${clip.assetId}/cover.jpg` : null;
+    .map(assetOf)
+    .find((id) => id !== null);
+  return assetId ? `/api/projects/${projectId}/media/${assetId}/cover.jpg` : null;
 }
 
 export async function createProject(name: string, document?: ProjectDocument): Promise<StoredProject> {

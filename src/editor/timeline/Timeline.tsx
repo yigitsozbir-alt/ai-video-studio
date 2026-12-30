@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useStore } from 'zustand';
-import { documentDuration, laneOf, type ProjectDocument, type Track } from '@/core/document';
+import { assetOf, documentDuration, laneOf, type ProjectDocument, type Track } from '@/core/document';
 import { mainTrack } from '@/core/timeline';
 import { cx } from '@/ui/cx';
 import { useDocument, useEditor, useEditorState } from '../context';
@@ -328,7 +328,7 @@ function TrackRow({
           <ClipView
             key={clip.id}
             clip={clip}
-            asset={assetsById.get(clip.assetId)}
+            asset={assetsById.get(assetOf(clip) ?? '')}
             fps={fps}
             scale={scale}
             height={height}
@@ -388,7 +388,7 @@ function GestureLayer({ gestures, assetsById, fps, scale, view }: SharedRowProps
             >
               <ClipView
                 clip={{ ...hover.clip, start: 0 }}
-                asset={assetsById.get(hover.clip.assetId)}
+                asset={assetsById.get(assetOf(hover.clip) ?? '')}
                 fps={fps}
                 scale={scale}
                 height={hover.position.height}

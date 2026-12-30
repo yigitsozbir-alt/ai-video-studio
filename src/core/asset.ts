@@ -1,3 +1,5 @@
+import type { SpeechRange } from './sound.ts';
+
 export type AssetKind = 'video' | 'audio' | 'image';
 /** `importing`: the file is still on its way from Google Drive. */
 export type AssetStatus = 'importing' | 'processing' | 'ready' | 'failed';
@@ -16,6 +18,8 @@ export interface MediaInfo {
   height: number;
   /** 0 when there is no video. */
   fps: number;
+  /** An image with see-through parts, such as a logo. */
+  isTransparent?: boolean;
 }
 
 /** Thumbnails of a source laid out on one sheet, in reading order. */
@@ -51,6 +55,8 @@ export interface Asset {
   coverUrl: string | null;
   strip: ThumbnailStrip | null;
   waveform: Waveform | null;
+  /** When somebody speaks, in seconds. Null until the sound was analysed. */
+  speech: SpeechRange[] | null;
 }
 
 export type MediaMap = Readonly<Record<string, MediaInfo | undefined>>;

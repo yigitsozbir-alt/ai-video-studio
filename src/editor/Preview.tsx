@@ -5,7 +5,7 @@ import { documentDuration } from '@/core/document';
 import { formatDuration, formatTimecode } from '@/core/time';
 import { settle } from '@/core/timeline';
 import { StudioComposition } from '@/remotion/StudioComposition';
-import { outputSize, type StudioProps } from '@/remotion/props';
+import { EFFECT_BACKEND, outputSize, type StudioProps } from '@/remotion/props';
 import { Button, IconButton } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { CommandButton } from './CommandButton';
@@ -38,7 +38,7 @@ export function Preview({ isCompact, isFullscreen, onToggleFullscreen }: Preview
   const { width, height } = outputSize(aspect, PREVIEW_SHORT_SIDE);
 
   const inputProps = useMemo<StudioProps>(
-    () => ({ document, sources, shortSide: PREVIEW_SHORT_SIDE }),
+    () => ({ document, sources, shortSide: PREVIEW_SHORT_SIDE, silent: false }),
     [document, sources],
   );
 
@@ -58,6 +58,7 @@ export function Preview({ isCompact, isFullscreen, onToggleFullscreen }: Preview
           durationInFrames={Math.max(1, duration)}
           fps={fps}
           compositionWidth={width}
+          preferredEffectBackend={EFFECT_BACKEND}
           compositionHeight={height}
           numberOfSharedAudioTags={SHARED_AUDIO_TAGS}
           errorFallback={PlayerError}

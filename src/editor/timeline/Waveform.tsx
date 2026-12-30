@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Clip } from '@/core/document';
-import { fadeLevel } from '@/core/envelope';
+import type { PlayingClip } from '@/core/document';
+import { fadeLevel } from '@/core/sound';
+import { sourceFrameAt } from '@/core/source-time';
 import type { Waveform as WaveformSource } from '@/core/asset';
 
 const BAR = 2;
@@ -22,7 +23,7 @@ function loadPeaks(url: string): Promise<Uint8Array> {
 }
 
 interface WaveformProps {
-  clip: Clip;
+  clip: PlayingClip;
   source: WaveformSource;
   fps: number;
   /** Pixels per frame. */
@@ -63,14 +64,14 @@ export function Waveform({ clip, source, fps, scale, from, to, height, isSilent 
 
     const peaksPerFrame = source.peaksPerSecond / fps;
     // Bars are fixed to the source, so they do not flicker while scrolling or trimming.
-    const offset = clip.sourceStart * scale;
+    const offset = (clip.sourceStart / clip.speed) * scale;
     const firstBar = Math.floor((from + offset) / PITCH);
     const lastBar = Math.ceil((to + offset) / PITCH);
     for (let bar = firstBar; bar < lastBar; bar += 1) {
       const x = bar * PITCH - offset;
       const frame = x / scale;
-      const start = Math.max(0, Math.floor((frame + clip.sourceStart) * peaksPerFrame));
-      const end = Math.max(start + 1, Math.floor((frame + clip.sourceStart + PITCH / scale) * peaksPerFrame));
+      const start = Math.max(0, Math.floor(sourceFrameAt(clip, frame) * peaksPerFrame));
+      const end = Math.max(start + 1, Math.floor(sourceFrameAt(clip, frame + PITCH / scale) * peaksPerFrame));
       let loudest = 0;
       for (let index = start; index < end && index < peaks.length; index += 1) {
         loudest = Math.max(loudest, peaks[index]!);

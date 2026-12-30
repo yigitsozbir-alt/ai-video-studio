@@ -1,5 +1,13 @@
 import type { MediaInfo, MediaMap } from '../../src/core/asset.ts';
-import { createDocument, type Clip, type ProjectDocument, type Track } from '../../src/core/document.ts';
+import {
+  createDocument,
+  isPlayingClip,
+  type Clip,
+  type ProjectDocument,
+  type Track,
+  type VideoClip,
+} from '../../src/core/document.ts';
+import { sourceFrameAt } from '../../src/core/source-time.ts';
 import { createClip } from '../../src/core/timeline.ts';
 
 export const VIDEO = 'videoasset0001';
@@ -16,7 +24,8 @@ export const media = {
   [PHOTO]: { ...base, kind: 'image', duration: 0, hasAudio: false, width: 800, height: 600, fps: 0 },
 } satisfies MediaMap;
 
-type ClipInput = { asset: keyof typeof media | string } & Partial<Omit<Clip, 'kind' | 'assetId'>>;
+/** Video clips have every field that the other clips with media have. */
+type ClipInput = { asset: keyof typeof media | string } & Partial<Omit<VideoClip, 'kind' | 'assetId'>>;
 
 export function clip({ asset, ...overrides }: ClipInput): Clip {
   const info = media[asset as keyof typeof media];
@@ -41,13 +50,14 @@ export function documentWith(
   };
 }
 
-/** What a track shows at each frame: "asset@sourceFrame", or "-" for a gap. */
+/** What a track shows at each frame: "asset@sourceFrame", the text of a title, or "-" for a gap. */
 export function frameMap(track: Track): string[] {
   const frames: string[] = [];
   for (const item of track.clips) {
     while (frames.length < item.start) frames.push('-');
     for (let offset = 0; offset < item.duration; offset += 1) {
-      frames.push(`${item.assetId}@${item.kind === 'image' ? 'still' : item.sourceStart + offset}`);
+      if (item.kind === 'text') frames.push(item.text);
+      else frames.push(`${item.assetId}@${isPlayingClip(item) ? sourceFrameAt(item, offset) : 'still'}`);
     }
   }
   return frames;

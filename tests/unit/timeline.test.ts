@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { clipEnd, createDocument, documentDuration, documentSchema, type ProjectDocument } from '../../src/core/document.ts';
+import {
+  assetOf,
+  clipEnd,
+  createDocument,
+  documentDuration,
+  documentSchema,
+  type ProjectDocument,
+  type VideoClip,
+} from '../../src/core/document.ts';
 import {
   addAsset,
   addAssetAt,
@@ -36,7 +44,7 @@ describe('adding media', () => {
     document = addAsset(document, VIDEO, media, { at: 0 })!.document;
     document = addAsset(document, SHORT_VIDEO, media, { at: 0 })!.document;
     expect(spans(mainClips(document))).toEqual([[0, 300], [300, 420]]);
-    expect(mainClips(document).map((item) => item.assetId)).toEqual([VIDEO, SHORT_VIDEO]);
+    expect(mainClips(document).map(assetOf)).toEqual([VIDEO, SHORT_VIDEO]);
     expect(document.tracks).toHaveLength(1);
   });
 
@@ -250,7 +258,7 @@ describe('removing and duplicating', () => {
 describe('clip properties', () => {
   it('limits values to their valid range', () => {
     const document = updateClip(twoClips(), 'clipfirst1', { volume: 9, layout: { scale: 0, opacity: 4, x: -7 } });
-    expect(mainClips(document)[0]).toMatchObject({ volume: 2, layout: { scale: 0.1, opacity: 1, x: -2 } });
+    expect(mainClips(document)[0]).toMatchObject({ volume: 4, layout: { scale: 0.1, opacity: 1, x: -2 } });
     expect(documentSchema.safeParse(document).success).toBe(true);
   });
 
@@ -262,7 +270,7 @@ describe('clip properties', () => {
 
   it('detaches audio in sync and mutes the picture', () => {
     const { document } = detachAudio(twoClips(), 'clipfirst1', media)!;
-    expect(mainClips(document)[0]!.muted).toBe(true);
+    expect(mainClips(document)[0]).toMatchObject({ muted: true });
     expect(document.tracks[1]!.clips).toMatchObject([
       { kind: 'audio', assetId: VIDEO, start: 0, duration: 100, sourceStart: 50, muted: false },
     ]);
@@ -298,7 +306,7 @@ describe('frame rate rounding', () => {
     const document = documentWith([
       { kind: 'video', clips: [clip({ asset: VIDEO, id: 'clipfirst1', sourceStart: 3, duration: 297 })] },
     ]);
-    const converted = mainClips(setFrameRate(document, 25, media))[0]!;
+    const converted = mainClips(setFrameRate(document, 25, media))[0] as VideoClip;
     expect(converted.sourceStart + converted.duration).toBe(250);
   });
 

@@ -57,8 +57,11 @@ function derive(assets: Asset[]): Pick<EditorState, 'assets' | 'media' | 'source
     media: Object.fromEntries(assets.map((asset) => [asset.id, asset.media ?? undefined])),
     sources: Object.fromEntries(
       assets
-        .filter((asset) => asset.status === 'ready')
-        .map((asset) => [asset.id, { picture: asset.pictureUrl, audio: asset.audioUrl }]),
+        .filter((asset) => asset.status === 'ready' && asset.media)
+        .map((asset): [string, ClipSource] => [
+          asset.id,
+          { picture: asset.pictureUrl, audio: asset.audioUrl, media: asset.media!, speech: asset.speech },
+        ]),
     ),
   };
 }

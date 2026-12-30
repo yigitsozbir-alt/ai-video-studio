@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { Asset, AssetKind, AssetStatus } from '../core/asset.ts';
 import type { DriveReference } from '../core/drive.ts';
 import { createId } from '../core/ids.ts';
+import type { SpeechRange } from '../core/sound.ts';
 import { config } from './config.ts';
 import { hasErrorCode, HttpError } from './errors.ts';
 import { listDirectory, readJson, writeJson } from './files.ts';
@@ -25,6 +26,8 @@ export interface StoredAsset {
   size: number;
   createdAt: string;
   prepared: PreparedMedia | null;
+  /** When somebody speaks. Missing until the sound was analysed. */
+  speech?: SpeechRange[];
   /** Where the file comes from when it was not uploaded. */
   origin?: DriveOrigin;
 }
@@ -76,6 +79,7 @@ function toAsset(projectId: string, stored: StoredAsset): Asset {
     coverUrl: prepared?.picture ? url('cover.jpg') : null,
     strip: prepared?.strip ? { url: url('strip.jpg'), ...prepared.strip } : null,
     waveform: prepared?.peaksPerSecond ? { url: url('peaks.bin'), peaksPerSecond: prepared.peaksPerSecond } : null,
+    speech: stored.speech ?? null,
   };
 }
 

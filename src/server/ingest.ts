@@ -100,7 +100,10 @@ async function prepareImage(input: string, directory: string, metadata: Metadata
       .autoOrient()
       .resize({ width: longSide, height: longSide, fit: 'inside', withoutEnlargement: true });
   const strip = { count: 1, columns: 1, ...stripCell(width, height) };
+  let isTransparent = false;
   try {
+    // Many files have an alpha channel without using it.
+    isTransparent = metadata.hasAlpha && !(await sharp(input).stats()).isOpaque;
     await Promise.all([
       fitted(3840).webp({ quality: 92 }).toFile(path.join(directory, 'render.webp')),
       fitted(1600).webp({ quality: 85 }).toFile(path.join(directory, 'preview.webp')),
@@ -117,7 +120,7 @@ async function prepareImage(input: string, directory: string, metadata: Metadata
     throw unreadable();
   }
   return {
-    media: { kind: 'image', duration: 0, hasAudio: false, width, height, fps: 0 },
+    media: { kind: 'image', duration: 0, hasAudio: false, width, height, fps: 0, ...(isTransparent && { isTransparent }) },
     picture: 'preview.webp',
     renderPicture: 'render.webp',
     hasAudioFile: false,

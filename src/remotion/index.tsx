@@ -5,7 +5,12 @@ import { StudioComposition } from './StudioComposition.tsx';
 
 /** Entry point of the export bundle. Size, rate and length come from the document. */
 function Root() {
-  const defaultProps: StudioProps = { document: createDocument('Studio'), sources: {}, shortSide: 1080 };
+  const defaultProps: StudioProps = {
+    document: createDocument('Studio'),
+    sources: {},
+    shortSide: 1080,
+    silent: false,
+  };
   return (
     <Composition
       id={COMPOSITION_ID}

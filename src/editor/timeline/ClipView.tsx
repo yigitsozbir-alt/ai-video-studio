@@ -1,7 +1,8 @@
-import { CircleAlert, EyeOff, VolumeX } from 'lucide-react';
+import { CircleAlert, EyeOff, Type, VolumeX } from 'lucide-react';
 import { memo } from 'react';
 import type { Asset } from '@/core/asset';
-import type { Clip } from '@/core/document';
+import { isMediaClip, isPlayingClip, isVisualClip, type Clip, type MediaClip } from '@/core/document';
+import { speedOf } from '@/core/source-time';
 import { formatDuration } from '@/core/time';
 import { cx } from '@/ui/cx';
 import { thumbnailTiles } from './geometry';
@@ -47,11 +48,11 @@ export const ClipView = memo(function ClipView({
   // Only the part on screen is drawn. Clips can be thousands of pixels wide.
   const from = Math.max(0, viewFrom - left);
   const to = Math.min(width, viewTo - left);
-  const name = asset?.name ?? 'Medya bulunamadı';
+  const name = clip.kind === 'text' ? clip.text : (asset?.name ?? 'Medya bulunamadı');
   const seconds = clip.duration / fps;
-  const isSilent = isTrackMuted || clip.muted || clip.volume === 0;
-  const isVisual = clip.kind !== 'audio';
-  const waveform = clip.kind === 'image' ? null : asset?.waveform;
+  const isSilent = isTrackMuted || (isMediaClip(clip) && (clip.muted || clip.volume === 0));
+  const isVisual = isVisualClip(clip);
+  const waveform = isPlayingClip(clip) ? asset?.waveform : null;
   const waveHeight = isVisual ? soundHeight(height) : height;
   const pictureHeight = isVisual && waveform ? height - waveHeight : height;
 
@@ -85,10 +86,10 @@ export const ClipView = memo(function ClipView({
       >
         {to > from && (
           <>
-            {isVisual && asset?.strip && (
+            {isMediaClip(clip) && isVisual && asset?.strip && (
               <Filmstrip clip={clip} asset={asset} fps={fps} scale={scale} from={from} to={to} height={pictureHeight} />
             )}
-            {waveform && waveHeight > 0 && (
+            {isPlayingClip(clip) && waveform && waveHeight > 0 && (
               <div className={cx('absolute inset-x-0 bottom-0', isVisual && 'bg-sound-deep')} style={{ height: waveHeight }}>
                 <Waveform
                   clip={clip}
@@ -106,7 +107,8 @@ export const ClipView = memo(function ClipView({
               // Stays in view while a long clip is scrolled.
               <div className="pointer-events-none absolute top-1" style={{ left: from + 4, maxWidth: Math.max(0, to - from - 10) }}>
                 <span className="flex w-fit max-w-full items-center gap-1 rounded-sm bg-black/65 px-1 text-[11px] leading-4 text-ink">
-                  {!asset && <CircleAlert size={11} className="shrink-0 text-bad" aria-hidden />}
+                  {clip.kind === 'text' && <Type size={11} className="shrink-0" aria-hidden />}
+                  {isMediaClip(clip) && !asset && <CircleAlert size={11} className="shrink-0 text-bad" aria-hidden />}
                   {isTrackHidden && <EyeOff size={11} className="shrink-0" aria-hidden />}
                   {isSilent && waveform && <VolumeX size={11} className="shrink-0" aria-hidden />}
                   <span className="truncate">{name}</span>
@@ -116,6 +118,7 @@ export const ClipView = memo(function ClipView({
             )}
           </>
         )}
+        {isVisual && clip.transition && <TransitionMark width={Math.min(width, clip.transition.duration * scale * 0.5)} height={height} />}
         <Fade width={clip.fadeIn * scale} height={height} side="left" />
         <Fade width={clip.fadeOut * scale} height={height} side="right" />
       </div>
@@ -166,7 +169,7 @@ function Filmstrip({
   to,
   height,
 }: {
-  clip: Clip;
+  clip: MediaClip;
   asset: Asset;
   fps: number;
   scale: number;
@@ -180,8 +183,9 @@ function Filmstrip({
   const tiles = thumbnailTiles({
     from,
     to,
-    sourceOffset: clip.sourceStart * scale,
-    sourceWidth: (asset.media?.duration ?? 0) * fps * scale,
+    // Thumbnails keep their width, so a sped-up clip simply shows fewer of them.
+    sourceOffset: (clip.sourceStart / speedOf(clip)) * scale,
+    sourceWidth: (((asset.media?.duration ?? 0) * fps) / speedOf(clip)) * scale,
     tileWidth,
     count: strip.count,
   });
@@ -201,6 +205,17 @@ function Filmstrip({
       }}
     />
   ));
+}
+
+/** A cross at the cut, the way editors marked a dissolve on film. */
+function TransitionMark({ width, height }: { width: number; height: number }) {
+  const size = Math.max(6, width);
+  return (
+    <svg aria-hidden width={size} height={height} className="pointer-events-none absolute top-0 left-0">
+      <path d={`M0 0H${size}L0 ${height}Z`} className="fill-black/45" />
+      <path d={`M${size} 0L0 ${height}M0 0L${size} ${height}`} className="stroke-mark" strokeWidth={1.25} />
+    </svg>
+  );
 }
 
 /** A grease-pencil line across the frames, the way editors marked fades on film. */

@@ -20,8 +20,16 @@
     "check": "npm run lint && npm run typecheck && npm run test"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.25.0",
+    "@fontsource-variable/caveat": "6.0.2",
     "@fontsource-variable/ibm-plex-sans": "6.0.2",
+    "@fontsource-variable/montserrat": "6.0.2",
+    "@fontsource-variable/oswald": "6.0.2",
+    "@fontsource-variable/playfair-display": "6.0.2",
+    "@fontsource/bebas-neue": "6.0.1",
+    "@fontsource/space-mono": "6.0.2",
     "@remotion/bundler": "4.0.553",
+    "@remotion/effects": "4.0.553",
     "@remotion/media": "4.0.553",
     "@remotion/player": "4.0.553",
     "@remotion/renderer": "4.0.553",
@@ -31,6 +39,8 @@
     "react-dom": "19.3.1",
     "remotion": "4.0.553",
     "sharp": "0.35.6",
+    "sherpa-onnx-node": "2.0.4",
+    "spessasynth_core": "4.4.16",
     "zod": "4.6.7",
     "zustand": "5.1.1"
   },

@@ -1,6 +1,6 @@
 import { copyFile, link, mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { documentDuration, type ProjectDocument } from '../core/document.ts';
+import { assetOf, documentDuration, type ProjectDocument } from '../core/document.ts';
 import type { ExportJob, ExportQuality, ExportResolution, ExportStage } from '../core/export.ts';
 import { createId } from '../core/ids.ts';
 import { outputSize } from '../remotion/props.ts';
@@ -104,8 +104,9 @@ export async function createExport(
 
 async function requireAssets(projectId: string, document: ProjectDocument): Promise<StoredAsset[]> {
   const stored = new Map((await listStoredAssets(projectId)).map((asset) => [asset.id, asset]));
-  const used = new Set(document.tracks.flatMap((track) => track.clips.map((clip) => clip.assetId)));
-  return Array.from(used, (id) => {
+  const used = new Set(document.tracks.flatMap((track) => track.clips.map(assetOf)));
+  used.delete(null);
+  return Array.from(used as Set<string>, (id) => {
     const asset = stored.get(id);
     if (!asset) throw new HttpError(409, 'media_missing', 'Projede kullanılan bir medya silinmiş.');
     if (asset.status !== 'ready') {
@@ -119,7 +120,8 @@ async function requireAssets(projectId: string, document: ProjectDocument): Prom
 async function collectSources(projectId: string, assets: StoredAsset[], target: string): Promise<RenderJob['files']> {
   await mkdir(target, { recursive: true });
   const files: RenderJob['files'] = {};
-  for (const { id, prepared } of assets) {
+  for (const { id, prepared, speech } of assets) {
+    if (!prepared) continue;
     const take = async (name: string | null | undefined): Promise<string | null> => {
       if (!name) return null;
       const from = path.join(paths.asset(projectId, id), name);
@@ -128,8 +130,10 @@ async function collectSources(projectId: string, assets: StoredAsset[], target: 
       return to;
     };
     files[id] = {
-      picture: await take(prepared?.renderPicture),
-      audio: await take(prepared?.hasAudioFile ? 'audio.m4a' : null),
+      picture: await take(prepared.renderPicture),
+      audio: await take(prepared.hasAudioFile ? 'audio.m4a' : null),
+      media: prepared.media,
+      speech: speech ?? null,
     };
   }
   return files;

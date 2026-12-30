@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { constants, setPriority } from 'node:os';
 import path from 'node:path';
@@ -109,6 +109,29 @@ function run(command: string, args: string[], options: RunOptions): Promise<stri
       }
     }
   });
+}
+
+/**
+ * Starts FFmpeg with open pipes, for files this server made itself. `failure`
+ * resolves when it ends: to null, or to the reason why it failed.
+ */
+export function startFfmpeg(tools: Toolchain, args: string[]): { child: ChildProcess; failure: Promise<string | null> } {
+  const child = spawn(tools.ffmpeg, ['-hide_banner', '-nostats', '-loglevel', 'error', '-y', ...args], {
+    env: tools.env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  let errors = '';
+  child.stderr.on('data', (chunk: Buffer) => {
+    errors = (errors + chunk.toString()).slice(-4000);
+  });
+  const failure = new Promise<string | null>((resolve) => {
+    child.on('error', (error) => resolve(`${tools.ffmpeg}: ${error.message}`));
+    child.on('close', (code, signal) => {
+      resolve(code === 0 ? null : `ffmpeg exited with ${code ?? signal}: ${errors.trim()}`);
+    });
+  });
+  return { child, failure };
 }
 
 /**

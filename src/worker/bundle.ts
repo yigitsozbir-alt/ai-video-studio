@@ -18,7 +18,8 @@ async function fingerprint(): Promise<string> {
       hash.update(`${folder}/${name}\0`).update(await readFile(path.join(root, folder, name)));
     }
   }
-  hash.update(await readFile(path.join(root, 'node_modules/remotion/package.json')));
+  // Remotion, the effects and the fonts.
+  hash.update(await readFile(path.join(root, 'package-lock.json')));
   return hash.digest('hex').slice(0, 16);
 }
 

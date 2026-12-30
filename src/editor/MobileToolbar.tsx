@@ -1,6 +1,7 @@
 import { Blend, ChevronLeft, FolderOpen, Frame, Music2, SlidersHorizontal, Volume2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ACCEPT_AUDIO, pickFiles } from '@/client/files';
+import { assetOf, isMediaClip } from '@/core/document';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { CommandTile, Tile } from './CommandButton';
@@ -19,7 +20,7 @@ interface MobileToolbarProps {
 export function MobileToolbar({ sheet, onSheet, onOpenMedia }: MobileToolbarProps) {
   const editor = useEditor();
   const clip = useSelectedClip();
-  const asset = useEditorState((state) => state.assets.find(({ id }) => id === clip?.assetId));
+  const asset = useEditorState((state) => (clip ? state.assets.find(({ id }) => id === assetOf(clip)) : undefined));
 
   const addSound = async () => {
     const { frame } = editor.playback;
@@ -79,7 +80,7 @@ export function MobileSheet({ sheet, onClose }: { sheet: SheetId; onClose: () =>
   let content: ReactNode = null;
   if (sheet === 'project') content = <ProjectControls />;
   else if (clip && sheet === 'fade') content = <FadeControls clip={clip} />;
-  else if (clip && sheet === 'sound') content = <SoundControls clip={clip} />;
+  else if (clip && isMediaClip(clip) && sheet === 'sound') content = <SoundControls clip={clip} />;
   else if (clip && clip.kind !== 'audio' && sheet === 'picture') content = <PictureControls clip={clip} />;
   if (!content) return null;
   return (
