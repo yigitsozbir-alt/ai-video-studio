@@ -1,0 +1,501 @@
+import { mkdir, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
+import { isPending } from '../core/asset.ts';
+import { assetOf, documentDuration, documentSchema, type ProjectDocument } from '../core/document.ts';
+import type { Brief, Cost, EditError, EditJob, EditList, EditMoment, EditStage, EditStatus, KeptTimeline } from '../core/edit.ts';
+import type { ExportJob } from '../core/export.ts';
+import { createId } from '../core/ids.ts';
+import { UNNAMED, type ProjectSummary, type StoredProject } from '../core/project.ts';
+import { removeAssetClips } from '../core/timeline.ts';
+import { labelAll, type FootageRecord } from '../director/footage.ts';
+import { FILM_FILE, type DirectJob, type DirectReport, type Film } from '../worker/messages.ts';
+import { analysisFinished, retryAnalysis } from './analysis.ts';
+import { listStoredAssets, type StoredAsset } from './asset-store.ts';
+import { addSounds, listAssets } from './assets.ts';
+import { claudeProblem } from './claude.ts';
+import { config } from './config.ts';
+import { HttpError } from './errors.ts';
+import { createExport, deleteExport, getExport, knownCause, listExports } from './exports.ts';
+import { listDirectory, readJson, writeJson } from './files.ts';
+import { withLock } from './lock.ts';
+import { paths } from './paths.ts';
+import { getProject, listProjects, replaceDocument } from './projects.ts';
+import { JobQueue } from './queue.ts';
+import { singleton } from './singleton.ts';
+import { runInProcess } from './worker-process.ts';
+
+/**
+ * From a wish to a finished video without anybody's help: waits for the
+ * footage, has it analysed, lets the director make the film, puts it on the
+ * timeline and renders it. Every step is written down, so the work goes on after
+ * a restart. A timeline that somebody changed by hand is never lost: it is kept
+ * when another one takes its place.
+ */
+
+type StoredEdit = Omit<EditJob, 'moment' | 'video'> & {
+  /** Where the work stopped when it failed. */
+  stage: EditStage | null;
+  /** Times the work was started. */
+  attempts: number;
+  /** What was asked for before, when it changes a film. The oldest first. */
+  requests: string[];
+  /** Names of the sources in the plan, by asset. */
+  labels: Record<string, string>;
+  exportId: string | null;
+};
+
+interface StoredTimeline extends Omit<KeptTimeline, 'seconds'> {
+  document: ProjectDocument;
+}
+
+/** The app speaks Turkish. */
+const LANGUAGE = 'Turkish';
+/** Restarts of the server after which an edit is given up, in case it is the reason for them. */
+const MOST_ATTEMPTS = 3;
+const MOST_EVENTS = 300;
+const POLL = 400;
+/** Size and quality of the video that is rendered without being asked for. */
+const VIDEO = { resolution: 1080, quality: 'standard' } as const;
+
+const queue = singleton('edit-queue', () => new JobQueue(() => config.editConcurrency));
+const active = singleton('edits-active', () => new Map<string, Running>());
+
+const editKey = (projectId: string, editId: string) => `${projectId}/${editId}`;
+const editFile = (projectId: string, editId: string) => path.join(paths.edit(projectId, editId), 'edit.json');
+const filmFile = (projectId: string, editId: string) => path.join(paths.edit(projectId, editId), FILM_FILE);
+const now = () => new Date().toISOString();
+
+const isOpen = ({ status }: { status: EditStatus }) => status === 'queued' || status === 'working';
+
+/** Whether the AI is working on a project right now. */
+export const isEditing = (projectId: string): boolean => queue.keys.some((key) => key.startsWith(`${projectId}/`));
+
+/** For work that would take something away from under the AI. */
+export function refuseWhileEditing(projectId: string): void {
+  if (isEditing(projectId)) throw new HttpError(409, 'edit_running', 'Kurgu hazırlanırken bu yapılamaz. Bitmesini bekleyin ya da kurguyu durdurun.');
+}
+
+export async function projectSummaries(): Promise<ProjectSummary[]> {
+  return (await listProjects()).map((project) => ({ ...project, isEditing: isEditing(project.id) }));
+}
+
+/** An edit that is being worked on. Its changes are written down one after the other. */
+class Running {
+  edit: StoredEdit;
+  moment: EditMoment | null = null;
+  readonly #file: string;
+  #writing: Promise<void> = Promise.resolve();
+
+  constructor(file: string, edit: StoredEdit) {
+    this.#file = file;
+    this.edit = edit;
+  }
+
+  change(change: Partial<StoredEdit>): Promise<void> {
+    const next = { ...this.edit, ...change };
+    this.edit = next;
+    // A problem with one change was told to whoever waited for it.
+    this.#writing = this.#writing.catch(() => {}).then(() => writeJson(this.#file, next));
+    return this.#writing;
+  }
+
+  /** For changes that nobody waits for. */
+  note(change: Partial<StoredEdit>): void {
+    this.change(change).catch((error: unknown) => console.error(`Could not write ${this.#file}`, error));
+  }
+
+  warn(text: string): void {
+    if (!this.edit.warnings.includes(text)) this.note({ warnings: [...this.edit.warnings, text] });
+  }
+
+  at(stage: EditStage, change: Partial<EditMoment> = {}): void {
+    this.moment = { stage, step: null, fraction: null, shots: null, ...change };
+  }
+
+  written(): Promise<void> {
+    return this.#writing.catch(() => {});
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Reading                                                             */
+/* ------------------------------------------------------------------ */
+
+function toEdit(projectId: string, stored: StoredEdit, exports: readonly ExportJob[]): EditJob {
+  const running = active.get(editKey(projectId, stored.id));
+  const { stage, attempts: _attempts, requests: _requests, labels: _labels, exportId, ...edit } = running?.edit ?? stored;
+  const stopped = stage && !isOpen(edit) ? { stage, step: null, fraction: null, shots: null } : null;
+  return {
+    ...edit,
+    moment: running?.moment ?? stopped,
+    // While it is being rendered, that is a stage of the edit.
+    video: exports.find(({ id, status }) => id === exportId && status === 'done') ?? null,
+  };
+}
+
+/** The newest first. Work that a restart interrupted goes on. */
+async function storedEdits(projectId: string): Promise<StoredEdit[]> {
+  const ids = await listDirectory(paths.edits(projectId));
+  const edits = await Promise.all(
+    ids.map(async (id) => {
+      // Asked first, because an edit is in the queue from before its record exists until after its result is written.
+      const isQueued = queue.has(editKey(projectId, id));
+      const edit = await readJson<StoredEdit>(editFile(projectId, id));
+      if (!edit || isQueued || !isOpen(edit)) return edit;
+      if (edit.attempts < MOST_ATTEMPTS) {
+        await enqueue(projectId, edit);
+        return edit;
+      }
+      const error = { message: 'Sunucu birkaç kez yeniden başladığı için yarıda kaldı.', detail: null };
+      const failed: StoredEdit = { ...edit, status: 'failed', error, finishedAt: now() };
+      await writeJson(editFile(projectId, id), failed);
+      return failed;
+    }),
+  );
+  return edits.filter((edit) => edit !== null).toSorted((a, b) => b.number - a.number);
+}
+
+async function requireEdit(projectId: string, editId: string): Promise<StoredEdit> {
+  const edit = await readJson<StoredEdit>(editFile(projectId, editId));
+  if (!edit) throw new HttpError(404, 'edit_not_found', 'Bu kurgu bulunamadı. Silinmiş olabilir.');
+  return edit;
+}
+
+export async function listEdits(projectId: string): Promise<EditList> {
+  const project = await getProject(projectId);
+  const [edits, kept, exports] = await Promise.all([storedEdits(projectId), keptTimelines(projectId), listExports(projectId)]);
+  const { document, editId = null } = project;
+  const isEmpty = documentDuration(document) === 0;
+  return {
+    edits: edits.map((edit) => toEdit(projectId, edit, exports)),
+    kept: kept.map(({ document: timeline, ...record }) => ({ ...record, seconds: documentDuration(timeline) / timeline.settings.fps })),
+    current: { editId, isEmpty, isByHand: !isEmpty && !(await isFilmOf(projectId, editId, document)) },
+  };
+}
+
+export async function getEdit(projectId: string, editId: string): Promise<EditJob> {
+  return toEdit(projectId, await requireEdit(projectId, editId), await listExports(projectId));
+}
+
+/* ------------------------------------------------------------------ */
+/* Starting and stopping                                               */
+/* ------------------------------------------------------------------ */
+
+const editsLock = (projectId: string) => `edits:${projectId}`;
+
+/** With `isChange` the film on the timeline is changed. Otherwise a new one is made. */
+export async function createEdit(projectId: string, { brief, isChange }: { brief: Brief; isChange: boolean }): Promise<EditJob> {
+  return withLock(editsLock(projectId), async () => {
+    await getProject(projectId);
+    const footage = (await listStoredAssets(projectId)).filter(({ made }) => !made);
+    if (!footage.some(({ kind, status }) => kind !== 'audio' && status !== 'failed')) {
+      throw new HttpError(400, 'no_footage', 'Önce en az bir video ya da fotoğraf ekleyin.');
+    }
+    const edits = await storedEdits(projectId);
+    if (edits.some(isOpen)) throw new HttpError(409, 'edit_running', 'Bu proje için zaten bir kurgu hazırlanıyor.');
+    await requireClaude();
+    const edit: StoredEdit = {
+      ...{ id: createId(), number: (edits[0]?.number ?? 0) + 1, status: 'queued', brief, isChange },
+      ...{ createdAt: now(), finishedAt: null, events: [], warnings: [], error: null, result: null, cost: null },
+      ...{ stage: null, attempts: 0, requests: [], labels: {}, exportId: null },
+    };
+    await mkdir(paths.edit(projectId, edit.id), { recursive: true });
+    await enqueue(projectId, edit);
+    return toEdit(projectId, edit, []);
+  });
+}
+
+async function requireClaude(): Promise<void> {
+  const problem = await claudeProblem();
+  if (problem) throw new HttpError(503, 'claude_unavailable', problem.message, { detail: problem.detail });
+}
+
+/** Goes on where the work stopped: a film that exists already is only rendered again. */
+export async function retryEdit(projectId: string, editId: string): Promise<EditJob> {
+  return withLock(editsLock(projectId), async () => {
+    const edits = await storedEdits(projectId);
+    const edit = edits.find(({ id }) => id === editId) ?? (await requireEdit(projectId, editId));
+    if (edit.status !== 'failed') return toEdit(projectId, edit, await listExports(projectId));
+    if (edits.some(isOpen)) throw new HttpError(409, 'edit_running', 'Bu proje için zaten bir kurgu hazırlanıyor.');
+    if (!(await readJson<Film>(filmFile(projectId, editId)))) await requireClaude();
+    const next: StoredEdit = { ...edit, status: 'queued', stage: null, attempts: 0, error: null, finishedAt: null };
+    await enqueue(projectId, next);
+    return toEdit(projectId, next, []);
+  });
+}
+
+/** Stops an edit that is being made. A finished one goes away together with its video, but its timeline stays. */
+export async function deleteEdit(projectId: string, editId: string): Promise<void> {
+  await requireEdit(projectId, editId);
+  await queue.cancel(editKey(projectId, editId));
+  const edit = await readJson<StoredEdit>(editFile(projectId, editId));
+  if (edit?.exportId) await deleteVideo(projectId, edit.exportId);
+  await rm(paths.edit(projectId, editId), { recursive: true, force: true });
+}
+
+/** Somebody may have deleted it before. */
+async function deleteVideo(projectId: string, exportId: string): Promise<void> {
+  await deleteExport(projectId, exportId).catch((error: unknown) => {
+    if (!(error instanceof HttpError && error.status === 404)) throw error;
+  });
+}
+
+/** Stops the AI, before the folder of the project is removed. */
+export async function cancelEdits(projectId: string): Promise<void> {
+  const ids = await listDirectory(paths.edits(projectId));
+  await Promise.all(ids.map((id) => queue.cancel(editKey(projectId, id))));
+}
+
+/** Waits until every edit has been handled. */
+export const editsIdle = (): Promise<void> => queue.idle();
+
+/** Resolves once the record is written down. Does nothing when the edit is queued already. */
+async function enqueue(projectId: string, stored: StoredEdit): Promise<void> {
+  const file = editFile(projectId, stored.id);
+  const key = editKey(projectId, stored.id);
+  if (queue.has(key)) return;
+  const isWritten = writeJson(file, stored);
+  queue.add(key, async (signal) => {
+    const running = new Running(file, stored);
+    active.set(key, running);
+    try {
+      await isWritten;
+      await running.change({ status: 'working', attempts: stored.attempts + 1 });
+      await makeVideo(projectId, running, signal);
+      await running.change({ status: 'done', finishedAt: now() });
+      // The project has its own copies of whatever plays in the film.
+      await rm(path.join(paths.edit(projectId, stored.id), 'sounds'), { recursive: true, force: true });
+    } catch (error) {
+      // Cancelled means deleted: whoever asked for it removes the folder.
+      if (signal.aborted) return;
+      if (!(error instanceof HttpError)) console.error(`Edit ${key} failed`, error);
+      await running.change({ status: 'failed', stage: running.moment?.stage ?? null, error: explain(error), finishedAt: now() });
+    } finally {
+      await running.written();
+      active.delete(key);
+    }
+  });
+  await isWritten;
+}
+
+function explain(error: unknown): EditError {
+  if (error instanceof HttpError) {
+    const { detail } = error.details;
+    return { message: error.message, detail: typeof detail === 'string' ? detail : null };
+  }
+  const message = knownCause(error) ?? 'Kurgu beklenmeyen bir hata yüzünden tamamlanamadı. Yeniden deneyin; sorun sürerse sunucu günlüğüne bakın.';
+  return { message, detail: null };
+}
+
+/* ------------------------------------------------------------------ */
+/* The work                                                            */
+/* ------------------------------------------------------------------ */
+
+async function makeVideo(projectId: string, running: Running, signal: AbortSignal): Promise<void> {
+  const file = filmFile(projectId, running.edit.id);
+  if (!(await readJson<Film>(file))) {
+    running.note({ events: [], warnings: [] });
+    const footage = await footageReady(projectId, running, signal);
+    await footageAnalysed(projectId, running, signal);
+    await makeFilm(projectId, footage, running, signal);
+  }
+  const film = (await readJson<Film>(file))!;
+  running.at('rendering', { step: 'preparing' });
+  await running.change({ result: film.result });
+  await addSounds(projectId, film.sounds, signal);
+  const document = await putOnTimeline(projectId, running.edit, film);
+  await renderVideo(projectId, running, document, signal);
+}
+
+/** Waits for files that are still on their way or being prepared. Returns the ids of those that can be used. */
+async function footageReady(projectId: string, running: Running, signal: AbortSignal): Promise<Set<string>> {
+  for (;;) {
+    // Listing them also starts work again that a restart interrupted.
+    const footage = (await listAssets(projectId)).filter(({ made, status }) => !made && status !== 'failed');
+    if (!footage.some(isPending)) break;
+    const parts = footage.map(({ status, progress }) => (status === 'ready' ? 1 : status === 'processing' ? 0.5 + progress / 2 : progress / 2));
+    running.at('preparing', { fraction: parts.reduce((sum, part) => sum + part, 0) / parts.length });
+    await sleep(POLL, undefined, { signal });
+  }
+  const footage = (await listAssets(projectId)).filter(({ made }) => !made);
+  for (const { name, status, error } of footage) {
+    if (status === 'failed') running.warn(`“${name}” kullanılamadı. ${error ?? ''}`.trim());
+  }
+  const usable = footage.filter(({ status }) => status === 'ready');
+  if (!usable.some(({ kind }) => kind !== 'audio')) {
+    throw new HttpError(409, 'no_footage', 'Kurgulanabilecek bir video ya da fotoğraf kalmadı.');
+  }
+  return new Set(usable.map(({ id }) => id));
+}
+
+async function footageAnalysed(projectId: string, running: Running, signal: AbortSignal): Promise<void> {
+  running.at('analysing');
+  await retryAnalysis(projectId);
+  await analysisFinished(projectId, {
+    signal,
+    onProgress: ({ stage, fraction }) => running.at('analysing', { step: stage, fraction: stage === 'waiting' ? null : fraction }),
+  });
+  for (const { name, measured, heard } of await listStoredAssets(projectId)) {
+    if (measured?.problem) running.warn(`“${name}” çözümlenemedi. ${measured.problem}`);
+    // The reason is mostly the same for all of them.
+    else if (heard?.problem) running.warn(`Konuşmalar yazıya dökülemedi. ${heard.problem}`);
+  }
+}
+
+/** Files that were added after the work began are not part of the film. */
+async function makeFilm(projectId: string, usable: ReadonlySet<string>, running: Running, signal: AbortSignal): Promise<void> {
+  running.at('watching');
+  const { edit } = running;
+  // Read as late as possible, because somebody may be working on the timeline.
+  const { document, editId } = await getProject(projectId);
+  const isChange = edit.isChange && documentDuration(document) > 0;
+  const before = isChange && editId ? await filmBefore(projectId, editId) : null;
+
+  const assets = await listStoredAssets(projectId);
+  const played = new Set(isChange ? [...document.tracks.flatMap(({ clips }) => clips.map(assetOf)), ...Object.keys(before?.film.music ?? {})] : []);
+  const footage = assets.filter(({ id }) => usable.has(id));
+  const music = assets.filter(({ id, made, status }) => made === 'music' && status === 'ready' && played.has(id));
+  const labels = labelAll([...footage, ...music], before?.edit.labels);
+  const requests = before ? [...before.edit.requests, before.edit.brief.request] : [];
+  await running.change({ requests });
+
+  const recordOf = (asset: StoredAsset) => toRecord(projectId, asset, labels[asset.id]!);
+  const job: DirectJob = {
+    directory: paths.edit(projectId, edit.id),
+    ...{ brief: edit.brief, language: LANGUAGE, footage: footage.map(recordOf), music: music.map(recordOf) },
+    earlier: isChange ? { document, version: before?.film ?? null, requests } : null,
+    ...{ model: config.claudeModel, effort: config.claudeEffort, pictures: config.claudePictures, parallel: config.claudeConcurrency },
+    browserExecutable: config.renderBrowser,
+  };
+  await direct(job, running, signal);
+
+  const film = (await readJson<Film>(filmFile(projectId, edit.id)))!;
+  // A piece that took the place of another one also took over its name.
+  const composed = new Set(Object.values(film.music));
+  const others = Object.entries(labels).filter(([, label]) => !composed.has(label));
+  await running.change({ labels: { ...Object.fromEntries(others), ...film.music } });
+}
+
+/** The film that the timeline comes from. Null when it was deleted. */
+async function filmBefore(projectId: string, editId: string): Promise<{ edit: StoredEdit; film: Film } | null> {
+  const [edit, film] = await Promise.all([
+    readJson<StoredEdit>(editFile(projectId, editId)),
+    readJson<Film>(filmFile(projectId, editId)),
+  ]);
+  return edit && film && { edit, film };
+}
+
+function toRecord(projectId: string, { id, name, kind, prepared }: StoredAsset, label: string): FootageRecord {
+  const { media, picture, recordedAt = null } = prepared!;
+  return { ...{ id, label, name, kind, media, picture, recordedAt }, directory: paths.asset(projectId, id) };
+}
+
+async function direct(job: DirectJob, running: Running, signal: AbortSignal): Promise<void> {
+  const spent = running.edit.cost;
+  const problems: EditError[] = [];
+  const onReport = (report: DirectReport) => {
+    if (report.type === 'moment') running.moment = report.moment;
+    else if (report.type === 'news') running.note({ events: [...running.edit.events, { at: now(), ...report.news }].slice(-MOST_EVENTS) });
+    else if (report.type === 'warning') running.warn(report.text);
+    else if (report.type === 'cost') running.note({ cost: spent ? sumOf(spent, report.cost) : report.cost });
+    else problems.push(report.error);
+  };
+  try {
+    await runInProcess<DirectJob, DirectReport>('director-worker', job, { signal, onReport });
+  } catch (error) {
+    const [problem] = problems;
+    if (problem && !signal.aborted) throw new HttpError(502, 'claude_failed', problem.message, { detail: problem.detail });
+    throw error;
+  }
+}
+
+/** What earlier attempts have cost counts as well. */
+function sumOf(a: Cost, b: Cost): Cost {
+  const dollars = a.dollars === null || b.dollars === null ? null : a.dollars + b.dollars;
+  return { requests: a.requests + b.requests, input: a.input + b.input, output: a.output + b.output, dollars };
+}
+
+/** Returns the film as it is on the timeline, with the name that the project has. */
+async function putOnTimeline(projectId: string, { id }: StoredEdit, film: Film): Promise<ProjectDocument> {
+  const project = await getProject(projectId);
+  // It is there already when only the video is made again. Then it may have been corrected by hand.
+  if (project.editId === id) return { ...film.document, name: project.document.name };
+  const { document } = await replaceDocument(projectId, async (current) => {
+    const before = current.editId ? await readJson<StoredEdit>(editFile(projectId, current.editId)) : null;
+    // A name that somebody chose stays.
+    const isChosen = ![UNNAMED, before?.result?.title].includes(current.document.name);
+    await keepTimeline(projectId, current);
+    return { document: { ...film.document, name: isChosen ? current.document.name : film.result.title }, editId: id };
+  });
+  return document;
+}
+
+async function renderVideo(projectId: string, running: Running, document: ProjectDocument, signal: AbortSignal): Promise<void> {
+  if (running.edit.exportId) await deleteVideo(projectId, running.edit.exportId);
+  const { id } = await createExport(projectId, { document, ...VIDEO });
+  try {
+    await running.change({ exportId: id });
+    for (;;) {
+      const { status, stage, progress, error } = await getExport(projectId, id);
+      if (status === 'done') return;
+      if (status === 'failed') throw new HttpError(500, 'render_failed', error ?? 'Video oluşturulamadı.');
+      running.at('rendering', { step: stage ?? 'waiting', fraction: stage ? progress : null });
+      await sleep(POLL, undefined, { signal });
+    }
+  } catch (error) {
+    if (signal.aborted) await deleteVideo(projectId, id);
+    throw error;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Timelines                                                           */
+/* ------------------------------------------------------------------ */
+
+/** Renaming a project does not change its film. */
+const isSameTimeline = (a: ProjectDocument, b: ProjectDocument): boolean =>
+  isDeepStrictEqual({ ...documentSchema.parse(a), name: '' }, { ...documentSchema.parse(b), name: '' });
+
+async function isFilmOf(projectId: string, editId: string | null, document: ProjectDocument): Promise<boolean> {
+  const film = editId ? await readJson<Film>(filmFile(projectId, editId)) : null;
+  return film !== null && isSameTimeline(film.document, document);
+}
+
+/** The newest first. */
+async function keptTimelines(projectId: string): Promise<StoredTimeline[]> {
+  const files = (await listDirectory(paths.kept(projectId))).filter((name) => name.endsWith('.json'));
+  const kept = await Promise.all(files.map((name) => readJson<StoredTimeline>(path.join(paths.kept(projectId), name))));
+  return kept.filter((timeline) => timeline !== null).toSorted((a, b) => b.at.localeCompare(a.at));
+}
+
+/** Puts a timeline aside before another one takes its place, unless it can be had again anyway. */
+async function keepTimeline(projectId: string, { document, editId = null }: StoredProject): Promise<void> {
+  if (documentDuration(document) === 0 || (await isFilmOf(projectId, editId, document))) return;
+  if ((await keptTimelines(projectId)).some((kept) => isSameTimeline(kept.document, document))) return;
+  const timeline: StoredTimeline = { id: createId(), at: now(), editId, document };
+  await mkdir(paths.kept(projectId), { recursive: true });
+  await writeJson(paths.keptFile(projectId, timeline.id), timeline);
+}
+
+/** Brings back the film of an edit, or a timeline that was put aside. */
+export async function restoreTimeline(projectId: string, wanted: { edit: string } | { kept: string }): Promise<StoredProject> {
+  refuseWhileEditing(projectId);
+  const found =
+    'edit' in wanted
+      ? await readJson<Film>(filmFile(projectId, wanted.edit))
+      : await readJson<StoredTimeline>(paths.keptFile(projectId, wanted.kept));
+  if (!found) throw new HttpError(404, 'version_not_found', 'Bu sürüm bulunamadı. Silinmiş olabilir.');
+  const editId = 'edit' in wanted ? wanted.edit : (found as StoredTimeline).editId;
+
+  // Media may have been deleted since.
+  const present = new Set((await listStoredAssets(projectId)).map(({ id }) => id));
+  const used = new Set(found.document.tracks.flatMap(({ clips }) => clips.map(assetOf)));
+  const gone = [...used].filter((id) => id !== null && !present.has(id)) as string[];
+  const document = gone.reduce((rest, id) => removeAssetClips(rest, id), documentSchema.parse(found.document));
+  return replaceDocument(projectId, async (current) => {
+    await keepTimeline(projectId, current);
+    return { document: { ...document, name: current.document.name }, editId };
+  });
+}

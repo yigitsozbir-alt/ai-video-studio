@@ -14,6 +14,11 @@ export class JobQueue {
     return this.#active.has(key) || this.#waiting.some((job) => job.key === key);
   }
 
+  /** Everything that is running or waiting. */
+  get keys(): string[] {
+    return [...this.#active.keys(), ...this.#waiting.map(({ key }) => key)];
+  }
+
   /**
    * `run` must handle its own errors. Adding a key that is already queued does
    * nothing. With `again`, a job that is running already runs once more afterwards.

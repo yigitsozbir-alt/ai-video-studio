@@ -16,7 +16,8 @@ export async function getProject(projectId: string): Promise<StoredProject> {
   return { ...project, document: documentSchema.parse(project.document) };
 }
 
-export async function listProjects(): Promise<ProjectSummary[]> {
+/** Whether the AI is working on a project is not known here. */
+export async function listProjects(): Promise<Array<Omit<ProjectSummary, 'isEditing'>>> {
   const ids = await listDirectory(paths.projects());
   const projects = await Promise.all(
     ids.map(async (id) => {
@@ -84,6 +85,26 @@ export async function saveProject(
       revision: current.revision + 1,
       updatedAt: new Date().toISOString(),
       document,
+    };
+    await writeJson(paths.projectFile(projectId), next);
+    return next;
+  });
+}
+
+/**
+ * Puts another timeline in the place of the one that is there, whoever saved it
+ * last. `change` runs while nobody else can save.
+ */
+export async function replaceDocument(
+  projectId: string,
+  change: (current: StoredProject) => Promise<{ document: ProjectDocument; editId: string | null }>,
+): Promise<StoredProject> {
+  return withLock(projectLock(projectId), async () => {
+    const current = await getProject(projectId);
+    const { document, editId } = await change(current);
+    const next: StoredProject = {
+      ...current,
+      ...{ revision: current.revision + 1, updatedAt: new Date().toISOString(), editId, document: documentSchema.parse(document) },
     };
     await writeJson(paths.projectFile(projectId), next);
     return next;

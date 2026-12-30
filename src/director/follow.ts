@@ -1,7 +1,9 @@
+import path from 'node:path';
 import { z } from 'zod';
 import type { PictureMeasures } from '../core/analysis.ts';
 import { ASPECT_RATIOS } from '../core/document.ts';
 import { clamp } from '../core/time.ts';
+import { readJson, writeJson } from '../server/files.ts';
 import { mapLimited } from '../server/parallel.ts';
 import { isCropped, type Sighting } from './camera.ts';
 import type { Claude, Content } from './claude.ts';
@@ -48,10 +50,20 @@ interface FinderOptions extends FrameOptions {
   parallel: number;
 }
 
+/** What was found in a source, by second and subject. Null where the subject was not in the picture. */
+type Known = Record<string, Sighting | null>;
+interface StoredSightings {
+  version: typeof SIGHTINGS_VERSION;
+  known: Known;
+}
+const SIGHTINGS_VERSION = 1;
+
+const fileOf = ({ directory }: Footage) => path.join(directory, 'sightings.json');
+
+/** Whatever it finds is kept next to the footage, so later edits do not have to look again. */
 export class SubjectFinder {
   readonly #options: FinderOptions;
-  /** What was found before, also when it was nothing. */
-  readonly #known = new Map<string, Sighting | null>();
+  readonly #known = new Map<string, Known>();
 
   constructor(options: FinderOptions) {
     this.#options = options;
@@ -60,18 +72,36 @@ export class SubjectFinder {
   /** Sightings for `compilePlan`, by the id of the item. The list is empty where the subject was not found. */
   async find(plan: Plan, compiled: Compiled, footage: ReadonlyMap<string, Footage>): Promise<Map<string, Sighting[]>> {
     const looks = looksFor(plan, compiled, footage);
-    const missing = [...new Map(looks.filter((look) => !this.#known.has(keyOf(look))).map((look) => [keyOf(look), look])).values()];
-    const requests = Array.from({ length: Math.ceil(missing.length / PER_REQUEST) }, (_, index) =>
-      missing.slice(index * PER_REQUEST, (index + 1) * PER_REQUEST),
-    );
-    await mapLimited(requests, this.#options.parallel, (request) => this.#ask(request));
+    await Promise.all(sourcesOf(looks).map((source) => this.#load(source)));
+    const missing = new Map(looks.filter((look) => !(keyOf(look) in this.#knownOf(look))).map((look) => [`${look.footage.assetId}/${keyOf(look)}`, look]));
+    const all = [...missing.values()];
+    const requests = Array.from({ length: Math.ceil(all.length / PER_REQUEST) }, (_, index) => all.slice(index * PER_REQUEST, (index + 1) * PER_REQUEST));
+    try {
+      await mapLimited(requests, this.#options.parallel, (request) => this.#ask(request));
+    } finally {
+      await Promise.all(sourcesOf(all).map((source) => this.#save(source)));
+    }
 
     const sightings = new Map<string, Sighting[]>();
     for (const look of looks) {
-      const sighting = this.#known.get(keyOf(look));
+      const sighting = this.#knownOf(look)[keyOf(look)];
       sightings.set(look.item, [...(sightings.get(look.item) ?? []), ...(sighting ? [sighting] : [])]);
     }
     return sightings;
+  }
+
+  #knownOf({ footage }: Pick<Look, 'footage'>): Known {
+    return this.#known.get(footage.assetId)!;
+  }
+
+  async #load(source: Footage): Promise<void> {
+    if (this.#known.has(source.assetId)) return;
+    const stored = await readJson<StoredSightings>(fileOf(source));
+    this.#known.set(source.assetId, stored?.version === SIGHTINGS_VERSION ? stored.known : {});
+  }
+
+  async #save(source: Footage): Promise<void> {
+    await writeJson(fileOf(source), { version: SIGHTINGS_VERSION, known: this.#knownOf({ footage: source }) } satisfies StoredSightings);
   }
 
   async #ask(looks: readonly Look[]): Promise<void> {
@@ -84,12 +114,13 @@ export class SubjectFinder {
     const { pictures } = await this.#options.claude.ask({ system: FINDING_PROMPT, content, schema: boxesSchema, effort: 'low' });
     for (const [index, look] of looks.entries()) {
       const found = pictures.find(({ picture }) => picture === index + 1);
-      this.#known.set(keyOf(look), found?.visible ? sightingOf(found, look) : null);
+      this.#knownOf(look)[keyOf(look)] = found?.visible ? sightingOf(found, look) : null;
     }
   }
 }
 
-const keyOf = ({ footage, second, subject }: Look) => `${footage.assetId}/${second}/${subject}`;
+const keyOf = ({ second, subject }: Look) => `${second}/${subject}`;
+const sourcesOf = (looks: readonly Look[]) => [...new Set(looks.map(({ footage }) => footage))];
 
 /** Pixels of the small picture as parts of the whole one. */
 export function sightingOf(found: Omit<Found, 'picture' | 'visible'>, { footage, second }: Pick<Look, 'footage' | 'second'>): Sighting | null {

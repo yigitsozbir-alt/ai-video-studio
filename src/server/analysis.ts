@@ -34,7 +34,7 @@ const isUnheard = ({ heard }: StoredAsset) =>
 
 /** Pictures without movement and sound have nothing to measure. */
 export const needsAnalysis = (asset: StoredAsset): boolean =>
-  asset.status === 'ready' && asset.kind !== 'image' && (isUnmeasured(asset) || isUnheard(asset));
+  asset.status === 'ready' && asset.kind !== 'image' && !asset.made && (isUnmeasured(asset) || isUnheard(asset));
 
 function toSource(projectId: string, asset: StoredAsset): AnalysisSource | null {
   const { id, kind, prepared } = asset;

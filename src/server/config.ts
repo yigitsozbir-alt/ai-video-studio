@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { TRANSCRIBERS, type Transcriber } from '../core/analysis.ts';
+import { EFFORTS, type Effort } from '../core/edit.ts';
 
 /** Settings come from the environment and are read on use, so tests can change them. */
 
@@ -34,6 +35,25 @@ export const config = {
     const wanted = process.env.SPEECH_MODEL || 'turbo';
     if (wanted === 'off') return null;
     return TRANSCRIBERS.find((name) => name === wanted) ?? 'turbo';
+  },
+  /** The model that watches the footage and makes the edit. Its key is read by the client of the API itself. */
+  get claudeModel() {
+    return process.env.AI_MODEL || 'claude-opus-5-6';
+  },
+  get claudeEffort(): Effort {
+    return EFFORTS.find((effort) => effort === process.env.AI_EFFORT) ?? 'high';
+  },
+  /** Requests to Claude at the same time, for each edit. */
+  get claudeConcurrency() {
+    return positiveInteger('AI_CONCURRENCY', 4);
+  },
+  /** Pictures of all footage together that Claude watches before it edits. */
+  get claudePictures() {
+    return positiveInteger('AI_PICTURES', 1000);
+  },
+  /** Edits at the same time. They mostly wait for Claude. */
+  get editConcurrency() {
+    return positiveInteger('EDIT_CONCURRENCY', 2);
   },
   /** Browser tabs drawing frames side by side. Null lets Remotion choose. */
   get renderConcurrency() {

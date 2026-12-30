@@ -23,6 +23,7 @@ import {
   updateSettings,
   updateTrack,
 } from '../../src/core/timeline.ts';
+import { changePlan, type Change } from '../../src/director/changes.ts';
 import { compilePlan, mediaOf, PlanProblems, type Compiled } from '../../src/director/compile.ts';
 import { describeDocument, type Described } from '../../src/director/describe.ts';
 import { planSchema, type PictureItem, type Plan } from '../../src/director/plan.ts';
@@ -75,7 +76,7 @@ const shotOf = (described: Described, id: string) => described.plan.shots.find((
 
 describe('a film that nobody touched', () => {
   it('stays word for word', () => {
-    expect(describeEdited(made.document)).toEqual({ plan, changed: [], removed: [], isReordered: false, lost: [] });
+    expect(describeEdited(made.document)).toEqual({ plan, changed: [], removed: [], isReordered: false, tail: null, lost: [] });
   });
 
   it('keeps its words where only its neighbours change', () => {
@@ -112,6 +113,21 @@ describe('what somebody changes by hand', () => {
     expect(shot).toMatchObject({ subject: 'the woman', exact: true, why: 'Açılış.' });
     expect(shot.placed).toBeUndefined();
     expect(shot.out).toBeCloseTo(plan.shots[0]!.out! - 20 / 25, 2);
+  });
+
+  it('tells when something goes on after the last shot, and the music ends with the film without that', () => {
+    const { start, duration } = clipOf(made, 's5');
+    const described = describeEdited(settle(trimClip(made.document, idOf('s5'), 'end', start + duration - 10, media)));
+    expect(described).toMatchObject({ tail: 'end', changed: ['s5'], removed: [] });
+    expect(shotOf(described, 'end')).toMatchObject({ source: 'blank', out: 0.4 });
+    // It lasts as long as before, which is longer than the shot now.
+    expect(described.plan.overlays![0]).toMatchObject({ id: 'inset', until: { shot: 'end' } });
+    const changes: Change[] = [
+      { action: 'remove', ids: ['end'] },
+      { action: 'set', id: 'inset', fields: { until: { shot: 's5' } } },
+    ];
+    const { document } = compilePlan(planSchema.parse(changePlan(described.plan, changes).plan), { sources });
+    expect(documentDuration(document)).toBe(documentDuration(made.document) - 10);
   });
 
   it('lets a camera move last as long as the shot', () => {

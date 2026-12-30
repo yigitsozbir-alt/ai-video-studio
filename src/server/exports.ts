@@ -42,8 +42,10 @@ export async function listExports(projectId: string): Promise<ExportJob[]> {
   const ids = await listDirectory(paths.exports(projectId));
   const jobs = await Promise.all(
     ids.map(async (id) => {
+      // Asked first, because a job is in the queue from before its record exists until after its result is written.
+      const isQueued = queue.has(jobKey(projectId, id));
       const job = await readJson<StoredExport>(jobFile(projectId, id));
-      if (!job || job.status === 'done' || job.status === 'failed' || queue.has(jobKey(projectId, id))) return job;
+      if (!job || isQueued || job.status === 'done' || job.status === 'failed') return job;
       const error = 'Sunucu yeniden başladığı için yarıda kaldı.';
       return finish(projectId, job, { status: 'failed', error });
     }),
@@ -87,12 +89,10 @@ export async function createExport(
   };
   const directory = paths.export(projectId, job.id);
   const files = await collectSources(projectId, assets, path.join(directory, 'source'));
-  await writeJson(jobFile(projectId, job.id), job);
-  const partial = path.join(directory, 'video.partial.mp4');
-  enqueue(projectId, job, {
+  await enqueue(projectId, job, {
     document,
     files,
-    output: partial,
+    output: path.join(directory, 'video.partial.mp4'),
     shortSide: resolution,
     crf: CRF[quality],
     concurrency: config.renderConcurrency,
@@ -139,11 +139,14 @@ async function collectSources(projectId: string, assets: StoredAsset[], target: 
   return files;
 }
 
-function enqueue(projectId: string, queued: StoredExport, render: RenderJob): void {
+/** Resolves once the job is written down. */
+function enqueue(projectId: string, queued: StoredExport, render: RenderJob): Promise<void> {
   const key = jobKey(projectId, queued.id);
+  const isWritten = writeJson(jobFile(projectId, queued.id), queued);
   queue.add(key, async (signal) => {
     const job: StoredExport = { ...queued, status: 'rendering' };
     try {
+      await isWritten;
       await writeJson(jobFile(projectId, job.id), job);
       await runInProcess<RenderJob, RenderReport>('render-worker', render, {
         signal,
@@ -162,16 +165,21 @@ function enqueue(projectId: string, queued: StoredExport, render: RenderJob): vo
       progress.delete(key);
     }
   });
+  return isWritten;
 }
 
-function explain(error: unknown): string {
+/** Turns an unexpected error into words that help. Null when nothing is known about it. */
+export function knownCause(error: unknown): string | null {
   const text = String(error);
   if (/ENOSPC|No space left/i.test(text)) return 'Sunucuda yer kalmadı. Eski dosyaları silip yeniden deneyin.';
   if (/browser|chrom/i.test(text) && /download|launch|executable|ENOENT/i.test(text)) {
-    return 'Dışa aktarma için gereken Chrome başlatılamadı. README’deki “Sorun giderme” bölümüne bakın.';
+    return 'Görüntüyü çizen Chrome başlatılamadı. README’deki “Sorun giderme” bölümüne bakın.';
   }
-  return 'Video oluşturulamadı. Yeniden deneyin; sorun sürerse sunucu günlüğüne bakın.';
+  return null;
 }
+
+const explain = (error: unknown): string =>
+  knownCause(error) ?? 'Video oluşturulamadı. Yeniden deneyin; sorun sürerse sunucu günlüğüne bakın.';
 
 /** Cancels the job if it is still running and removes the video. */
 export async function deleteExport(projectId: string, jobId: string): Promise<void> {
@@ -184,6 +192,10 @@ async function requireExport(projectId: string, jobId: string): Promise<StoredEx
   const job = await readJson<StoredExport>(jobFile(projectId, jobId));
   if (!job) throw new HttpError(404, 'export_not_found', 'Dışa aktarma bulunamadı. Silinmiş olabilir.');
   return job;
+}
+
+export async function getExport(projectId: string, jobId: string): Promise<ExportJob> {
+  return toJob(projectId, await requireExport(projectId, jobId));
 }
 
 export async function finishedExport(projectId: string, jobId: string): Promise<{ file: string; downloadName: string }> {

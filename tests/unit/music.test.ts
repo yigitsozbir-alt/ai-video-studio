@@ -4,7 +4,7 @@ import fc from 'fast-check';
 import { describe, expect, onTestFinished, test } from 'vitest';
 import { gridOf, nameOfBeat, timeOfBeat } from '../../src/director/beats.ts';
 import { isMusic, levelGain } from '../../src/director/levels.ts';
-import { compose } from '../../src/music/compose.ts';
+import { compose, loadComposition } from '../../src/music/compose.ts';
 import { hertz, RATE } from '../../src/music/dsp.ts';
 import { INSTRUMENT_NAMES, INSTRUMENTS, KIT_NAMES } from '../../src/music/instruments.ts';
 import { METERS, NotationError, readChords, readHits, readNotes, type Meter } from '../../src/music/pattern.ts';
@@ -286,14 +286,13 @@ describe('a composition', () => {
   test('is a source whose beats and energy are known exactly', async () => {
     const { directory, remove } = await temporaryDirectory('composition');
     onTestFinished(remove);
-    const file = path.join(directory, 'piece.wav');
     const piece = score({
       ...{ tempo: 100, meter: '9/8', kit: 'acoustic' },
       sections: [{ name: 'quiet', bars: 1, drums: { shaker: 'o.o.o.o..' } }, { name: 'loud', bars: 3, drums: { kick: 'x.x.x.x..', snare: '.x.x.x.xx', crash: 'x' } }],
     });
-    const music = await compose(piece, { label: 'M1', file, signal });
+    const music = await compose(piece, { label: 'M1', into: directory, signal });
     expect(music).toMatchObject({ label: 'M1', kind: 'audio', name: 'Test', media: { kind: 'audio', hasAudio: true } });
-    expect((await readFile(file)).toString('latin1', 0, 4)).toBe('RIFF');
+    expect((await readFile(path.join(music.directory, 'original'))).toString('latin1', 0, 4)).toBe('RIFF');
 
     const grid = gridOf('music', music.analysis!.music, 0, 0, 1);
     expect(isMusic(music)).toBe(true);
@@ -303,8 +302,13 @@ describe('a composition', () => {
     const [quiet, loud] = music.analysis!.music!.sections;
     expect(loud!.energy).toBe(1);
     expect(quiet!.energy).toBeLessThan(0.7);
-    expect(music.report).toMatch(/M1 "Test" is ready: 4 bars of 9\/8 at 100 beats per minute/);
+    expect(music.report).toMatch(/^"Test": 4 bars of 9\/8 at 100 beats per minute/);
     expect(music.report).toMatch(/the last one of a bar half as long again/);
     expect(music.report).toMatch(/- loud: bars 2–4, 2\.70–10\.80 s, energy 100%/);
+
+    // A later edit finds everything in the folder, whatever the piece is called there.
+    const { assetId: id, media } = music;
+    const record = { ...{ id, media, label: 'M2', name: 'Müzik: Test', kind: 'audio' as const }, directory: music.directory, picture: null, recordedAt: null };
+    expect(await loadComposition(record)).toEqual({ ...music, label: 'M2' });
   });
 });

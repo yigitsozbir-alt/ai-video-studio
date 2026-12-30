@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { Analysis, Listening } from '../core/analysis.ts';
-import type { AssetKind, MediaInfo } from '../core/asset.ts';
+import type { AssetKind, MadeSound, MediaInfo } from '../core/asset.ts';
 import { readJson } from '../server/files.ts';
 import type { FootageFile } from './frames.ts';
 import type { Observation } from './observe.ts';
@@ -39,18 +39,21 @@ export async function loadFootage({ id, label, name, kind, media, directory, pic
   return { label, assetId: id, name, kind, media, analysis, listening, directory, file, recordedAt, observation };
 }
 
-const LETTERS: Record<AssetKind, string> = { video: 'V', image: 'P', audio: 'S' };
+const LETTERS: Record<AssetKind | MadeSound, string> = { video: 'V', image: 'P', audio: 'S', music: 'M', effect: 'E' };
 
-/** V1, V2, P1, S1 … in the order the files were added. Names that were given before stay. */
-export function labelAll(assets: ReadonlyArray<{ id: string; kind: AssetKind }>, known: Readonly<Record<string, string>> = {}): Record<string, string> {
+/** V1, V2, P1, S1 … in the order the files were added, and M1 for composed music. Names that were given before stay. */
+export function labelAll(
+  assets: ReadonlyArray<{ id: string; kind: AssetKind; made?: MadeSound }>,
+  known: Readonly<Record<string, string>> = {},
+): Record<string, string> {
   const labels: Record<string, string> = {};
   const counts: Record<string, number> = {};
   for (const label of Object.values(known)) {
     const letter = label[0]!;
     counts[letter] = Math.max(counts[letter] ?? 0, Number(label.slice(1)));
   }
-  for (const { id, kind } of assets) {
-    const letter = LETTERS[kind];
+  for (const { id, kind, made } of assets) {
+    const letter = LETTERS[made ?? kind];
     labels[id] = known[id] ?? `${letter}${(counts[letter] = (counts[letter] ?? 0) + 1)}`;
   }
   return labels;

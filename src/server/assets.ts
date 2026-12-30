@@ -1,6 +1,7 @@
 import { copyFile, link, mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { Asset, AssetKind, AssetStatus } from '../core/asset.ts';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { isPending, type Asset, type AssetKind, type AssetStatus, type MadeSound } from '../core/asset.ts';
 import { createId } from '../core/ids.ts';
 import { analysisIdle, cancelAnalysis, needsAnalysis, requestAnalysis } from './analysis.ts';
 import { assetFile, listStoredAssets, readAsset, type DriveOrigin, type StoredAsset } from './asset-store.ts';
@@ -51,6 +52,7 @@ function toAsset(projectId: string, stored: StoredAsset): Asset {
     error: stored.error,
     size: stored.size,
     createdAt: stored.createdAt,
+    made: stored.made ?? null,
     media: prepared?.media ?? null,
     pictureUrl: prepared?.picture ? url(prepared.picture) : null,
     audioUrl: prepared?.hasAudioFile ? url('audio.m4a') : null,
@@ -107,6 +109,40 @@ export async function addDriveAsset(
   await writeJson(assetFile(projectId, asset.id), asset);
   resume(projectId, asset);
   return toAsset(projectId, asset);
+}
+
+/** A sound that the AI made. */
+export interface NewSound {
+  id: string;
+  name: string;
+  made: MadeSound;
+  /** Holds the recording as `original`, and everything that is known about it. */
+  directory: string;
+}
+
+/** Adds sounds that the project does not have yet, and waits until they can be played. */
+export async function addSounds(projectId: string, sounds: readonly NewSound[], signal: AbortSignal): Promise<void> {
+  const known = new Map((await listStoredAssets(projectId)).map((asset) => [asset.id, asset]));
+  for (const { id, name, made, directory: from } of sounds) {
+    if (known.get(id)?.status === 'ready') continue;
+    const directory = paths.asset(projectId, id);
+    await mkdir(directory, { recursive: true });
+    for (const file of await listDirectory(from)) await copyFile(path.join(from, file), path.join(directory, file));
+    const { size } = await stat(path.join(directory, 'original'));
+    const asset: StoredAsset = { ...newAsset(name, 'audio', size, 'processing'), id, made };
+    await writeJson(assetFile(projectId, id), asset);
+    resume(projectId, asset);
+  }
+  for (const { id } of sounds) {
+    while (isPending(await readAsset(projectId, id))) await sleep(100, undefined, { signal });
+    const { status, name, error } = await readAsset(projectId, id);
+    if (status === 'failed') throw new HttpError(500, 'sound_failed', `“${name}” projeye eklenemedi. ${error ?? ''}`.trim());
+  }
+}
+
+/** Goes on with transfers and preparations that a restart interrupted. */
+export async function resumeAssets(projectId: string): Promise<void> {
+  for (const asset of await listStoredAssets(projectId)) resume(projectId, asset);
 }
 
 /** Queues the work an asset still needs. Does nothing when it is queued already. */

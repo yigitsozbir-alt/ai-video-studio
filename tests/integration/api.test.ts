@@ -50,6 +50,7 @@ describe('projects', () => {
       duration: 0,
       aspect: '16:9',
       coverUrl: null,
+      isEditing: false,
     });
 
     const opened = await call(projectRoute.GET, 'GET', { projectId: project.id });

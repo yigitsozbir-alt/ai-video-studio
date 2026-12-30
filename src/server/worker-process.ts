@@ -12,7 +12,7 @@ interface WorkerOptions<Report> {
 
 /** Runs a job in a process of its own. `script` is a file in src/worker. Resolves when the job is done. */
 export function runInProcess<Job, Report>(
-  script: 'render-worker' | 'analysis-worker',
+  script: 'render-worker' | 'analysis-worker' | 'director-worker',
   job: Job,
   { signal, onReport, execArgv = [] }: WorkerOptions<Report>,
 ): Promise<void> {

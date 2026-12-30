@@ -8,8 +8,10 @@ import { HttpError } from './errors.ts';
  *
  *   data/projects/<project>/project.json
  *   data/projects/<project>/media/<asset>/asset.json, original, preview.mp4, ...
- *                                         analysis.json, listening.json
+ *                                         analysis.json, listening.json, observation.json, ...
  *   data/projects/<project>/exports/<job>/job.json, video.mp4
+ *   data/projects/<project>/edits/<edit>/edit.json, film.json, sounds/
+ *   data/projects/<project>/kept/<id>.json   timelines that made way for another one
  *   data/uploads/<upload>/upload.json, data
  *   data/google/<session>.json   encrypted tokens of a connected account
  *   data/models/<model>/         speech models, see src/analysis/models.ts
@@ -29,6 +31,10 @@ export const paths = {
   asset: (projectId: string, assetId: string) => path.join(paths.media(projectId), checked(assetId)),
   exports: (projectId: string) => path.join(paths.project(projectId), 'exports'),
   export: (projectId: string, jobId: string) => path.join(paths.exports(projectId), checked(jobId)),
+  edits: (projectId: string) => path.join(paths.project(projectId), 'edits'),
+  edit: (projectId: string, editId: string) => path.join(paths.edits(projectId), checked(editId)),
+  kept: (projectId: string) => path.join(paths.project(projectId), 'kept'),
+  keptFile: (projectId: string, id: string) => path.join(paths.kept(projectId), `${checked(id)}.json`),
   uploads: () => path.join(config.dataDir, 'uploads'),
   upload: (uploadId: string) => path.join(paths.uploads(), checked(uploadId)),
   googleAccounts: () => path.join(config.dataDir, 'google'),

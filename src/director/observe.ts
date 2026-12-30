@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { clamp } from '../core/time.ts';
 import { writeJson } from '../server/files.ts';
 import { mapLimited } from '../server/parallel.ts';
-import type { Claude, Content } from './claude.ts';
+import { Refusal, type Claude, type Content } from './claude.ts';
 import { describeLines, describeSounds, hearingNote, pictureTimeline } from './facts.ts';
 import type { Footage } from './footage.ts';
 import { encode } from './sheet.ts';
@@ -93,6 +93,8 @@ export interface WatchOptions extends FrameOptions {
   parallel: number;
   /** Called after each piece of footage with its notes. */
   onWatched: (footage: Footage, observation: Observation) => void;
+  /** Claude does not want to look at a piece of footage. It stays without notes. */
+  onRefused: (footage: Footage) => void;
   onProgress: (fraction: number) => void;
 }
 
@@ -104,7 +106,7 @@ const isWatched = ({ kind, observation }: Footage) => kind === 'audio' || observ
 
 /** Fills in `observation` of everything with a picture. */
 export async function watchFootage(footage: readonly Footage[], options: WatchOptions): Promise<void> {
-  const { budget, parallel, onWatched, onProgress } = options;
+  const { budget, parallel, onWatched, onRefused, onProgress } = options;
   const missing = footage.filter((item) => !isWatched(item) && item.file);
   const videos = missing.filter(({ kind }) => kind === 'video');
   const photos = missing.filter(({ kind }) => kind === 'image');
@@ -126,19 +128,38 @@ export async function watchFootage(footage: readonly Footage[], options: WatchOp
     onWatched(item, observation);
   };
 
+  const refused = new Set<Footage>();
   const notes = new Map<Part, z.infer<typeof watchedSchema>>();
   await mapLimited([...parts, ...groups], parallel, async (work) => {
     if (Array.isArray(work)) {
-      const found = await lookAtPhotos(work, options);
-      for (const [index, photo] of work.entries()) await finish(photo, found[index]!);
+      for (const [index, observation] of (await lookAtPhotos(work, options)).entries()) {
+        if (observation) await finish(work[index]!, observation);
+        else onRefused(work[index]!);
+      }
       count(work.length);
       return;
     }
-    notes.set(work, await watchPart(work, options));
+    const watched = refused.has(work.video) ? null : await unlessRefused(watchPart(work, options));
     count(work.seconds.length);
+    if (!watched) {
+      if (!refused.has(work.video)) onRefused(work.video);
+      refused.add(work.video);
+      return;
+    }
+    notes.set(work, watched);
     const siblings = parts.filter(({ video }) => video === work.video);
     if (siblings.every((part) => notes.has(part))) await finish(work.video, joinNotes(siblings.map((part) => ({ part, notes: notes.get(part)! }))));
   });
+}
+
+/** One piece of footage that Claude does not want to see must not stop the whole film. */
+async function unlessRefused<Result>(answer: Promise<Result>): Promise<Result | null> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (error instanceof Refusal) return null;
+    throw error;
+  }
 }
 
 interface Part {
@@ -235,7 +256,18 @@ export function joinNotes(parts: Array<{ part: Pick<Part, 'from' | 'to'>; notes:
 
 const tidy = (second: number) => Math.round(second * 10) / 10;
 
-async function lookAtPhotos(photos: Footage[], options: WatchOptions): Promise<Observation[]> {
+/** Null for photos that Claude does not want to see. */
+async function lookAtPhotos(photos: Footage[], options: WatchOptions): Promise<Array<Observation | null>> {
+  const observations = await unlessRefused(describePhotos(photos, options));
+  if (observations) return observations;
+  if (photos.length === 1) return [null];
+  // A single one of them is enough for a refusal, so each gets its own chance.
+  const found: Array<Observation | null> = [];
+  for (const photo of photos) found.push(...(await lookAtPhotos([photo], options)));
+  return found;
+}
+
+async function describePhotos(photos: Footage[], options: WatchOptions): Promise<Observation[]> {
   const content: Content[] = [];
   for (const { file, label, name, media } of photos) {
     const picture = await readFrame(file!, 0, { width: 1000, height: 1000 }, options);

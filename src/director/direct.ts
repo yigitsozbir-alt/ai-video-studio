@@ -1,13 +1,14 @@
 import type { BetaMessage, BetaToolResultBlockParam, BetaToolUseBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { z } from 'zod';
-import type { AspectRatio } from '../core/document.ts';
+import type { Brief, Effort } from '../core/edit.ts';
 import type { Composition } from '../music/compose.ts';
 import { ScoreProblems } from '../music/perform.ts';
 import { COMPOSING, scoreSchema, type Score } from '../music/score.ts';
 import { changedItems, changePlan, changeSchema } from './changes.ts';
-import { ClaudeError, echoOf, type Claude, type Content, type Effort, type Message, type Tool } from './claude.ts';
+import { ClaudeError, echoOf, type Claude, type Content, type Message, type Tool } from './claude.ts';
 import type { Sighting } from './camera.ts';
 import { compilePlan, PlanProblems, type Compiled } from './compile.ts';
+import type { ByHand } from './describe.ts';
 import { describeFootage, overviewFrames } from './dossier.ts';
 import { cutsIn, describeLines, describeLoudness, describePicture, describeSounds, hearingNote, pictureFacts } from './facts.ts';
 import type { SubjectFinder } from './follow.ts';
@@ -26,21 +27,13 @@ import { cutFrames, drawStory, storyFrames, type DrawStills, type StoryFrame } f
  * plan of the film, sees how it turned out and improves it until it is done.
  */
 
-export interface Brief {
-  /** In the person's own words. */
-  request: string;
-  /** Null leaves the decision to the director, here and below. */
-  aspect: AspectRatio | null;
-  seconds: number | null;
-  captions: boolean | null;
-  music: boolean | null;
-}
-
-/** An edit that exists already, and that the request is about. */
+/** A film that exists already, and that the request is about. */
 export interface EarlierEdit {
   plan: Plan;
-  /** What was asked for before, the oldest first. */
+  /** What was asked for before, the oldest first. Empty when the person put the film together by hand. */
   requests: string[];
+  /** What the person changed since then. The plan contains it. */
+  byHand: ByHand;
 }
 
 export interface Edit {
@@ -74,7 +67,7 @@ export interface DirectOptions extends FrameOptions {
   onNote: (note: string) => void;
   /** Shots of the plan that is being written. */
   onWriting: (shots: number) => void;
-  /** A version of the film that can be shown. */
+  /** A new version of the film that can be shown. */
   onVersion: (plan: Plan, compiled: Compiled) => void;
   /** Somebody else is watching the film before it is handed over. */
   onReview: () => void;
@@ -237,23 +230,18 @@ class Director {
       ...(sheets.length > 0 ? [{ type: 'text', text: 'One picture of every moment. The labels give the source and the second.' } as const] : []),
       ...sheets.map(({ data }) => pictureOf(data)),
     ];
-    for (const { report, score } of this.#music.values()) {
-      content.push({ type: 'text', text: `Music that was written for this film before:\n${report}\nIts score:\n${JSON.stringify(score)}` });
+    for (const { label, report, score } of this.#music.values()) {
+      content.push({ type: 'text', text: `Music that was written for this film before:\n${label} ${report}\nIts score:\n${JSON.stringify(score)}` });
     }
     if (earlier) {
-      const answer = await this.#build(earlier.plan).catch((error: unknown) => {
+      const film = await this.#build(earlier.plan, { isNew: false }).catch((error: unknown) => {
         // Footage it uses may be gone.
         if (error instanceof Mistake) return [{ type: 'text' as const, text: error.message }];
         throw error;
       });
-      const before = earlier.requests.map((request) => `<request>\n${request}\n</request>`).join('\n');
-      content.push(
-        { type: 'text', text: `The film exists already. This was asked for before:\n${before}\n\nThis is its plan:\n${JSON.stringify(earlier.plan)}` },
-        ...answer,
-        { type: 'text', text: 'The person has watched it and now wants a change. Use change_plan, and leave everything as it is that the change does not touch.' },
-      );
+      content.push({ type: 'text', text: historyOf(earlier) }, ...film, { type: 'text', text: wishFor(earlier) });
     }
-    content.push({ type: 'text', text: [`<request>\n${brief.request}\n</request>`, '', ...settings(brief)].join('\n') });
+    content.push({ type: 'text', text: [`<request>\n${brief.request}\n</request>`, '', ...settings(brief, earlier !== null)].join('\n') });
     return content;
   }
 
@@ -425,7 +413,8 @@ class Director {
       throw new Mistake(listOf('The piece cannot be played yet. Correct this and send the whole score again', error.problems));
     }
     this.#music.set(label, composition);
-    const answer = { type: 'text' as const, text: composition.report };
+    const use = `Play it in the film with music: [{"id": "music", "source": "${label}"}].`;
+    const answer = { type: 'text' as const, text: `The piece is ready. ${label} ${composition.report}\n${use}` };
     // A film that plays the old version is built again with the new one.
     const plan = this.#version?.plan;
     const isPlayed = [...(plan?.music ?? []), ...(plan?.sounds ?? [])].some(({ source }) => source === label);
@@ -460,7 +449,7 @@ class Director {
   }
 
   /** Turns a plan into a film and shows what became of it. */
-  async #build(plan: Plan) {
+  async #build(plan: Plan, { isNew = true } = {}) {
     const { finder, brief, drawStills, onVersion } = this.#options;
     const sources = this.#sources;
     this.#draft = plan;
@@ -477,8 +466,10 @@ class Director {
     const before = this.#version?.plan;
     this.#version = { plan, compiled };
     this.#isBroken = false;
-    this.#versions += 1;
-    onVersion(plan, compiled);
+    if (isNew) {
+      this.#versions += 1;
+      onVersion(plan, compiled);
+    }
 
     const isWhole = !before || JSON.stringify(framing(before)) !== JSON.stringify(framing(plan));
     const frames = isWhole ? storyFrames(compiled, STORY_FRAMES) : storyFrames(compiled, CHANGED_FRAMES, changedItems(before, plan));
@@ -509,11 +500,44 @@ const listOf = (title: string, items: string[]) => `${title}:\n${items.map((item
 /** In a change, null means that a field goes away. */
 const withoutNullsExceptChanges = (name: string, input: unknown) => (name === 'change_plan' ? input : withoutNulls(input));
 
-function settings({ aspect, seconds, captions, music }: Brief): string[] {
-  const wish = (value: boolean | null) => (value === null ? 'your decision' : value ? 'yes' : 'no');
+const quoted = (request: string) => `<request>\n${request}\n</request>`;
+
+/** How the film that exists already came to be. */
+function historyOf({ plan, requests, byHand: { changed, removed, isReordered, tail } }: EarlierEdit): string {
+  const isMadeByHand = requests.length === 0;
+  const changes = [
+    ...(changed.length > 0 ? [`they changed or added ${changed.join(', ')}`] : []),
+    ...(removed.length > 0 ? [`they took out ${removed.join(', ')}`] : []),
+    ...(isReordered ? ['they changed the order'] : []),
+  ];
   return [
-    `Format: ${aspect ?? 'your decision. Vertical for phones and social media, otherwise the shape of most of the footage'}`,
-    `Length: ${seconds === null ? 'your decision, unless the request names one' : `about ${seconds} seconds`}`,
+    isMadeByHand ? 'The film exists already. The person put it together by hand.' : `The film exists already. This was asked for before:\n${requests.map(quoted).join('\n')}`,
+    ...(changes.length > 0 && !isMadeByHand
+      ? [`Afterwards the person corrected it by hand: ${changes.join('; ')}. That is how they want it, so it stays unless the request is about it.`]
+      : []),
+    ...(tail === null ? [] : [emptyEnd(plan, tail)]),
+    `This is its plan${changes.length > 0 ? ', with everything they did by hand' : ''}:\n${JSON.stringify(plan)}`,
+  ].join('\n\n');
+}
+
+/** Whoever makes the last shot shorter by hand seldom notices that the music goes on without it. */
+function emptyEnd({ overlays = [], titles = [], music = [], sounds = [] }: Plan, tail: string): string {
+  const tied = [...overlays, ...titles, ...music, ...sounds].filter(({ start, until }) => [start?.shot, until?.shot].includes(tail)).map(({ id }) => id);
+  const others = tied.length > 0 ? ` and let ${tied.join(', ')} end with the last shot` : '';
+  return `The screen is empty at the end (${tail}), only because something else goes on after the last shot. If that was hardly meant, take ${tail} out${others}. Music ends with the film by itself.`;
+}
+
+const wishFor = ({ requests }: EarlierEdit): string =>
+  requests.length > 0
+    ? 'The person has watched it and now wants a change. Use change_plan, and leave everything as it is that the change does not touch.'
+    : 'The person now hands it over to you. Go on with their film: use change_plan, and leave everything as it is that the request does not touch. Only submit a new plan when they ask for another film.';
+
+function settings({ aspect, seconds, captions, music }: Brief, isChange: boolean): string[] {
+  const open = isChange ? 'as it is, unless the request says otherwise' : 'your decision';
+  const wish = (value: boolean | null) => (value === null ? open : value ? 'yes' : 'no');
+  return [
+    `Format: ${aspect ?? (isChange ? open : `${open}. Vertical for phones and social media, otherwise the shape of most of the footage`)}`,
+    `Length: ${seconds !== null ? `about ${seconds} seconds` : isChange ? open : `${open}, unless the request names one`}`,
     `Captions: ${wish(captions)}`,
     `Music: ${wish(music)}`,
   ];

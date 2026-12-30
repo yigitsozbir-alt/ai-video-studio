@@ -7,6 +7,9 @@ export type AssetStatus = 'importing' | 'processing' | 'ready' | 'failed';
 export const isPending = (asset: { status: AssetStatus }): boolean =>
   asset.status === 'importing' || asset.status === 'processing';
 
+/** Sounds that the AI made for a film. Everything else is footage. */
+export type MadeSound = 'music' | 'effect';
+
 /** What the timeline needs to know about a source. */
 export interface MediaInfo {
   kind: AssetKind;
@@ -48,6 +51,8 @@ export interface Asset {
   error: string | null;
   size: number;
   createdAt: string;
+  /** Null for footage. */
+  made: MadeSound | null;
   media: MediaInfo | null;
   /** Light picture source for the preview: an MP4 without sound, or an image. */
   pictureUrl: string | null;

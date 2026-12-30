@@ -9,10 +9,10 @@ import type {
 } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { z } from 'zod';
+import type { Cost, Effort } from '../core/edit.ts';
 
 /** Everything that is said to Claude goes through here: repeats, refusals, errors and what it costs. */
 
-export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type Content = BetaContentBlockParam;
 export type Message = BetaMessageParam;
 export type Tool = BetaTool;
@@ -37,6 +37,9 @@ export class ClaudeError extends Error {
     this.details = details;
   }
 }
+
+/** Claude does not want to work with what it was shown. Asking again would not change that. */
+export class Refusal extends ClaudeError {}
 
 interface AskOptions<Schema extends z.ZodType> {
   system: string;
@@ -187,7 +190,7 @@ function jsonOf({ content }: BetaMessage): unknown {
 }
 
 const refusal = ({ stop_details: details }: BetaMessage) =>
-  new ClaudeError(
+  new Refusal(
     'Claude bu içerik üzerinde çalışmayı reddetti.',
     details?.type === 'refusal' ? (details.explanation ?? details.category ?? null) : null,
   );
@@ -225,15 +228,6 @@ const PRICES: Record<string, { input: number; output: number; read: number; writ
   'claude-opus-5-6': { input: 4, output: 20, read: 0.2, write: 5 },
   'claude-sonnet-5-6': { input: 2, output: 10, read: 0.1, write: 2.5 },
 };
-
-export interface Cost {
-  requests: number;
-  /** Tokens that were read, from the cache or not. */
-  input: number;
-  output: number;
-  /** Null when the price of a model is unknown. */
-  dollars: number | null;
-}
 
 export class CostMeter {
   #cost: Cost = { requests: 0, input: 0, output: 0, dollars: 0 };

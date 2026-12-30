@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { Transcriber } from '../core/analysis.ts';
-import type { AssetKind, AssetStatus } from '../core/asset.ts';
+import type { AssetKind, AssetStatus, MadeSound } from '../core/asset.ts';
 import type { DriveReference } from '../core/drive.ts';
 import type { SpeechRange } from '../core/sound.ts';
 import { HttpError } from './errors.ts';
@@ -21,6 +21,8 @@ export interface StoredAsset {
   size: number;
   createdAt: string;
   prepared: PreparedMedia | null;
+  /** Set for sounds that the AI made for a film. Everything about them is known, so they are never analysed. */
+  made?: MadeSound;
   /** Where the file comes from when it was not uploaded. */
   origin?: DriveOrigin;
   /** Set once the picture and the sound were measured. */
@@ -50,6 +52,7 @@ export async function readAsset(projectId: string, assetId: string): Promise<Sto
   return asset;
 }
 
+/** The oldest first. */
 export async function listStoredAssets(projectId: string): Promise<StoredAsset[]> {
   const ids = await listDirectory(paths.media(projectId));
   const assets = await Promise.all(ids.map((id) => readJson<StoredAsset>(assetFile(projectId, id))));

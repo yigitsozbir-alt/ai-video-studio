@@ -59,13 +59,19 @@ export interface MadeVersion {
   items: Readonly<Record<string, string>>;
 }
 
-export interface Described {
-  plan: Plan;
-  /** Ids of items that somebody changed or added by hand. */
+/** What somebody did to a film by hand. */
+export interface ByHand {
+  /** Ids of items that were changed or added. */
   changed: string[];
-  /** Ids of items that somebody took out. */
+  /** Ids of items that were taken out. */
   removed: string[];
   isReordered: boolean;
+  /** Id of an empty screen at the end that is only there because something else goes on after the last shot. */
+  tail: string | null;
+}
+
+export interface Described extends ByHand {
+  plan: Plan;
   /** Ids of what is on the timeline and cannot be written down. */
   lost: string[];
 }
@@ -92,7 +98,7 @@ const LEAST_VOLUME = 0.001;
 const LARGEST_TITLE = 0.6;
 const BY_HAND = 'Elle eklendi.';
 const NO_PICTURE = 'Burada görüntü yok.';
-const SOUND_GOES_ON = 'Görüntü bitti, ses sürüyor.';
+const REST_GOES_ON = 'Son çekim bitti, gerisi sürüyor.';
 
 const SHOT_TIMES = ['in', 'out', 'beats', 'speed', 'tighten', 'punch', 'exact', 'soundLead', 'soundTail', 'naturalSound'] as const;
 const OVERLAY_TIMES = ['in', 'out', 'until', 'speed', 'start'] as const;
@@ -130,6 +136,7 @@ class Describer {
   readonly #lost = new Set<string>();
   /** Empty screens where the main track shows nothing. */
   readonly #gaps = new Set<string>();
+  #tail: string | null = null;
   /** True once the usual order of what lies in front of each other turned out to be wrong. */
   #isLayered = false;
   /** The clips of every item in the current attempt. */
@@ -180,6 +187,7 @@ class Describer {
       changed: PLAN_LISTS.flatMap((list) => (plan[list] ?? []).map(({ id }) => id)).filter(isChanged),
       removed: [...this.#made].filter(([, { now }]) => now.length === 0).map(([id]) => id),
       isReordered: before.join() !== ids.filter((id) => before.includes(id)).join(),
+      tail: this.#tail,
       lost: [...this.#lost],
     };
   }
@@ -369,10 +377,11 @@ class Describer {
     const blank = (id: string, frames: number, change: Partial<Shot> = {}) => {
       add({ id, source: BLANK, out: this.#seconds(frames), why: BY_HAND, ...change }, cursor + frames);
     };
-    const gap = (name: string, frames: number, why: string) => {
+    const gap = (name: string, frames: number, why: string): string => {
       const id = this.#nameFor(`${name}/${cursor}`, name);
       this.#gaps.add(id);
       blank(id, frames, { why });
+      return id;
     };
     const clips = this.#film.main;
     for (let index = 0; index < clips.length; ) {
@@ -399,7 +408,7 @@ class Describer {
       }
       add({ ...this.#shot(clip), ...edges }, clipEnd(clip));
     }
-    if (this.#film.length > cursor) gap('end', this.#film.length - cursor, SOUND_GOES_ON);
+    this.#tail = this.#film.length > cursor ? gap('end', this.#film.length - cursor, REST_GOES_ON) : null;
     if (shots.length === 0) gap('end', 2, NO_PICTURE);
     this.#end = cursor;
     return shots;
