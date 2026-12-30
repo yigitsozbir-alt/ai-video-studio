@@ -1,6 +1,9 @@
 import type { BetaMessage, BetaToolResultBlockParam, BetaToolUseBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { z } from 'zod';
 import type { AspectRatio } from '../core/document.ts';
+import type { Composition } from '../music/compose.ts';
+import { ScoreProblems } from '../music/perform.ts';
+import { COMPOSING, scoreSchema, type Score } from '../music/score.ts';
 import { changedItems, changePlan, changeSchema } from './changes.ts';
 import { ClaudeError, echoOf, type Claude, type Content, type Effort, type Message, type Tool } from './claude.ts';
 import type { Sighting } from './camera.ts';
@@ -14,6 +17,7 @@ import { pictureOf } from './observe.ts';
 import { describeIssues, planSchema, withoutNulls, type Plan } from './plan.ts';
 import { directingPrompt } from './prompts.ts';
 import { filmReport } from './report.ts';
+import type { Source, SourceMap } from './source.ts';
 import { drawStory, storyFrames, type DrawStills } from './storyboard.ts';
 
 /**
@@ -45,6 +49,8 @@ export interface Edit {
   decisions: string[];
   /** What of the request could not be done. */
   missing: string | null;
+  /** Music that was written for the film and plays in it. */
+  compositions: Composition[];
 }
 
 export interface DirectOptions extends FrameOptions {
@@ -55,8 +61,12 @@ export interface DirectOptions extends FrameOptions {
   footage: Footage[];
   brief: Brief;
   earlier: EarlierEdit | null;
+  /** Music that was written for this film before. */
+  compositions: Composition[];
   finder: SubjectFinder;
   drawStills: DrawStills;
+  /** Plays a score and records it. */
+  compose: (score: Score, label: string) => Promise<Composition>;
   /** What the director is doing, in its own words. */
   onNote: (note: string) => void;
   /** Shots of the plan that is being written. */
@@ -95,6 +105,11 @@ const lookSchema = z.strictObject({
 });
 const lookAtEditSchema = z.strictObject({ note, seconds: z.array(second).min(1).max(18).describe('Seconds of the film.') });
 const wordsSchema = z.strictObject({ note, source: z.string(), from: second, to: second });
+const composeSchema = z.strictObject({
+  note,
+  replaces: z.string().optional().describe('Label of an earlier piece that this one takes the place of, such as M1. Left out: it is an additional piece.'),
+  score: scoreSchema,
+});
 const submitSchema = z.strictObject({ note, plan: planSchema });
 const changesSchema = z.strictObject({ note, changes: z.array(changeSchema).min(1).max(200) });
 const finishSchema = z.strictObject({
@@ -111,6 +126,10 @@ const TOOLS = {
   read_words: {
     description: 'Lists every spoken word of a stretch with the second at which it starts and ends.',
     schema: wordsSchema,
+  },
+  compose_music: {
+    description: COMPOSING,
+    schema: composeSchema,
   },
   submit_plan: {
     description:
@@ -149,6 +168,7 @@ export function direct(options: DirectOptions): Promise<Edit> {
 class Director {
   readonly #options: DirectOptions;
   readonly #footage: ReadonlyMap<string, Footage>;
+  readonly #music: Map<string, Composition>;
   /** The plan as it was written last. It may still have problems. */
   #draft: Record<string, unknown> | null = null;
   /** The last plan that became a film. */
@@ -160,11 +180,12 @@ class Director {
   constructor(options: DirectOptions) {
     this.#options = options;
     this.#footage = new Map(options.footage.map((item) => [item.label, item]));
+    this.#music = new Map(options.compositions.map((item) => [item.label, item]));
   }
 
   async run(): Promise<Edit> {
     const { claude, effort, language, onWriting } = this.#options;
-    const system = directingPrompt(language, { canCompose: false });
+    const system = directingPrompt(language);
     const tools = definitions();
     const messages: Message[] = [{ role: 'user', content: await this.#opening() }];
     let idle = 0;
@@ -189,7 +210,9 @@ class Director {
     }
     if (!this.#version) throw new ClaudeError('Claude bu çekimlerden bir kurgu çıkaramadı.');
     const { summary, decisions, missing } = this.#finished ?? { summary: this.#version.plan.story, decisions: [] };
-    return { ...this.#version, summary, decisions, missing: missing?.trim() || null };
+    const played = new Set(this.#version.compiled.sounds.map(({ source }) => source.label));
+    const compositions = [...this.#music.values()].filter(({ label }) => played.has(label));
+    return { ...this.#version, summary, decisions, missing: missing?.trim() || null, compositions };
   }
 
   async #opening(): Promise<Content[]> {
@@ -200,6 +223,9 @@ class Director {
       ...(sheets.length > 0 ? [{ type: 'text', text: 'One picture of every moment. The labels give the source and the second.' } as const] : []),
       ...sheets.map(({ data }) => pictureOf(data)),
     ];
+    for (const { report, score } of this.#music.values()) {
+      content.push({ type: 'text', text: `Music that was written for this film before:\n${report}\nIts score:\n${JSON.stringify(score)}` });
+    }
     if (earlier) {
       const answer = await this.#build(earlier.plan).catch((error: unknown) => {
         // Footage it uses may be gone.
@@ -258,6 +284,8 @@ class Director {
         return this.#lookAtFootage(parsed.data as z.infer<typeof lookSchema>);
       case 'read_words':
         return [this.#readWords(parsed.data as z.infer<typeof wordsSchema>)];
+      case 'compose_music':
+        return this.#compose(parsed.data as z.infer<typeof composeSchema>);
       case 'submit_plan':
         return this.#build((parsed.data as z.infer<typeof submitSchema>).plan);
       case 'change_plan':
@@ -333,6 +361,32 @@ class Director {
   }
 
   /* ---------------------------------------------------------------- */
+  /* Music                                                             */
+  /* ---------------------------------------------------------------- */
+
+  async #compose({ replaces, score }: z.infer<typeof composeSchema>): Promise<Array<Extract<Content, { type: 'text' | 'image' }>>> {
+    if (replaces !== undefined && !this.#music.has(replaces)) throw new Mistake(`There is no piece "${replaces}" to replace.`);
+    const label = replaces ?? `M${1 + Math.max(0, ...[...this.#music.keys()].map((name) => Number(name.slice(1))))}`;
+    let composition: Composition;
+    try {
+      composition = await this.#options.compose(score, label);
+    } catch (error) {
+      if (!(error instanceof ScoreProblems)) throw error;
+      throw new Mistake(listOf('The piece cannot be played yet. Correct this and send the whole score again', error.problems));
+    }
+    this.#music.set(label, composition);
+    const answer = { type: 'text' as const, text: composition.report };
+    // A film that plays the old version is built again with the new one.
+    const plan = this.#version?.plan;
+    const isPlayed = [...(plan?.music ?? []), ...(plan?.sounds ?? [])].some(({ source }) => source === label);
+    return plan && isPlayed && !this.#isBroken && this.#versions < MOST_VERSIONS ? [answer, ...(await this.#build(plan))] : [answer];
+  }
+
+  get #sources(): SourceMap {
+    return new Map<string, Source>([...this.#footage, ...this.#music]);
+  }
+
+  /* ---------------------------------------------------------------- */
   /* The plan                                                          */
   /* ---------------------------------------------------------------- */
 
@@ -357,14 +411,15 @@ class Director {
 
   /** Turns a plan into a film and shows what became of it. */
   async #build(plan: Plan) {
-    const { footage, finder, brief, drawStills, onVersion } = this.#options;
+    const { finder, brief, drawStills, onVersion } = this.#options;
+    const sources = this.#sources;
     this.#draft = plan;
     this.#isBroken = true;
     let compiled: Compiled;
     try {
-      compiled = compilePlan(plan, { sources: this.#footage });
+      compiled = compilePlan(plan, { sources });
       const sightings: ReadonlyMap<string, Sighting[]> = await finder.find(plan, compiled, this.#footage);
-      if (sightings.size > 0) compiled = compilePlan(plan, { sources: this.#footage, sightings });
+      if (sightings.size > 0) compiled = compilePlan(plan, { sources, sightings });
     } catch (error) {
       if (!(error instanceof PlanProblems)) throw error;
       throw new Mistake(listOf('The film cannot be built from this plan yet. Correct it with change_plan', error.problems));
@@ -378,7 +433,7 @@ class Director {
     const isWhole = !before || JSON.stringify(framing(before)) !== JSON.stringify(framing(plan));
     const frames = isWhole ? storyFrames(compiled, STORY_FRAMES) : storyFrames(compiled, CHANGED_FRAMES, changedItems(before, plan));
     const sheets = await drawStory(compiled.document, frames, drawStills, frames.length < FEW ? 'large' : 'small');
-    const report = filmReport(plan, compiled, { sources: new Map(footage.map((item) => [item.label, item])), wanted: brief.seconds });
+    const report = filmReport(plan, compiled, { sources, wanted: brief.seconds });
     const shown = isWhole ? 'Pictures from the film. The labels name the shot or title and the second of the film.' : 'Pictures of what has changed:';
     const left = MOST_VERSIONS - this.#versions;
     return [

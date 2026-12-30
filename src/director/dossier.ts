@@ -70,7 +70,7 @@ function soundFile(item: Footage): string[] {
     if (music.confidence < STEADY) known.push('Music without a steady beat that was found.');
     else {
       const first = music.beats[music.firstDownbeat] ?? 0;
-      known.push(`Music at ${Math.round(music.tempo * 10) / 10} beats per minute. A bar lasts ${(240 / music.tempo).toFixed(2)} s, the first one starts at ${first.toFixed(2)}.`);
+      known.push(`Music at ${Math.round(music.tempo * 10) / 10} beats per minute. A bar lasts ${(((music.beatsPerBar ?? 4) * 60) / music.tempo).toFixed(2)} s, the first one starts at ${first.toFixed(2)}.`);
     }
     if (music.sections.length > 1) {
       known.push(`Energy: ${music.sections.map(({ start, end, energy }) => `${s(start)}–${s(end)} ${Math.round(energy * 100)}%`).join(', ')}`);

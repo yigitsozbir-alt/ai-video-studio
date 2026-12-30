@@ -2,51 +2,50 @@
 
 export const SAMPLE_RATE = 48_000;
 
-/** One second-order filter with its memory for two channels. */
-class Biquad {
-  readonly #coefficients: readonly [b0: number, b1: number, b2: number, a1: number, a2: number];
-  readonly #memory = new Float64Array(4);
-
-  constructor(...coefficients: [number, number, number, number, number]) {
-    this.#coefficients = coefficients;
-  }
-
-  process(sample: number, channel: 0 | 1): number {
-    const [b0, b1, b2, a1, a2] = this.#coefficients;
-    const at = channel * 2;
-    const output = b0 * sample + this.#memory[at]!;
-    this.#memory[at] = b1 * sample - a1 * output + this.#memory[at + 1]!;
-    this.#memory[at + 1] = b2 * sample - a2 * output;
-    return output;
-  }
-}
-
 const STEP = SAMPLE_RATE / 10;
 const toLufs = (energy: number) => -0.691 + 10 * Math.log10(energy);
 
 /** Integrated loudness of everything that was added. */
 export class LoudnessMeter {
-  // The filters imitate how the head and the ear weigh frequencies.
-  readonly #shelf = new Biquad(1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585);
-  readonly #highPass = new Biquad(1, -2, 1, -1.99004745483398, 0.99007225036621);
+  /** What the two filters remember of each channel. */
+  readonly #memory = [new Float64Array(4), new Float64Array(4)] as const;
   /** Energy of every 100 ms. */
   readonly #steps: number[] = [];
   #energy = 0;
   #count = 0;
 
   add(samples: Float32Array): void {
-    for (let index = 0; index + 1 < samples.length; index += 2) {
-      for (const channel of [0, 1] as const) {
-        const weighted = this.#highPass.process(this.#shelf.process(samples[index + channel]!, channel), channel);
-        this.#energy += weighted * weighted;
-      }
-      this.#count += 1;
+    // In pieces that end where a step ends.
+    for (let from = 0; from + 1 < samples.length;) {
+      const frames = Math.min(STEP - this.#count, Math.floor((samples.length - from) / 2));
+      this.#energy += this.#weigh(samples, from, frames, 0) + this.#weigh(samples, from, frames, 1);
+      this.#count += frames;
+      from += frames * 2;
       if (this.#count === STEP) {
         this.#steps.push(this.#energy / STEP);
         this.#energy = 0;
         this.#count = 0;
       }
     }
+  }
+
+  /** Energy of one channel after two filters that imitate how the head and the ear weigh frequencies. */
+  #weigh(samples: Float32Array, from: number, frames: number, channel: 0 | 1): number {
+    const memory = this.#memory[channel];
+    let [shelf1, shelf2, high1, high2] = memory as unknown as [number, number, number, number];
+    let energy = 0;
+    for (let index = from + channel; index < from + frames * 2; index += 2) {
+      const sample = samples[index]!;
+      const raised = 1.53512485958697 * sample + shelf1;
+      shelf1 = -2.69169618940638 * sample + 1.69065929318241 * raised + shelf2;
+      shelf2 = 1.19839281085285 * sample - 0.73248077421585 * raised;
+      const weighted = raised + high1;
+      high1 = -2 * raised + 1.99004745483398 * weighted + high2;
+      high2 = raised - 0.99007225036621 * weighted;
+      energy += weighted * weighted;
+    }
+    memory.set([shelf1, shelf2, high1, high2]);
+    return energy;
   }
 
   /** LUFS, or null when there is nothing but silence. */

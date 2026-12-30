@@ -11,6 +11,7 @@ export interface BeatGrid {
   times: number[];
   /** Index of the first beat of a bar, counted in `times`. */
   downbeat: number;
+  beatsPerBar: number;
   tempo: number;
 }
 
@@ -21,7 +22,8 @@ export function gridOf(id: string, music: MusicMeasures | null | undefined, star
   const first = music.beats.findIndex((beat) => beat >= from - 0.05);
   if (first === -1) return null;
   const times = music.beats.slice(first).map((beat) => start + (beat - from) / speed);
-  return { id, times, downbeat: (((music.firstDownbeat - first) % 4) + 4) % 4, tempo: music.tempo * speed };
+  const { beatsPerBar = 4 } = music;
+  return { id, times, downbeat: modulo(music.firstDownbeat - first, beatsPerBar), beatsPerBar, tempo: music.tempo * speed };
 }
 
 /** Second at which a beat falls. Fractions lie between two beats, and the last beats go on at the same pace. */
@@ -45,7 +47,9 @@ export function beatAt({ times, tempo }: BeatGrid, second: number): number {
 }
 
 /** How a person would name a beat: bar 5, beat 1. */
-export function nameOfBeat({ downbeat }: BeatGrid, beat: number): string {
+export function nameOfBeat({ downbeat, beatsPerBar }: BeatGrid, beat: number): string {
   const fromBar = Math.round(beat) - downbeat;
-  return `bar ${Math.floor(fromBar / 4) + 1} beat ${(((fromBar % 4) + 4) % 4) + 1}`;
+  return `bar ${Math.floor(fromBar / beatsPerBar) + 1} beat ${modulo(fromBar, beatsPerBar) + 1}`;
 }
+
+const modulo = (value: number, by: number) => ((value % by) + by) % by;

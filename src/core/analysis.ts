@@ -67,6 +67,8 @@ export interface MusicMeasures {
   beats: number[];
   /** Index of the first beat of a bar, among the first four beats. */
   firstDownbeat: number;
+  /** 4 when it is left out. */
+  beatsPerBar?: number;
   /** Parts of similar energy. `energy` is 0 to 1 within the track. */
   sections: Array<{ start: number; end: number; energy: number }>;
 }
