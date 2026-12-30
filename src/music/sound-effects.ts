@@ -303,6 +303,9 @@ function interleaved([left, right]: Stereo): Float32Array {
   });
 }
 
+/** Every film that uses an effect refers to it by the same id. */
+export const soundEffectId = (name: SoundEffectName): string => stableId(`sound-effect/${name}`);
+
 /** An effect as footage, so that it can be placed like any other sound. */
 export function soundEffectSource(name: SoundEffectName): Source {
   const { seconds, hit, name: title } = EFFECTS[name];
@@ -314,7 +317,7 @@ export function soundEffectSource(name: SoundEffectName): Source {
     level.push(Math.round(clamp(10 * Math.log10(part.reduce((sum, sample) => sum + sample ** 2, 0) / part.length + 1e-12), -90, 0)));
   }
   return {
-    ...{ label: name, assetId: stableId(`sound-effect/${name}`), name: `Efekt: ${title}`, kind: 'audio', hit },
+    ...{ label: name, assetId: soundEffectId(name), name: `Efekt: ${title}`, kind: 'audio', hit },
     media: { kind: 'audio', duration: seconds, hasAudio: true, width: 0, height: 0, fps: 0 },
     analysis: { version: ANALYSIS_VERSION, picture: null, sound: { step: STEP, level, floor: -90, peaks: [] }, music: null },
     listening: null,

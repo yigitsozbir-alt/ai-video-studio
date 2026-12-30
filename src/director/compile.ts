@@ -5,6 +5,7 @@ import {
   DEFAULT_TEXT_STYLE,
   DOCUMENT_VERSION,
   documentSchema,
+  MAX_SCALE,
   NEUTRAL_COLOR,
   NEUTRAL_LOOK,
   type AudioClip,
@@ -28,7 +29,18 @@ import { cameraFor, type Sighting } from './camera.ts';
 import { captionsFor } from './caption-lines.ts';
 import { cutsIn } from './facts.ts';
 import { levelGain, roleOf } from './levels.ts';
-import { BLANK, type Anchor, type Ending, type Overlay, type PictureItem, type Plan, type PlanSound, type Shot, type Title } from './plan.ts';
+import {
+  BLANK,
+  USUAL_LAYER,
+  type Anchor,
+  type Ending,
+  type Overlay,
+  type PictureItem,
+  type Plan,
+  type PlanSound,
+  type Shot,
+  type Title,
+} from './plan.ts';
 import { hasPicture, hasSound, wordsOf, type Source, type SourceMap } from './source.ts';
 import { snapIn, snapOut, tighten, wordAt, type Span } from './speech-cuts.ts';
 
@@ -45,6 +57,8 @@ const TITLE_FADE = 0.3;
 const CONTINUES = 0.06;
 /** An end beyond the source that is taken for a rounding error. */
 const OVERSHOOT = 0.5;
+/** Seconds of a source that can still be shown. It is less than a frame, because slow motion shows a frame for long. */
+const LEAST = 0.004;
 /** Outside of these speeds a sound that is not speech plays at its own pace. */
 const NATURAL_SPEEDS = { from: 0.8, to: 1.5 };
 /** Seconds in which a sound without a cut of its own comes and goes. */
@@ -115,6 +129,19 @@ export interface Compiled {
   notes: string[];
 }
 
+/** How a picture runs through its source. */
+interface PictureTime {
+  /** Second of the source with which it starts. */
+  from: number;
+  speed: number;
+  /** Frames that can be seen before and after it, because of transitions. */
+  before: number;
+  after: number;
+  frameAt: (second: number) => number;
+  /** Frames at which the source changes to another view. */
+  cuts: number[];
+}
+
 /** Everything that keeps a plan from becoming a film, in words the director can act on. */
 export class PlanProblems extends Error {
   readonly problems: string[];
@@ -127,6 +154,11 @@ export class PlanProblems extends Error {
 
 export function compilePlan(plan: Plan, context: CompileContext): Compiled {
   return new Compiler(plan, context).run();
+}
+
+/** The shots of a plan alone. Those with a known start are laid there, so that one wrong length does not move all others. */
+export function placeShots(plan: Plan, context: CompileContext, starts: ReadonlyMap<string, number>): PlacedShot[] {
+  return new Compiler(plan, context).placeShots(starts);
 }
 
 const seconds = (value: number) => value.toFixed(2);
@@ -156,12 +188,22 @@ class Compiler {
     this.#canvas = ASPECT_RATIOS[plan.format.aspect];
   }
 
-  run(): Compiled {
-    const { title, format, background, language } = this.#plan;
+  placeShots(starts: ReadonlyMap<string, number>): PlacedShot[] {
     this.#checkIds();
     this.#startSounds(null);
-    for (const shot of this.#plan.shots) this.#placeShot(shot);
+    for (const shot of this.#plan.shots) {
+      const start = starts.get(shot.id) ?? this.#cursor;
+      if (start !== this.#cursor) this.#beat = null;
+      this.#cursor = start;
+      this.#placeShot(shot);
+    }
     this.#fail();
+    return this.#shots;
+  }
+
+  run(): Compiled {
+    const { title, format, background, language } = this.#plan;
+    this.placeShots(new Map());
 
     const main = this.#shots.flatMap((placed, index) => this.#shotClips(placed, index));
     const overlays = this.#overlayClips();
@@ -186,8 +228,7 @@ class Compiler {
       captions: null,
       tracks: [
         // The first track is the topmost one.
-        ...lanes('title', titles).toReversed(),
-        ...lanes('overlay', overlays).toReversed(),
+        ...this.#layers(overlays, titles).toReversed(),
         track('main', main),
         ...lanes('voice', spokenOver),
         ...lanes('sound', sounds),
@@ -206,6 +247,20 @@ class Compiler {
       ...{ document: checked.data, items: this.#items, notes: this.#notes },
       ...{ shots: this.#shots, overlays: this.#overlays, sounds: this.#sounds, sources: this.#sources },
     };
+  }
+
+  /** The tracks in front of the shots, from the back to the front. */
+  #layers(overlays: VisualClip[], titles: TextClip[]): Track[] {
+    const { overlays: pictures = [], titles: texts = [] } = this.#plan;
+    const wished = new Map([...pictures, ...texts].map(({ id, layer }) => [id, layer]));
+    const stacks = ([['overlay', overlays, USUAL_LAYER.overlays], ['title', titles, USUAL_LAYER.titles]] as const).flatMap(([name, clips, usual]) => {
+      const layerOf = (clip: Clip) => wished.get(this.#items[clip.id]!) ?? usual;
+      return [...new Set(clips.map(layerOf))].map((layer) => ({
+        layer,
+        tracks: lanes(layer === usual ? name : `${name}/layer-${layer}`, clips.filter((clip) => layerOf(clip) === layer)),
+      }));
+    });
+    return stacks.toSorted((a, b) => a.layer - b.layer).flatMap(({ tracks }) => tracks);
   }
 
   #fail(): void {
@@ -289,7 +344,7 @@ class Compiler {
       return null;
     };
     if ((shot.out === undefined) === (shot.beats === undefined)) return problem('give either out or beats, and not both');
-    if (from >= limit - 0.04) return problem(`starts at ${seconds(from)}, but ${shot.source} is only ${seconds(limit)} s long`);
+    if (from >= limit - LEAST) return problem(`starts at ${seconds(from)}, but ${shot.source} is only ${seconds(limit)} s long`);
 
     if (shot.beats !== undefined) {
       if (shot.tighten !== undefined) return problem('tighten changes the length, so it needs out instead of beats');
@@ -310,10 +365,10 @@ class Compiler {
 
     this.#beat = null;
     const out = shot.out!;
-    if (out - from < 0.04) return problem(`out (${seconds(out)}) has to be later than in (${seconds(from)})`);
+    if (out - from < LEAST) return problem(`out (${seconds(out)}) has to be later than in (${seconds(from)})`);
     if (out > limit + OVERSHOOT) return problem(`ends at ${seconds(out)}, but ${shot.source} is only ${seconds(limit)} s long`);
     let span: Span = [from, Math.min(out, limit)];
-    if (source && this.#volumeOf(shot) > 0 && !shot.exact) span = this.#keepWords(placed, span, limit);
+    if (source?.kind === 'video' && this.#volumeOf(shot) > 0 && !shot.exact) span = this.#keepWords(placed, span, limit);
     if (shot.tighten === undefined || !source) return [span];
 
     const spans = tighten(source, span, shot.tighten);
@@ -431,7 +486,7 @@ class Compiler {
       return null;
     }
     const end = second === undefined ? placed.end : this.#frameAt(itemId, placed, second);
-    if (end - start >= 2) return end - start;
+    if (end > start) return end - start;
     this.#problems.push(`${itemId}: ends before it starts`);
     return null;
   }
@@ -504,6 +559,7 @@ class Compiler {
     }
 
     const picture = this.#picture(shot, source, length, {
+      ...{ from: range[0], speed },
       before: this.#handle(shot),
       after: this.#handle(next),
       frameAt: (second) => this.#frameAt(shot.id, placed, clamp(second, ...range)) - start,
@@ -519,7 +575,7 @@ class Compiler {
       const shared = {
         ...timing(piece, part),
         assetId: source.assetId,
-        layout: { ...picture.layout, scale: round(picture.layout.scale * closer) },
+        layout: { ...picture.layout, scale: Math.min(MAX_SCALE, round(picture.layout.scale * closer)) },
         motion: shiftMotion(picture.motion, offset),
         pane: picture.pane,
         color: picture.color,
@@ -545,7 +601,7 @@ class Compiler {
     item: PictureItem,
     source: Source,
     frames: number,
-    { before, after, frameAt, cuts }: { before: number; after: number; frameAt: (second: number) => number; cuts: number[] },
+    { from, speed, before, after, frameAt, cuts }: PictureTime,
   ) {
     const { box, color, effects = [] } = item;
     const { width, height } = source.media;
@@ -562,7 +618,8 @@ class Compiler {
       color: color ? { ...NEUTRAL_COLOR, ...color } : null,
       effects: effects.map(
         ({ kind, amount, second, seconds: length }): ClipEffect => ({
-          ...{ kind, amount, at: second === undefined ? 0 : frameAt(second) },
+          // One that began before the picture is on its way already.
+          ...{ kind, amount, at: second === undefined ? 0 : second < from ? Math.round(((second - from) / speed) * this.#fps) : frameAt(second) },
           duration: length === undefined ? null : Math.max(1, Math.round(length * this.#fps)),
         }),
       ),
@@ -584,7 +641,7 @@ class Compiler {
       this.#overlays.push({ overlay, source, from, to, start, end: start + duration });
       const frameOf = (second: number, rounding = Math.round) => clamp(rounding(((second - from) / speed) * this.#fps), 0, duration);
       const picture = this.#picture(overlay, source, duration, {
-        ...{ before: 0, after: 0, frameAt: (second) => frameOf(second) },
+        ...{ from, speed, before: 0, after: 0, frameAt: (second) => frameOf(second) },
         cuts: cutsIn(source, from, to).map((cut) => frameOf(cut, (frame) => Math.ceil(frame - 0.05))),
       });
       this.#notes.push(...picture.notes.map((note) => `${overlay.id}: ${note}`));
@@ -618,7 +675,7 @@ class Compiler {
       if (source.kind === 'image' || this.#framesOf(source, span, speed) >= frames) return span;
       return problem(`needs ${seconds(span[1] - from)} s of ${label} from ${seconds(from)} on to stay until then, but it ends at ${seconds(limit)}`);
     }
-    if (out! - from < 0.04) return problem(`out (${seconds(out!)}) has to be later than in (${seconds(from)})`);
+    if (out! - from < LEAST) return problem(`out (${seconds(out!)}) has to be later than in (${seconds(from)})`);
     if (out! > limit + OVERSHOOT) return problem(`ends at ${seconds(out!)}, but ${label} is only ${seconds(limit)} s long`);
     return [from, Math.min(out!, limit)];
   }
@@ -809,7 +866,7 @@ function track(name: string, clips: Clip[]): Track {
 }
 
 /** Spreads clips over as few tracks as possible, so none of them overlap. */
-function lanes(name: string, clips: Clip[]): Track[] {
+function lanes(name: string, clips: readonly Clip[]): Track[] {
   const rows: Clip[][] = [];
   for (const clip of clips.toSorted((a, b) => a.start - b.start)) {
     const row = rows.find((others) => others.at(-1)!.start + others.at(-1)!.duration <= clip.start);

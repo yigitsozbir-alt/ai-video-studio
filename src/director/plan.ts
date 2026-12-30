@@ -5,9 +5,11 @@ import {
   EFFECT_KINDS,
   FONT_IDS,
   FRAME_RATES,
+  layoutSchema,
   MAX_SPEED,
   MAX_VOLUME,
   MIN_SPEED,
+  motionSchema,
   TEXT_ANIMATIONS,
   TRANSITION_KINDS,
   type AspectRatio,
@@ -24,6 +26,9 @@ import { describeSoundEffects } from '../music/sound-effects.ts';
 
 /** A shot without footage. */
 export const BLANK = 'blank';
+
+/** Quiet recordings can be made louder than by the most that a clip allows, because loud ones are turned down first. */
+export const MOST_VOLUME = MAX_VOLUME * 10;
 
 const second = z.number().min(0).max(36_000);
 const part = z.number().min(0).max(1);
@@ -74,7 +79,7 @@ const effectSchema = z.strictObject({
   kind: z.enum(EFFECT_KINDS).describe('leak is a warm light leak from an old camera.'),
   amount: part,
   second: second.optional().describe('Second in the source at which it starts. Left out: with the shot.'),
-  seconds: z.number().min(0.04).max(60).optional().describe('A short one dies away like an impact. Left out: until the shot ends.'),
+  seconds: z.number().min(0.01).max(600).optional().describe('A short one dies away like an impact. Left out: until the shot ends.'),
 });
 
 export const MOVES = ['in', 'out', 'left', 'right', 'up', 'down'] as const;
@@ -121,6 +126,12 @@ const pictureFields = {
     .max(200)
     .optional()
     .describe('A camera that goes by hand from point to point, instead of subject, focus and move. x and y as in focus.'),
+  placed: z
+    .strictObject({ layout: layoutSchema, motion: motionSchema.optional() })
+    .optional()
+    .describe(
+      'Only where the person has placed the picture on the timeline themselves. It wins over fit, subject, zoom, focus, rotate, move and path. Keep it as it is, unless they ask for another view: then set placed to null and use the other fields.',
+    ),
   color: colorSchema
     .optional()
     .describe('Correction of this picture alone, so it matches its neighbours. 0 changes nothing, 0.2 is visible, 0.6 is extreme.'),
@@ -141,16 +152,26 @@ const soundFields = {
   volume: z
     .number()
     .min(0)
-    .max(MAX_VOLUME)
+    .max(MOST_VOLUME)
     .optional()
     .describe('Speech and music are brought to a common loudness first, so 1 is normal, 0.5 is clearly quieter and 0 is silent.'),
   duck: part.optional().describe('Volume that is left while somebody speaks in another part of the edit. 1 does not go down.'),
 };
 
 const fadeFields = {
-  fadeIn: z.number().min(0).max(30).optional().describe('Seconds.'),
-  fadeOut: z.number().min(0).max(30).optional().describe('Seconds.'),
+  fadeIn: second.optional().describe('Seconds.'),
+  fadeOut: second.optional().describe('Seconds.'),
 };
+
+const layer = z
+  .number()
+  .int()
+  .min(0)
+  .max(99)
+  .optional()
+  .describe('Which of several lies in front while they are on screen together: the higher number. Left out: titles in front of pictures, and what starts later in front.');
+/** Titles lie in front of pictures, unless the plan says otherwise. */
+export const USUAL_LAYER = { overlays: 0, titles: 50 } as const;
 
 const rangeFields = {
   source: sourceLabel.describe('Label of the footage, such as V3 or P1.'),
@@ -175,7 +196,7 @@ const shotSchema = z.strictObject({
   transition: z
     .strictObject({
       kind: z.enum(TRANSITION_KINDS).describe('black and white dip to that colour.'),
-      seconds: z.number().min(0.08).max(6).optional().describe('0.5 by default.'),
+      seconds: z.number().min(0.03).max(25).optional().describe('0.5 by default.'),
       direction: z.enum(DIRECTIONS).optional().describe('Where the pictures move to with push, wipe and whip.'),
     })
     .optional()
@@ -225,6 +246,7 @@ const overlaySchema = z.strictObject({
   until: ending.optional().describe('Instead of out: it stays exactly until this shot ends. The best choice for split screens.'),
   why: z.string().max(400).describe('Why it is there. The person reads it.'),
   opacity: part.optional(),
+  layer,
   ...pictureFields,
   ...soundFields,
   volume: soundFields.volume.describe('0 by default: the sound of the shots below goes on.'),
@@ -251,14 +273,17 @@ const typeFields = {
   backingColor: hex.optional(),
 };
 
+/** A text may be moved out of the picture by hand. */
+const place = z.number().min(-1).max(2);
+
 const titleSchema = z.strictObject({
   id: itemId,
-  text: z.string().min(1).max(400).describe('Line breaks are kept.'),
+  text: z.string().min(1).max(500).describe('Line breaks are kept.'),
   start: anchor,
-  seconds: z.number().min(0.2).max(600).optional().describe('How long it stays. Give either seconds or until.'),
+  seconds: z.number().min(0.01).max(36_000).optional().describe('How long it stays. Give either seconds or until.'),
   until: ending.optional(),
-  x: part.optional().describe('Place in the visible picture, 0.5 by default. Belongs to the edge or the middle that align names.'),
-  y: part.optional().describe('Height of the middle of the text, 0 is the top. 0.5 by default.'),
+  x: place.optional().describe('Place in the visible picture from 0 to 1, 0.5 by default. Belongs to the edge or the middle that align names.'),
+  y: place.optional().describe('Height of the middle of the text, 0 is the top and 1 the bottom. 0.5 by default.'),
   align: z.enum(['left', 'center', 'right']).optional(),
   ...typeFields,
   spacing: z.number().min(-0.1).max(1).optional().describe('Space between letters, in em.'),
@@ -269,6 +294,7 @@ const titleSchema = z.strictObject({
     .describe('How it comes. fade by default. none for text that changes in place, such as a score: one title right after the other.'),
   opacity: part.optional(),
   rotate: z.number().min(-180).max(180).optional(),
+  layer,
   fadeIn: fadeFields.fadeIn.describe('Seconds, in addition to the animation. 0 by default.'),
   fadeOut: fadeFields.fadeOut.describe('Seconds. 0.3 by default, 0 with animation none and for titles that stay until the film ends.'),
 });
@@ -302,7 +328,7 @@ const soundSchema = z.strictObject({
   id: itemId,
   source: sourceLabel.describe('Anything with sound: S1, V3, music you composed or the name of a sound effect.'),
   in: second.optional().describe('Second in the source at which it starts, 0 by default.'),
-  seconds: z.number().min(0.04).max(36_000).optional().describe('How long it plays. Without seconds and until: to the end of the source or the film.'),
+  seconds: z.number().min(0.01).max(36_000).optional().describe('How long it plays. Without seconds and until: to the end of the source or the film.'),
   until: ending.optional(),
   start: anchor.optional().describe('Left out: with the film. The hit of a sound effect falls on this moment, and what leads up to it comes before.'),
   speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional(),
@@ -340,7 +366,7 @@ export const planSchema = z.strictObject({
     .regex(/^[a-z]{2,3}$/)
     .describe('Language of titles and captions as an ISO 639 code. Capital letters depend on it.'),
   background: hex.optional().describe('Behind pictures that do not fill the frame. Black by default.'),
-  shotVolume: z.number().min(0).max(MAX_VOLUME).optional().describe('Volume of every shot that does not name its own. 1 by default.'),
+  shotVolume: z.number().min(0).max(MOST_VOLUME).optional().describe('Volume of every shot that does not name its own. 1 by default.'),
   shots: z.array(shotSchema).min(1).max(1000).describe('The film, shot after shot without gaps.'),
   overlays: z.array(overlaySchema).max(1000).optional().describe('Pictures in front of the shots.'),
   titles: z.array(titleSchema).max(500).optional(),

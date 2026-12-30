@@ -51,7 +51,8 @@ export function captionCues(document: Pick<ProjectDocument, 'captions' | 'settin
     .flatMap((track) => track.clips)
     .filter(isPlayingClip)
     .filter((clip) => !clip.muted && clip.volume > 0 && lines.has(clip.assetId))
-    .toSorted((a, b) => a.start - b.start);
+    // Which track something lies on makes no difference, not even when it is heard twice.
+    .toSorted((a, b) => a.start - b.start || b.duration - a.duration);
 
   const drafts: Draft[] = [];
   for (const clip of audible) {
@@ -88,7 +89,7 @@ export function captionCues(document: Pick<ProjectDocument, 'captions' | 'settin
     .filter((draft) => draft.isTimed || draft.heard >= (lengths.get(draft.lineId) ?? 0) * LEAST_PART)
     .map(({ lineId, from, to, words, isTimed }): Cue => ({ lineId, from, to, words, isTimed }))
     .flatMap((cue) => (limit === null ? [cue] : splitCue(cue, limit)))
-    .toSorted((a, b) => a.from - b.from);
+    .toSorted((a, b) => a.from - b.from || a.to - b.to);
   return cues
     .map((cue, index) => {
       const next = cues[index + 1]?.from ?? Number.POSITIVE_INFINITY;

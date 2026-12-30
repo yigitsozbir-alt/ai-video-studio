@@ -4,6 +4,7 @@ import {
   ASPECT_RATIOS,
   DEFAULT_CAPTION_STYLE,
   isPlayingClip,
+  type AspectRatio,
   type CaptionLine,
   type Captions,
   type CaptionStyle,
@@ -34,17 +35,29 @@ const LETTER_WIDTH = 0.52;
 /** Silence after which the next words may start a new caption. */
 const PAUSE = 0.3;
 
+/** How captions look when nobody says anything about it. */
+export function captionStyleOf(aspect: AspectRatio): CaptionStyle {
+  return { ...DEFAULT_CAPTION_STYLE, ...(aspect === '9:16' && { y: UPRIGHT_Y }) };
+}
+
+const lineId = ({ assetId }: Source, index: number) => stableId(`line/${assetId}/${index}`);
+/** A long line becomes several captions. */
+const partId = (id: string, part: number) => (part === 0 ? id : stableId(`${id}/${part}`));
+
+/** Ids of all captions that a line of the transcript can become. */
+export function captionIdsOf(source: Source, index: number): string[] {
+  const words = source.listening?.lines[index]?.words.length ?? 0;
+  // A corrected line can have more words than what was heard.
+  return Array.from({ length: words + 10 }, (_, part) => partId(lineId(source, index), part));
+}
+
 export function captionsFor(plan: Plan, document: ProjectDocument, sources: SourceMap): CaptionResult {
   const { captions: wished } = plan;
   const notes: string[] = [];
   const problems: string[] = [];
   if (!wished) return { captions: null, notes, problems };
 
-  const style: CaptionStyle = {
-    ...DEFAULT_CAPTION_STYLE,
-    ...(document.settings.aspect === '9:16' ? { y: UPRIGHT_Y } : {}),
-    ...wished.style,
-  };
+  const style: CaptionStyle = { ...captionStyleOf(document.settings.aspect), ...wished.style };
   const wordings = new Map<string, string>();
   for (const { source: label, line, text } of wished.lines ?? []) {
     const count = sources.get(label)?.listening?.lines.length ?? 0;
@@ -90,7 +103,7 @@ function heardSources(
 function captionLine(source: Source, index: number, line: SpokenLine, wording: string | undefined, isTranslated: boolean): CaptionLine {
   const { start, end, words } = line;
   const heard: CaptionLine = {
-    id: stableId(`line/${source.assetId}/${index}`),
+    id: lineId(source, index),
     assetId: source.assetId,
     start,
     end,
@@ -118,7 +131,7 @@ function partsOf(line: CaptionLine, { wordsAtOnce }: CaptionStyle, limit: number
   const groups = wordsAtOnce ? [words] : split(words, limit);
   return groups.map((group, index) => ({
     ...line,
-    id: index === 0 ? line.id : stableId(`${line.id}/${index}`),
+    id: partId(line.id, index),
     start: groups.length === 1 ? line.start : group[0]!.start,
     end: groups.length === 1 ? line.end : group.at(-1)!.end,
     text: group.map((word) => word.text).join(' '),

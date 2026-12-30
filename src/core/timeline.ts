@@ -13,12 +13,15 @@ import {
   isVisualClip,
   laneOf,
   MAX_OFFSET,
+  MAX_SCALE,
   MAX_SPEED,
   MAX_VOLUME,
+  MIN_SCALE,
   MIN_SPEED,
   NEUTRAL_COLOR,
   NEUTRAL_LOOK,
   type AspectRatio,
+  type AudioClip,
   type Captions,
   type CaptionStyle,
   type Clip,
@@ -557,7 +560,7 @@ export function updateClip(document: ProjectDocument, clipId: string, patch: Cli
 function clampLayout(layout: ClipLayout): ClipLayout {
   return {
     fit: layout.fit,
-    scale: clamp(layout.scale, 0.1, 5),
+    scale: clamp(layout.scale, MIN_SCALE, MAX_SCALE),
     x: clamp(layout.x, -MAX_OFFSET, MAX_OFFSET),
     y: clamp(layout.y, -MAX_OFFSET, MAX_OFFSET),
     rotation: clamp(layout.rotation, -180, 180),
@@ -618,7 +621,8 @@ export function detachAudio(document: ProjectDocument, clipId: string, media: Me
   return { document: placeInLane(updateClip(document, clipId, { muted: true }), audio), clipId: audio.id };
 }
 
-function soundOf(clip: VideoClip): Extract<Clip, { kind: 'audio' }> {
+/** What is left of a video when only its sound is wanted. */
+export function soundOf(clip: VideoClip): AudioClip {
   const { id, assetId, start, duration, sourceStart, volume, muted, fadeIn, fadeOut, speed, duck } = clip;
   return { kind: 'audio', id, assetId, start, duration, sourceStart, volume, muted, fadeIn, fadeOut, speed, duck };
 }

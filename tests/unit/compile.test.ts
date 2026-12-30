@@ -3,11 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { captionCues } from '../../src/core/captions.ts';
 import { clipEnd, documentDuration, documentSchema, type AudioClip, type TextClip, type VideoClip } from '../../src/core/document.ts';
 import { compilePlan, PlanProblems, type Compiled } from '../../src/director/compile.ts';
-import { planSchema, withoutNulls, type Plan } from '../../src/director/plan.ts';
+import { planSchema, type Plan } from '../../src/director/plan.ts';
 import { filmReport } from '../../src/director/report.ts';
 import { soundtrack } from '../../src/director/review.ts';
 import type { SourceMap } from '../../src/director/source.ts';
 import { snapIn, snapOut, tighten } from '../../src/director/speech-cuts.ts';
+import { anyPlan, anySightings, footage } from '../support/any-plan.ts';
 import { line, mapOf, music, photo, planOf, video } from '../support/director.ts';
 
 const V1 = video('V1');
@@ -48,6 +49,11 @@ describe('laying shots', () => {
     expect(main[2]!.kind).toBe('text');
     expect(documentDuration(compiled.document)).toBe(95);
     expect(Object.values(compiled.items)).toEqual(expect.arrayContaining(['s1', 's2', 's3']));
+  });
+
+  it('keeps every frame of a photo that comes twice in a row', () => {
+    const compiled = compile(planOf([{ source: 'P1', out: 1 }, { source: 'P1', out: 0.6 }]), mapOf(photo('P1')));
+    expect(mainOf(compiled).map(({ duration }) => duration)).toEqual([25, 15]);
   });
 
   it('gives the same document for the same plan', () => {
@@ -422,89 +428,12 @@ describe('the report', () => {
 });
 
 describe('any plan', () => {
-  const sources = mapOf(
-    video('V1', { lines: [line(2, 'bir iki üç'), line(9, 'dört beş')], cuts: [1.5, 3.21] }),
-    video('V2', { width: 720, height: 1280, duration: 7, hasAudio: false }),
-    photo('P1'),
-    music('S1'),
-  );
-  const optional = <T,>(value: fc.Arbitrary<T>) => fc.option(value, { nil: undefined });
-  const unit = fc.double({ min: 0, max: 1, noNaN: true });
-  const point = fc.record({ x: unit, y: unit });
-  const moment = fc.double({ min: 0, max: 7, noNaN: true });
-  const sighting = fc.record({ second: moment, x: unit, y: unit, width: unit, height: unit, main: point });
-  /** Mostly things that exist, so most plans are possible. */
-  const rarely = <T,>(value: T) => fc.oneof({ weight: 8, arbitrary: fc.constant(undefined) }, { weight: 1, arbitrary: fc.constant(value) });
-  const anchor = fc.record({ shot: fc.constantFrom('s1', 's1', 's1', 's2'), second: rarely(0.5) });
-  const ending = fc.record({ shot: fc.constantFrom('s2', 's2', 's2', 's1'), second: rarely(3) });
-  const overlay = fc
-    .record({
-      source: fc.constantFrom('V1', 'V2', 'P1'),
-      in: optional(fc.constantFrom(0, 1.3)),
-      out: optional(fc.constantFrom(2, 5)),
-      until: optional(ending),
-      start: anchor,
-      fadeIn: optional(fc.constantFrom(0.2, 4)),
-      box: optional(fc.constant({ x: 0, y: 0.5, width: 1, height: 0.5 })),
-      speed: optional(fc.constantFrom(0.5, 2)),
-    })
-    .map(({ out, until, ...rest }) => ({ ...rest, ...(until ? { until } : { out: out ?? 3 }) }));
-  const sound = fc.record({ source: fc.constantFrom('V1', 'whoosh', 'riser', 'ding'), start: optional(anchor), until: optional(ending), in: rarely(0.2) });
-  const shot = fc
-    .record({
-      source: fc.oneof({ weight: 30, arbitrary: fc.constantFrom('V1', 'V2', 'P1', 'blank') }, { weight: 1, arbitrary: fc.constant('V9') }),
-      in: fc.double({ min: 0, max: 5, noNaN: true }),
-      length: fc.double({ min: 0.05, max: 4, noNaN: true }),
-      beats: optional(fc.integer({ min: 1, max: 6 })),
-      speed: optional(fc.constantFrom(0.5, 1, 1.7)),
-      tighten: optional(fc.constantFrom(0.1, 0.5)),
-      punch: optional(fc.constantFrom(0, 0.2)),
-      transition: optional(fc.record({ kind: fc.constantFrom('dissolve', 'black', 'whip') })),
-      soundLead: optional(fc.constantFrom(0.5, 3)),
-      soundTail: optional(fc.constantFrom(0.5, 3)),
-      fadeIn: optional(fc.constantFrom(0.2, 9)),
-      fadeOut: optional(fc.constantFrom(0.2, 9)),
-      fit: optional(fc.constantFrom('fill', 'whole', 'blur')),
-      zoom: optional(fc.constantFrom(1, 1.4)),
-      move: optional(fc.record({ kind: fc.constantFrom('in', 'out', 'left', 'right', 'up', 'down') })),
-      focus: optional(point),
-      path: optional(fc.array(fc.record({ second: moment, x: unit, y: unit, zoom: optional(fc.constantFrom(1, 2)) }), { minLength: 1, maxLength: 4 })),
-      naturalSound: optional(fc.boolean()),
-      box: optional(fc.constant({ x: 0, y: 0, width: 1, height: 0.5 })),
-    })
-    .map(({ length, beats, tighten: longest, ...rest }) => ({
-      ...rest,
-      ...(beats === undefined ? { out: Math.min(7, rest.in + length), tighten: longest } : { beats }),
-    }));
-  const title = fc.record({
-    text: fc.constantFrom('Bir', 'İki satır\nolan başlık'),
-    start: fc.record({ shot: fc.constantFrom('s1', 's1', 's2') }),
-    seconds: fc.double({ min: 0.2, max: 9, noNaN: true }),
-  });
-
   it('becomes a valid document or a list of problems', () => {
     let documents = 0;
-    const parts = fc.record({
-      shots: fc.array(shot, { minLength: 2, maxLength: 6 }),
-      titles: fc.array(title, { maxLength: 3 }),
-      overlays: fc.array(overlay, { maxLength: 2 }),
-      sounds: fc.array(sound, { maxLength: 2 }),
-      hasMusic: fc.oneof({ weight: 4, arbitrary: fc.constant(true) }, { weight: 1, arbitrary: fc.constant(false) }),
-      seen: fc.array(sighting, { maxLength: 6 }),
-    });
     fc.assert(
-      fc.property(parts, ({ shots, titles, overlays, sounds, hasMusic, seen }) => {
-        const named = <T extends object>(letter: string, items: T[]) => items.map((one, index) => ({ id: `${letter}${index}`, ...one }));
-        const plan = planSchema.parse(
-          withoutNulls({
-            ...planOf(shots as Array<{ source: string }>, { format: { aspect: '9:16', fps: 25 } }),
-            ...{ titles: named('t', titles), overlays: named('o', overlays).map((one) => ({ ...one, why: '' })), sounds: named('x', sounds) },
-            music: hasMusic ? [{ id: 'song', source: 'S1' }] : [],
-            captions: {},
-          }),
-        );
+      fc.property(anyPlan, anySightings, (plan, seen) => {
         try {
-          const compiled = compilePlan(plan, { sources, sightings: new Map([['s1', seen], ['s2', seen], ['o0', seen], ['s3', []]]) });
+          const compiled = compilePlan(plan, { sources: footage, sightings: new Map([['s1', seen], ['s2', seen], ['o1', seen], ['s3', []]]) });
           documents += 1;
           documentSchema.parse(compiled.document);
           const main = mainOf(compiled);

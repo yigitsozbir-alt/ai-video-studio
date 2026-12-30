@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_LAYOUT } from '../../src/core/document.ts';
 import { fittedSize, type Size } from '../../src/core/framing.ts';
 import { motionAt } from '../../src/core/motion.ts';
 import { calmestWay, cameraFor, isCropped, type Camera, type Sighting } from '../../src/director/camera.ts';
@@ -37,6 +38,13 @@ function shown({ layout, motion }: Camera, frame: number, source: Size = WIDE, a
 }
 
 describe('crops by hand', () => {
+  it('stay as somebody has placed them', () => {
+    const layout = { ...DEFAULT_LAYOUT, scale: 1.4, x: 0.2, rotation: 3 };
+    const placed = item({ placed: { layout }, zoom: 2, focus: { x: 0, y: 0 }, move: { kind: 'in' } });
+    expect(cameraFor(placed, view())).toEqual({ layout, motion: null, notes: [] });
+    expect(isCropped(placed, WIDE, TALL)).toBe(false);
+  });
+
   it('put a point of the source in the middle, as far as there is picture', () => {
     const camera = cameraFor(item({ focus: { x: 0.7, y: 0.5 } }), view());
     expect(camera.motion).toBeNull();
@@ -152,6 +160,16 @@ describe('camera moves', () => {
     expect(middle!.x).toBeCloseTo(0.5, 2);
     expect(start!.x - start!.width / 2).toBeGreaterThanOrEqual(-1e-3);
     expect(end!.x + end!.width / 2).toBeLessThanOrEqual(1 + 1e-3);
+  });
+
+  it('stay where they are when the picture does not reach both edges', () => {
+    // An upright picture in a wide frame, with black on both sides.
+    const beside = { fit: 'whole', zoom: 2, move: { kind: 'left' } } as const;
+    const camera = cameraFor(item(beside), view({ source: TALL, area: WIDE }));
+    expect(camera.layout.scale).toBe(2);
+    expect(shown(camera, 0, TALL, WIDE).x).toBeCloseTo(shown(camera, 100, TALL, WIDE).x, 5);
+    expect(camera.notes.join()).toMatch(/move left needs fit fill/);
+    expect(cameraFor(item({ ...beside, zoom: 4 }), view({ source: TALL, area: WIDE })).notes).toEqual([]);
   });
 
   it('go closer while the crop follows', () => {

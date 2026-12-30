@@ -18,6 +18,9 @@ const SURROUNDINGS = -26;
 const MOST_SURROUNDINGS = 2;
 const LEAST = 0.1;
 
+/** Times are not exact enough for a smaller difference to change a level. */
+const EDGE = 0.002;
+
 /** Seconds of speech from which on a sound is treated as speech. */
 const SPOKEN = 0.4;
 
@@ -40,7 +43,7 @@ export function levelGain(source: Source, range: Span): number {
 
 export function roleOf(source: Source, range: Span): SoundRole {
   const spoken = spokenIn(source, range).reduce((sum, [from, to]) => sum + to - from, 0);
-  if (spoken >= Math.min(SPOKEN, (range[1] - range[0]) / 2) && spoken > 0) return 'speech';
+  if (spoken > 0 && spoken >= Math.min(SPOKEN, (range[1] - range[0]) / 2) - EDGE) return 'speech';
   return !hasPicture(source) && isMusic(source) ? 'music' : 'surroundings';
 }
 
@@ -66,7 +69,7 @@ function loudness({ level, step }: SoundMeasures, spans: readonly Span[] | null)
   if (spans) {
     const wanted = new Set<number>();
     for (const [from, to] of spans) {
-      for (let index = Math.floor(from / step); index < to / step; index += 1) wanted.add(index);
+      for (let index = Math.floor(from / step + EDGE); index < to / step - EDGE; index += 1) wanted.add(index);
     }
     values = [...wanted].map((index) => level[index]).filter((value) => value !== undefined);
   } else {

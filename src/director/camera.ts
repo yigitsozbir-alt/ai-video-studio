@@ -1,4 +1,4 @@
-import { DEFAULT_LAYOUT, MAX_OFFSET, type ClipLayout, type Motion, type MotionKey } from '../core/document.ts';
+import { DEFAULT_LAYOUT, MAX_OFFSET, MAX_SCALE, type ClipLayout, type Motion, type MotionKey } from '../core/document.ts';
 import { fittedSize, panRange, panTo, type Size } from '../core/framing.ts';
 import { clamp } from '../core/time.ts';
 import type { PictureItem } from './plan.ts';
@@ -65,7 +65,9 @@ const MOST_CUTS = 60;
 const TRIM = 0.04;
 
 /** True when the picture does not fit the frame, so it matters which part of it is shown. */
-export function isCropped({ fit = 'fill', zoom = 1 }: PictureItem, source: Size, area: Size): boolean {
+export function isCropped({ fit = 'fill', zoom = 1, placed }: PictureItem, source: Size, area: Size): boolean {
+  // Somebody has decided that already.
+  if (placed) return false;
   const range = panRange(source, area, LAYOUT_FITS[fit], zoom);
   return Math.max(range.x, range.y) > TRIM;
 }
@@ -77,6 +79,7 @@ export function windowOf({ fit = 'fill' }: Pick<PictureItem, 'fit'>, source: Siz
 }
 
 export function cameraFor(item: PictureItem, view: View): Camera {
+  if (item.placed) return { layout: item.placed.layout, motion: item.placed.motion ?? null, notes: [] };
   const { source, area, frames, before, after, frameAt, fps } = view;
   const { zoom = 1, focus, path, move } = item;
   const fit = LAYOUT_FITS[item.fit ?? 'fill'];
@@ -103,13 +106,14 @@ export function cameraFor(item: PictureItem, view: View): Camera {
   const amount = move?.amount ?? MOVE_AMOUNT;
   const isZooming = direction === 'in' || direction === 'out';
   const travels = direction !== undefined && !isZooming;
-  if (travels && fit !== 'cover' && zoom === 1) notes.push(`move ${direction} needs fit fill, because the whole picture is shown already`);
-  const isTravelling = travels && (fit === 'cover' || zoom > 1);
   const isAcross = direction === 'left' || direction === 'right';
 
   // A camera that travels needs picture on both sides.
   const whole = windowOf(item, source, area, 1);
-  const base = isTravelling ? Math.max(zoom, (1 + amount) * (isAcross ? whole.width : whole.height)) : zoom;
+  const filling = isAcross ? whole.width : whole.height;
+  const isTravelling = travels && (fit === 'cover' || zoom > filling);
+  if (travels && !isTravelling) notes.push(`move ${direction} needs fit fill, because the picture is shown from edge to edge already`);
+  const base = isTravelling ? Math.min(MAX_SCALE, Math.max(zoom, (1 + amount) * filling)) : zoom;
   const visible = windowOf(item, source, area, base);
 
   const [start, end] = [-before, frames + after];

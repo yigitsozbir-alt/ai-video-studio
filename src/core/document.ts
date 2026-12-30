@@ -31,6 +31,8 @@ export const MAX_SPEED = 4;
 
 /** Enough to bring any corner of a wide picture that is enlarged a lot into an upright frame. */
 export const MAX_OFFSET = 20;
+export const MIN_SCALE = 0.1;
+export const MAX_SCALE = 5;
 
 /** Ten hours at 60 fps. Anything beyond this is a corrupt document. */
 const MAX_FRAME = 60 * 60 * 60 * 10;
@@ -49,13 +51,13 @@ const signed = z.number().min(-1).max(1);
 /* Pictures                                                            */
 /* ------------------------------------------------------------------ */
 
-const layoutSchema = z.object({
+export const layoutSchema = z.object({
   /**
    * contain: show the whole picture. cover: fill the canvas and crop.
    * blur: show the whole picture in front of a blurred copy that fills the canvas.
    */
   fit: z.enum(['contain', 'cover', 'blur']),
-  scale: z.number().min(0.1).max(5),
+  scale: z.number().min(MIN_SCALE).max(MAX_SCALE),
   /** Offset of the centre, as a fraction of the canvas width / height. */
   x: positionSchema,
   y: positionSchema,
@@ -65,7 +67,7 @@ const layoutSchema = z.object({
 export type ClipLayout = z.infer<typeof layoutSchema>;
 
 /** A camera move on top of the layout: x and y are added to it, scale multiplies it. */
-const motionSchema = z.object({
+export const motionSchema = z.object({
   /** smooth starts and ends gently and passes through the keys without stopping. */
   easing: z.enum(['linear', 'smooth']),
   keys: z
