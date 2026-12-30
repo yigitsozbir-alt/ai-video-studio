@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { documentSchema } from '@/core/document';
 import { cancelPreparation, listAssets } from '@/server/assets';
+import { cancelExports } from '@/server/exports';
 import { readBody, route } from '@/server/http';
 import { deleteProject, getProject, saveProject } from '@/server/projects';
 
@@ -24,7 +25,7 @@ export const PUT = route(async (request, { params }: Context) => {
 export const DELETE = route(async (_request, { params }: Context) => {
   const { projectId } = await params;
   await getProject(projectId);
-  await cancelPreparation(projectId);
+  await Promise.all([cancelPreparation(projectId), cancelExports(projectId)]);
   await deleteProject(projectId);
   return new Response(null, { status: 204 });
 });

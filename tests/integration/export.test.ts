@@ -1,0 +1,218 @@
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import sharp from 'sharp';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as exportFileRoute from '../../src/app/api/projects/[projectId]/exports/[jobId]/file/route.ts';
+import * as exportRoute from '../../src/app/api/projects/[projectId]/exports/[jobId]/route.ts';
+import * as exportsRoute from '../../src/app/api/projects/[projectId]/exports/route.ts';
+import * as assetRoute from '../../src/app/api/projects/[projectId]/media/[assetId]/route.ts';
+import type { Asset } from '../../src/core/asset.ts';
+import { createDocument, createTrack, type Clip, type ProjectDocument, type Track } from '../../src/core/document.ts';
+import type { ExportJob } from '../../src/core/export.ts';
+import { createClip, DEFAULT_LAYOUT } from '../../src/core/timeline.ts';
+import { preparationIdle } from '../../src/server/assets.ts';
+import { exportsIdle } from '../../src/server/exports.ts';
+import { call, createProject, expectFailure, listMedia, upload } from '../support/api.ts';
+import { installedHeadlessShell } from '../support/browser.ts';
+import { ffmpegBundled, makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';
+
+let root: string;
+let remove: () => Promise<void>;
+let projectId: string;
+let first: Asset;
+let second: Asset;
+let overlay: Asset;
+let music: Asset;
+let photo: Asset;
+
+beforeAll(async () => {
+  ({ directory: root, remove } = await temporaryDirectory('export'));
+  vi.stubEnv('DATA_DIR', path.join(root, 'data'));
+  vi.stubEnv('RENDER_BROWSER_EXECUTABLE', installedHeadlessShell());
+  const file = (name: string) => path.join(root, name);
+  const [one, two, three] = await Promise.all([
+    makeVideo(file('one.mp4'), { id: 1, frames: 60, sound: tone(440) }),
+    makeVideo(file('two.mp4'), { id: 2, frames: 60, sound: tone(880) }),
+    makeVideo(file('three.mp4'), { id: 3, frames: 60 }),
+  ]);
+  const green = await sharp({ create: { width: 160, height: 90, channels: 3, background: '#20a040' } }).png().toBuffer();
+  ({ id: projectId } = await createProject('Yaz: tatil/2026'));
+  first = await upload(projectId, await readFile(one), 'one.mp4');
+  second = await upload(projectId, await readFile(two), 'two.mp4');
+  overlay = await upload(projectId, await readFile(three), 'three.mp4');
+  music = await upload(projectId, wav(2, tone(1500)), 'music.wav');
+  photo = await upload(projectId, green, 'photo.png');
+  await preparationIdle();
+  [first, second, overlay, music, photo] = (await listMedia(projectId)) as [Asset, Asset, Asset, Asset, Asset];
+});
+afterAll(async () => {
+  await exportsIdle();
+  await remove();
+});
+
+type Placement = Partial<Omit<Clip, 'kind'>> & { layout?: object };
+
+function clip(asset: Asset, { layout, ...placement }: Placement): Clip {
+  const base = createClip(asset.id, asset.media!, 30);
+  return { ...base, ...placement, ...(layout ? { layout: { ...DEFAULT_LAYOUT, ...layout } } : {}) } as Clip;
+}
+
+function track(kind: Track['kind'], clips: Clip[], change: Partial<Track> = {}): Track {
+  return { ...createTrack(kind), clips, ...change };
+}
+
+function documentOf(tracks: Track[], settings: Partial<ProjectDocument['settings']> = {}): ProjectDocument {
+  const empty = createDocument('Yaz: tatil/2026');
+  return { ...empty, settings: { ...empty.settings, ...settings }, tracks };
+}
+
+const start = (document: ProjectDocument, resolution = 720, project = projectId) =>
+  call(exportsRoute.POST, 'POST', { projectId: project }, { body: { document, resolution, quality: 'high' } });
+
+const listExports = async (project = projectId) =>
+  ((await (await call(exportsRoute.GET, 'GET', { projectId: project })).json()) as { exports: ExportJob[] }).exports;
+
+async function startOk(document: ProjectDocument, resolution?: number): Promise<ExportJob> {
+  const response = await start(document, resolution);
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { export: ExportJob }).export;
+}
+
+async function download(job: ExportJob): Promise<string> {
+  const finished = (await listExports()).find(({ id }) => id === job.id)!;
+  expect(finished).toMatchObject({ status: 'done', progress: 1, error: null });
+  const response = await call(exportFileRoute.GET, 'GET', { projectId, jobId: job.id }, { query: '?download' });
+  expect(response.headers.get('content-type')).toBe('video/mp4');
+  expect(response.headers.get('content-disposition')).toContain("filename*=UTF-8''Yaz-%20tatil-2026.mp4");
+  const content = Buffer.from(await response.arrayBuffer());
+  expect(content.length).toBe(finished.size);
+  const file = path.join(root, `${job.id}.mp4`);
+  await writeFile(file, content);
+  return file;
+}
+
+const numbered = (id: number, from: number, count: number) =>
+  Array.from({ length: count }, (_, index) => `${id}:${from + index}`);
+
+describe('exporting', () => {
+  it('writes exactly the frames and sounds of the timeline', async () => {
+    const document = documentOf([
+      track('video', [
+        clip(overlay, { start: 10, duration: 20, sourceStart: 5, layout: { scale: 0.3, x: 0.3, y: 0.3 } }),
+      ]),
+      track('video', [
+        clip(first, { start: 0, duration: 20, sourceStart: 10 }),
+        clip(second, { start: 20, duration: 25, sourceStart: 30 }),
+        clip(first, { start: 45, duration: 15, muted: true }),
+      ]),
+      track('audio', [clip(music, { start: 30, duration: 30, volume: 0.5, fadeOut: 15 })]),
+      track('audio', [clip(music, { start: 0, duration: 60 })], { muted: true }),
+    ]);
+    const job = await startOk(document);
+    expect(job).toMatchObject({ status: 'queued', width: 1280, height: 720, fps: 30, duration: 2 });
+    // The export keeps its own hold of the files, so this must not disturb it.
+    await call(assetRoute.DELETE, 'DELETE', { projectId, assetId: overlay.id });
+    await exportsIdle();
+    const file = await download(job);
+
+    expect(await readFrames(file)).toEqual([...numbered(1, 10, 20), ...numbered(2, 30, 25), ...numbered(1, 0, 15)]);
+    const corner = { left: 832, top: 468, width: 384, height: 216 };
+    expect((await readFrames(file, { crop: corner })).slice(10, 30)).toEqual(numbered(3, 5, 20));
+
+    const sound = await readSound(file);
+    expect(sound.data.length / sound.rate).toBeCloseTo(2, 1);
+    const level = (frequency: number, from: number, to: number) => toneLevel(sound, frequency, from, to);
+    expect(level(440, 0.05, 0.64)).toBeCloseTo(0.5, 1);
+    expect(level(440, 0.69, 1.95)).toBeLessThan(0.01);
+    expect(level(880, 0.05, 0.64)).toBeLessThan(0.01);
+    expect(level(880, 0.69, 1.47)).toBeCloseTo(0.5, 1);
+    expect(level(880, 1.53, 1.95)).toBeLessThan(0.01);
+    expect(level(1500, 0.05, 0.95)).toBeLessThan(0.01);
+    expect(level(1500, 1.05, 1.45)).toBeCloseTo(0.25, 2);
+    expect(level(1500, 1.74, 1.76)).toBeCloseTo(0.125, 1);
+    expect(level(1500, 1.95, 1.99)).toBeLessThan(0.03);
+
+    // Nothing but the video and its record is left behind.
+    const folder = path.join(root, 'data/projects', projectId, 'exports', job.id);
+    expect((await readdir(folder)).toSorted()).toEqual(['job.json', 'video.mp4']);
+  });
+
+  it('keeps colours, fits pictures and fades to the background', async () => {
+    const document = documentOf(
+      [track('video', [clip(photo, { start: 0, duration: 21, fadeOut: 10, layout: { scale: 0.5 } })])],
+      { aspect: '9:16', background: '#c83232' },
+    );
+    const job = await startOk(document);
+    expect(job).toMatchObject({ width: 720, height: 1280 });
+    await exportsIdle();
+    const file = await download(job);
+    const pixel = async (frame: number, x: number, y: number) => {
+      const png = await ffmpegBundled([
+        ...['-ss', String(Math.max(0, frame - 0.5) / 30), '-i', file, '-frames:v', '1'],
+        ...['-vf', 'zscale=matrixin=709:matrix=gbr:rangein=limited:range=full,format=gbrp', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1'],
+      ]);
+      const { data } = await sharp(png).extract({ left: x, top: y, width: 1, height: 1 }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      return [...data];
+    };
+    const near = (actual: number[], expected: number[]) =>
+      expect(Math.max(...actual.map((value, index) => Math.abs(value - expected[index]!)))).toBeLessThanOrEqual(4);
+    const green = [0x20, 0xa0, 0x40];
+    const red = [0xc8, 0x32, 0x32];
+    // The 16:9 photo at half size is 360 by about 202 pixels in the middle.
+    near(await pixel(0, 360, 640), green);
+    near(await pixel(0, 200, 550), green);
+    near(await pixel(0, 170, 640), red);
+    near(await pixel(0, 360, 520), red);
+    near(await pixel(16, 360, 640), green.map((value, index) => (value + red[index]!) / 2));
+  });
+
+  it('can be cancelled', async () => {
+    const job = await startOk(documentOf([track('video', [clip(photo, { start: 0, duration: 30 * 120 })])]));
+    await vi.waitFor(
+      async () => expect((await listExports()).find(({ id }) => id === job.id)?.progress).toBeGreaterThan(0.005),
+      { timeout: 40_000, interval: 100 },
+    );
+    const started = performance.now();
+    const response = await call(exportRoute.DELETE, 'DELETE', { projectId, jobId: job.id });
+    expect(response.status).toBe(204);
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect((await listExports()).map(({ id }) => id)).not.toContain(job.id);
+    await expect(readdir(path.join(root, 'data/projects', projectId, 'exports', job.id))).rejects.toThrow();
+  });
+
+  it('reports failures without leaving half a video', async () => {
+    const original = path.join(root, 'data/projects', projectId, 'media', second.id, 'original');
+    const content = await readFile(original);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await writeFile(original, content.subarray(0, 2000));
+    const job = await startOk(documentOf([track('video', [clip(second, { start: 0, duration: 5 })])]));
+    await exportsIdle();
+    const failed = (await listExports()).find(({ id }) => id === job.id);
+    expect(failed).toMatchObject({ status: 'failed', url: null, error: expect.stringContaining('Video oluşturulamadı') });
+    expect(await readdir(path.join(root, 'data/projects', projectId, 'exports', job.id))).toEqual(['job.json']);
+    await expectFailure(await call(exportFileRoute.GET, 'GET', { projectId, jobId: job.id }), 409, 'export_not_ready');
+  });
+
+  it('is refused when it cannot work', async () => {
+    await expectFailure(await start(documentOf([track('video', [])])), 400, 'empty_timeline');
+    const missing = clip({ ...photo, id: 'silinmismedya1' }, { start: 0 });
+    await expectFailure(await start(documentOf([track('video', [missing])])), 409, 'media_missing');
+    await expectFailure(await start(documentOf([track('video', [clip(photo, {})])]), 999), 400, 'invalid_request');
+
+    const pending = await upload(projectId, Buffer.from('okunamaz'), 'bozuk.mp4');
+    await preparationIdle();
+    const broken = clip({ ...photo, id: pending.id }, { start: 0 });
+    await expectFailure(await start(documentOf([track('video', [broken])])), 409, 'media_not_ready');
+  });
+
+  it('is marked as failed when a restart interrupted it', async () => {
+    const folder = path.join(root, 'data/projects', projectId, 'exports/yarimkalanis1');
+    await mkdir(path.join(folder, 'source'), { recursive: true });
+    const [finished] = await listExports();
+    const { stage: _stage, progress: _progress, url: _url, ...stored } = finished!;
+    await writeFile(path.join(folder, 'job.json'), JSON.stringify({ ...stored, id: 'yarimkalanis1', status: 'rendering', error: null }));
+    const job = (await listExports()).find(({ id }) => id === 'yarimkalanis1');
+    expect(job).toMatchObject({ status: 'failed', error: expect.stringContaining('yarıda kaldı') });
+    expect(await readdir(folder)).toEqual(['job.json']);
+  });
+});

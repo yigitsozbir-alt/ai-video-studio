@@ -1,0 +1,202 @@
+import { copyFile, link, mkdir, rename, rm, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { documentDuration, type ProjectDocument } from '../core/document.ts';
+import type { ExportJob, ExportQuality, ExportResolution, ExportStage } from '../core/export.ts';
+import { createId } from '../core/ids.ts';
+import { outputSize } from '../remotion/props.ts';
+import type { RenderJob } from '../worker/messages.ts';
+import { listStoredAssets, type StoredAsset } from './assets.ts';
+import { config } from './config.ts';
+import { HttpError } from './errors.ts';
+import { listDirectory, readJson, writeJson } from './files.ts';
+import { paths } from './paths.ts';
+import { getProject } from './projects.ts';
+import { JobQueue } from './queue.ts';
+import { renderInProcess } from './render-process.ts';
+import { singleton } from './singleton.ts';
+
+type StoredExport = Omit<ExportJob, 'stage' | 'progress' | 'url'>;
+
+const CRF: Record<ExportQuality, number> = { standard: 23, high: 17 };
+
+// One at a time: a single render already uses every core.
+const queue = singleton('export-queue', () => new JobQueue(() => 1));
+const progress = singleton('export-progress', () => new Map<string, { stage: ExportStage; fraction: number }>());
+
+const jobKey = (projectId: string, jobId: string) => `${projectId}/${jobId}`;
+const jobFile = (projectId: string, jobId: string) => path.join(paths.export(projectId, jobId), 'job.json');
+const videoFile = (projectId: string, jobId: string) => path.join(paths.export(projectId, jobId), 'video.mp4');
+
+function toJob(projectId: string, stored: StoredExport): ExportJob {
+  const current = progress.get(jobKey(projectId, stored.id));
+  return {
+    ...stored,
+    stage: current?.stage ?? null,
+    progress: stored.status === 'done' ? 1 : (current?.fraction ?? 0),
+    url: stored.status === 'done' ? `/api/projects/${projectId}/exports/${stored.id}/file` : null,
+  };
+}
+
+/** Newest first. */
+export async function listExports(projectId: string): Promise<ExportJob[]> {
+  const ids = await listDirectory(paths.exports(projectId));
+  const jobs = await Promise.all(
+    ids.map(async (id) => {
+      const job = await readJson<StoredExport>(jobFile(projectId, id));
+      if (!job || job.status === 'done' || job.status === 'failed' || queue.has(jobKey(projectId, id))) return job;
+      const error = 'Sunucu yeniden başladığı için yarıda kaldı.';
+      return finish(projectId, job, { status: 'failed', error });
+    }),
+  );
+  return jobs
+    .filter((job) => job !== null)
+    .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((job) => toJob(projectId, job));
+}
+
+async function finish(projectId: string, job: StoredExport, change: Partial<StoredExport>): Promise<StoredExport> {
+  const next = { ...job, ...change };
+  await rm(path.join(paths.export(projectId, job.id), 'source'), { recursive: true, force: true });
+  await writeJson(jobFile(projectId, job.id), next);
+  return next;
+}
+
+export async function createExport(
+  projectId: string,
+  request: { document: ProjectDocument; resolution: ExportResolution; quality: ExportQuality },
+): Promise<ExportJob> {
+  await getProject(projectId);
+  const { document, resolution, quality } = request;
+  const frames = documentDuration(document);
+  if (frames === 0) throw new HttpError(400, 'empty_timeline', 'Zaman çizelgesi boş. Önce bir klip ekleyin.');
+  const assets = await requireAssets(projectId, document);
+
+  const { fps, aspect } = document.settings;
+  const job: StoredExport = {
+    id: createId(),
+    name: document.name,
+    status: 'queued',
+    error: null,
+    createdAt: new Date().toISOString(),
+    resolution,
+    quality,
+    ...outputSize(aspect, resolution),
+    fps,
+    duration: frames / fps,
+    size: null,
+  };
+  const directory = paths.export(projectId, job.id);
+  const files = await collectSources(projectId, assets, path.join(directory, 'source'));
+  await writeJson(jobFile(projectId, job.id), job);
+  const partial = path.join(directory, 'video.partial.mp4');
+  enqueue(projectId, job, {
+    document,
+    files,
+    output: partial,
+    shortSide: resolution,
+    crf: CRF[quality],
+    concurrency: config.renderConcurrency,
+    browserExecutable: config.renderBrowser,
+    licenseKey: config.remotionLicenseKey,
+  });
+  return toJob(projectId, job);
+}
+
+async function requireAssets(projectId: string, document: ProjectDocument): Promise<StoredAsset[]> {
+  const stored = new Map((await listStoredAssets(projectId)).map((asset) => [asset.id, asset]));
+  const used = new Set(document.tracks.flatMap((track) => track.clips.map((clip) => clip.assetId)));
+  return Array.from(used, (id) => {
+    const asset = stored.get(id);
+    if (!asset) throw new HttpError(409, 'media_missing', 'Projede kullanılan bir medya silinmiş.');
+    if (asset.status !== 'ready') {
+      throw new HttpError(409, 'media_not_ready', `“${asset.name}” henüz hazır değil. Hazırlanınca yeniden deneyin.`);
+    }
+    return asset;
+  });
+}
+
+/** Links the files into the job, so deleting media cannot break a running export. */
+async function collectSources(projectId: string, assets: StoredAsset[], target: string): Promise<RenderJob['files']> {
+  await mkdir(target, { recursive: true });
+  const files: RenderJob['files'] = {};
+  for (const { id, prepared } of assets) {
+    const take = async (name: string | null | undefined): Promise<string | null> => {
+      if (!name) return null;
+      const from = path.join(paths.asset(projectId, id), name);
+      const to = path.join(target, `${id}-${name}`);
+      await link(from, to).catch(() => copyFile(from, to));
+      return to;
+    };
+    files[id] = {
+      picture: await take(prepared?.renderPicture),
+      audio: await take(prepared?.hasAudioFile ? 'audio.m4a' : null),
+    };
+  }
+  return files;
+}
+
+function enqueue(projectId: string, queued: StoredExport, render: RenderJob): void {
+  const key = jobKey(projectId, queued.id);
+  queue.add(key, async (signal) => {
+    const job: StoredExport = { ...queued, status: 'rendering' };
+    try {
+      await writeJson(jobFile(projectId, job.id), job);
+      await renderInProcess(render, {
+        signal,
+        onProgress: ({ stage, fraction }) => progress.set(key, { stage, fraction }),
+      });
+      const video = videoFile(projectId, job.id);
+      await rename(render.output, video);
+      await finish(projectId, job, { status: 'done', size: (await stat(video)).size });
+    } catch (error) {
+      // Cancelled means deleted: whoever asked for it removes the folder.
+      if (signal.aborted) return;
+      console.error(`Export ${key} failed:`, error);
+      await rm(render.output, { force: true });
+      await finish(projectId, job, { status: 'failed', error: explain(error) });
+    } finally {
+      progress.delete(key);
+    }
+  });
+}
+
+function explain(error: unknown): string {
+  const text = String(error);
+  if (/ENOSPC|No space left/i.test(text)) return 'Sunucuda yer kalmadı. Eski dosyaları silip yeniden deneyin.';
+  if (/browser|chrom/i.test(text) && /download|launch|executable|ENOENT/i.test(text)) {
+    return 'Dışa aktarma için gereken Chrome başlatılamadı. README’deki “Sorun giderme” bölümüne bakın.';
+  }
+  return 'Video oluşturulamadı. Yeniden deneyin; sorun sürerse sunucu günlüğüne bakın.';
+}
+
+/** Cancels the job if it is still running and removes the video. */
+export async function deleteExport(projectId: string, jobId: string): Promise<void> {
+  await requireExport(projectId, jobId);
+  await queue.cancel(jobKey(projectId, jobId));
+  await rm(paths.export(projectId, jobId), { recursive: true, force: true });
+}
+
+async function requireExport(projectId: string, jobId: string): Promise<StoredExport> {
+  const job = await readJson<StoredExport>(jobFile(projectId, jobId));
+  if (!job) throw new HttpError(404, 'export_not_found', 'Dışa aktarma bulunamadı. Silinmiş olabilir.');
+  return job;
+}
+
+export async function finishedExport(projectId: string, jobId: string): Promise<{ file: string; downloadName: string }> {
+  const job = await requireExport(projectId, jobId);
+  if (job.status !== 'done') throw new HttpError(409, 'export_not_ready', 'Video henüz hazır değil.');
+  // Characters that Windows does not allow in file names.
+  const name = job.name.replace(/[\\/:*?"<>|]/g, '-');
+  return { file: videoFile(projectId, jobId), downloadName: `${name}.mp4` };
+}
+
+/** Stops every export of a project, before its folder is removed. */
+export async function cancelExports(projectId: string): Promise<void> {
+  const ids = await listDirectory(paths.exports(projectId));
+  await Promise.all(ids.map((jobId) => queue.cancel(jobKey(projectId, jobId))));
+}
+
+/** Waits until every queued export has been handled. */
+export function exportsIdle(): Promise<void> {
+  return queue.idle();
+}

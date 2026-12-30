@@ -3,6 +3,7 @@ import { createDocument, documentSchema } from '../../src/core/document.ts';
 import { fadeLevel } from '../../src/core/envelope.ts';
 import { commit, createHistory, redo, rewrite, undo } from '../../src/core/history.ts';
 import { createId } from '../../src/core/ids.ts';
+import { parseRange } from '../../src/core/range.ts';
 import { formatDuration, formatTimecode, sourceFrameCount } from '../../src/core/time.ts';
 import { clip, documentWith, MUSIC, VIDEO } from './helpers.ts';
 
@@ -88,5 +89,23 @@ describe('document schema', () => {
   it('rejects ids that could escape a file name', () => {
     const document = createDocument('Test');
     expect(problemOf({ ...document, tracks: [{ ...document.tracks[0], id: '../../etc/passwd' }] })).not.toBeNull();
+  });
+});
+
+describe('parseRange', () => {
+  it.each([
+    [null, undefined],
+    ['bytes=0-', { start: 0, end: 99 }],
+    ['bytes=10-19', { start: 10, end: 19 }],
+    ['bytes=90-500', { start: 90, end: 99 }],
+    ['bytes=-10', { start: 90, end: 99 }],
+    ['bytes=-500', { start: 0, end: 99 }],
+    ['bytes=100-', null],
+    ['bytes=-0', null],
+    ['bytes=20-10', undefined],
+    ['bytes=0-1,5-6', undefined],
+    ['items=0-1', undefined],
+  ])('%s of 100 bytes', (header, expected) => {
+    expect(parseRange(header, 100)).toEqual(expected);
   });
 });

@@ -24,4 +24,15 @@ export const config = {
   get ffprobePath() {
     return process.env.FFPROBE_PATH || null;
   },
+  /** Browser tabs drawing frames side by side. Null lets Remotion choose. */
+  get renderConcurrency() {
+    return process.env.RENDER_CONCURRENCY ? positiveInteger('RENDER_CONCURRENCY', 1) : null;
+  },
+  /** Null makes Remotion download its own Chrome Headless Shell. */
+  get renderBrowser() {
+    return process.env.RENDER_BROWSER_EXECUTABLE || null;
+  },
+  get remotionLicenseKey() {
+    return process.env.REMOTION_LICENSE_KEY || null;
+  },
 };

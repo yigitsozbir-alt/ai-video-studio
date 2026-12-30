@@ -4,18 +4,16 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as copyRoute from '../../src/app/api/projects/[projectId]/copy/route.ts';
 import * as fileRoute from '../../src/app/api/projects/[projectId]/media/[assetId]/[file]/route.ts';
 import * as assetRoute from '../../src/app/api/projects/[projectId]/media/[assetId]/route.ts';
-import * as mediaRoute from '../../src/app/api/projects/[projectId]/media/route.ts';
 import * as projectRoute from '../../src/app/api/projects/[projectId]/route.ts';
 import * as projectsRoute from '../../src/app/api/projects/route.ts';
 import * as uploadRoute from '../../src/app/api/uploads/[uploadId]/route.ts';
 import * as uploadsRoute from '../../src/app/api/uploads/route.ts';
-import type { Asset, MediaMap } from '../../src/core/asset.ts';
+import type { MediaMap } from '../../src/core/asset.ts';
 import type { ProjectDocument } from '../../src/core/document.ts';
 import { addAsset } from '../../src/core/timeline.ts';
 import { preparationIdle } from '../../src/server/assets.ts';
-import { parseRange } from '../../src/server/file-response.ts';
 import type { StoredProject } from '../../src/server/projects.ts';
-import type { UploadState } from '../../src/server/uploads.ts';
+import { call, createProject, expectFailure, listMedia, send, startUpload, upload, uploadOf } from '../support/api.ts';
 import { makeVideo, readFrames, temporaryDirectory, tone } from '../support/media.ts';
 
 let root: string;
@@ -33,75 +31,11 @@ afterAll(async () => {
   await remove();
 });
 
-/* ------------------------------------------------------------------ */
-/* Calling route handlers the way Next.js does                          */
-/* ------------------------------------------------------------------ */
-
-// The params differ per route; every handler takes a request and a promise of params.
-type Handler = (request: Request, context: { params: Promise<never> }) => Promise<Response>;
-
-interface CallOptions {
-  body?: unknown;
-  raw?: Uint8Array;
-  headers?: Record<string, string>;
-}
-
-async function call(handler: unknown, method: string, params: Record<string, string>, options: CallOptions = {}) {
-  const request = new Request('http://studio.test/api', {
-    method,
-    headers: options.headers,
-    body: options.raw ? new Uint8Array(options.raw) : options.body === undefined ? undefined : JSON.stringify(options.body),
-  });
-  return (handler as Handler)(request, { params: Promise.resolve(params as never) });
-}
-
-interface Failure {
-  error: { code: string; message: string; offset?: number; project?: StoredProject };
-}
-
-async function expectFailure(response: Response, status: number, code: string): Promise<Failure['error']> {
-  const { error } = (await response.json()) as Failure;
-  expect([response.status, error.code]).toEqual([status, code]);
-  expect(error.message).toMatch(/\p{L}.*\.$/u);
-  return error;
-}
-
-async function createProject(name = 'Deneme'): Promise<StoredProject> {
-  const response = await call(projectsRoute.POST, 'POST', {}, { body: { name } });
-  expect(response.status).toBe(201);
-  return ((await response.json()) as { project: StoredProject }).project;
-}
-
 const save = (projectId: string, document: ProjectDocument, baseRevision: number) =>
   call(projectRoute.PUT, 'PUT', { projectId }, { body: { document, baseRevision } });
 
-async function startUpload(projectId: string, size: number, name = 'çekim.mp4'): Promise<string> {
-  const response = await call(uploadsRoute.POST, 'POST', {}, { body: { projectId, name, size } });
-  expect(response.status).toBe(201);
-  return ((await response.json()) as { upload: UploadState }).upload.id;
-}
-
-const send = (uploadId: string, offset: number, raw: Uint8Array) =>
-  call(uploadRoute.PATCH, 'PATCH', { uploadId }, { raw, headers: { 'Upload-Offset': String(offset) } });
-
-const uploadOf = async (response: Response) => ((await response.json()) as { upload: UploadState }).upload;
-
-async function upload(projectId: string, content: Buffer, name?: string): Promise<Asset> {
-  const response = await send(await startUpload(projectId, content.length, name), 0, content);
-  expect(response.status).toBe(200);
-  return (await uploadOf(response)).asset!;
-}
-
-async function listMedia(projectId: string): Promise<Asset[]> {
-  const response = await call(mediaRoute.GET, 'GET', { projectId });
-  expect(response.status).toBe(200);
-  return ((await response.json()) as { assets: Asset[] }).assets;
-}
-
 const getFile = (projectId: string, assetId: string, file: string, headers?: Record<string, string>) =>
   call(fileRoute.GET, 'GET', { projectId, assetId, file }, { headers });
-
-/* ------------------------------------------------------------------ */
 
 describe('projects', () => {
   it('are created, listed, opened and deleted', async () => {
@@ -384,23 +318,5 @@ describe('stray files in the data folder', () => {
     await writeFile(path.join(broken, 'project.json'), '{ yarım');
     const list = (await (await call(projectsRoute.GET, 'GET', {})).json()) as { projects: Array<{ id: string }> };
     expect(list.projects.map((project) => project.id)).toContain(id);
-  });
-});
-
-describe('parseRange', () => {
-  it.each([
-    [null, undefined],
-    ['bytes=0-', { start: 0, end: 99 }],
-    ['bytes=10-19', { start: 10, end: 19 }],
-    ['bytes=90-500', { start: 90, end: 99 }],
-    ['bytes=-10', { start: 90, end: 99 }],
-    ['bytes=-500', { start: 0, end: 99 }],
-    ['bytes=100-', null],
-    ['bytes=-0', null],
-    ['bytes=20-10', undefined],
-    ['bytes=0-1,5-6', undefined],
-    ['items=0-1', undefined],
-  ])('%s of 100 bytes', (header, expected) => {
-    expect(parseRange(header, 100)).toEqual(expected);
   });
 });
