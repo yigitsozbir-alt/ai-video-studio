@@ -1,0 +1,152 @@
+'use client';
+
+import { LoaderCircle } from 'lucide-react';
+import { useCallback, useState } from 'react';
+import { detailOf, messageOf } from '@/client/api';
+import { useGoogle } from '@/client/google';
+import type { DriveItem, ImportItem, ImportResult } from '@/core/drive';
+import { formatBytes } from '@/core/size';
+import { Button } from '@/ui/Button';
+import { cx } from '@/ui/cx';
+import { Dialog } from '@/ui/Dialog';
+import { Segmented } from '@/ui/Segmented';
+import { AccountTab } from './AccountTab';
+import { LinkTab } from './LinkTab';
+import { Notice } from './Notice';
+import type { Selection } from './ItemList';
+
+type Tab = 'link' | 'account';
+
+interface DriveDialogProps {
+  /** Starts the transfer of the chosen files. It runs on the server from then on. */
+  onImport: (items: ImportItem[]) => Promise<ImportResult>;
+  onClose: () => void;
+}
+
+/** Brings files in from Google Drive: behind shared links, or from a connected account. */
+export function DriveDialog({ onImport, onClose }: DriveDialogProps) {
+  const google = useGoogle();
+  const [tab, setTab] = useState<Tab>('link');
+  const [chosen, setChosen] = useState<ReadonlyMap<string, DriveItem>>(new Map());
+  const [isImporting, setIsImporting] = useState(false);
+  const [failure, setFailure] = useState<{ message: string; detail: string | null } | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
+
+  const change = useCallback((items: DriveItem[], isChosen: boolean) => {
+    setChosen((current) => {
+      const next = new Map(current);
+      for (const item of items) {
+        if (isChosen && item.problem === null) next.set(item.id, item);
+        else next.delete(item.id);
+      }
+      return next;
+    });
+  }, []);
+  const selection: Selection = { has: (id) => chosen.has(id), change };
+
+  const start = async () => {
+    setIsImporting(true);
+    setFailure(null);
+    try {
+      const items = [...chosen.values()].map(({ id, resourceKey, access }) => ({ id, resourceKey, access }));
+      const answer = await onImport(items);
+      if (answer.skipped.length === 0 && !answer.isTruncated) return onClose();
+      setResult(answer);
+    } catch (error) {
+      setFailure({ message: messageOf(error), detail: detailOf(error) });
+      google.refresh();
+    }
+    setIsImporting(false);
+  };
+
+  if (result) return <ImportSummary result={result} chosen={chosen} onClose={onClose} />;
+
+  return (
+    <Dialog
+      title="Google Drive"
+      isLarge
+      onClose={onClose}
+      footer={
+        <>
+          {failure && <Notice message={failure.message} detail={failure.detail} className="mb-3" />}
+          <div className="flex items-center justify-between gap-4">
+            <p className="min-w-0 text-sm text-soft tabular-nums">{describe([...chosen.values()])}</p>
+            <Button
+              tone="primary"
+              className="h-11 md:h-9"
+              disabled={chosen.size === 0 || isImporting}
+              onClick={() => void start()}
+            >
+              {isImporting && <LoaderCircle size={16} strokeWidth={1.75} className="animate-spin" aria-hidden />}
+              Seçilenleri aktar
+            </Button>
+          </div>
+        </>
+      }
+    >
+      <Segmented
+        label="Erişim yöntemi"
+        isLabelHidden
+        value={tab}
+        options={[
+          { value: 'link', label: 'Paylaşım bağlantısı' },
+          { value: 'account', label: 'Google hesabım' },
+        ]}
+        onChange={setTab}
+      />
+      {google.error && <Notice message={google.error} className="mt-4" />}
+      {/* Both stay mounted, so switching between them loses nothing. */}
+      <div className={cx('mt-5', tab !== 'link' && 'hidden')}>
+        <LinkTab google={google.status} selection={selection} />
+      </div>
+      <div className={cx('mt-5', tab !== 'account' && 'hidden')}>
+        <AccountTab google={google.status} onChanged={google.refresh} selection={selection} />
+      </div>
+    </Dialog>
+  );
+}
+
+function describe(items: DriveItem[]): string {
+  if (items.length === 0) return 'Henüz dosya seçilmedi';
+  const folders = items.filter(({ kind }) => kind === 'folder').length;
+  const files = items.length - folders;
+  const bytes = items.reduce((sum, { size }) => sum + (size ?? 0), 0);
+  return [folders > 0 && `${folders} klasör`, files > 0 && `${files} dosya`, bytes > 0 && formatBytes(bytes)]
+    .filter(Boolean)
+    .join(', ');
+}
+
+function ImportSummary({
+  result,
+  chosen,
+  onClose,
+}: {
+  result: ImportResult;
+  chosen: ReadonlyMap<string, DriveItem>;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog title="Google Drive" onClose={onClose}>
+      <p className="text-sm">
+        {result.assets.length > 0 ? `${result.assets.length} dosya aktarılıyor` : 'Aktarılacak yeni dosya yok'}
+        {result.isTruncated && <span className="text-soft">. Bir seferde en fazla 300 dosya alınabilir</span>}
+      </p>
+      {result.skipped.length > 0 && (
+        <>
+          <h3 className="mt-5 text-sm text-soft">Alınmayanlar</h3>
+          <ul className="mt-1 divide-y divide-line">
+            {result.skipped.map(({ id, name, reason }) => (
+              <li key={id} className="py-2.5 text-sm">
+                <p className="break-words">{name ?? chosen.get(id)?.name ?? 'Adı okunamayan dosya'}</p>
+                <p className="text-faint">{reason}</p>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <Button className="mt-6 h-11 w-full sm:h-9" onClick={onClose}>
+        Tamam
+      </Button>
+    </Dialog>
+  );
+}

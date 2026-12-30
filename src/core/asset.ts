@@ -1,5 +1,9 @@
 export type AssetKind = 'video' | 'audio' | 'image';
-export type AssetStatus = 'processing' | 'ready' | 'failed';
+/** `importing`: the file is still on its way from Google Drive. */
+export type AssetStatus = 'importing' | 'processing' | 'ready' | 'failed';
+
+export const isPending = (asset: { status: AssetStatus }): boolean =>
+  asset.status === 'importing' || asset.status === 'processing';
 
 /** What the timeline needs to know about a source. */
 export interface MediaInfo {
@@ -35,7 +39,7 @@ export interface Asset {
   name: string;
   kind: AssetKind;
   status: AssetStatus;
-  /** 0 to 1 while processing. */
+  /** 0 to 1 while importing or processing. */
   progress: number;
   error: string | null;
   size: number;

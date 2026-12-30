@@ -1,0 +1,113 @@
+import { LoaderCircle } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { api, detailOf, messageOf } from '@/client/api';
+import { findDriveLinks, type GoogleStatus, type LinkResult } from '@/core/drive';
+import { Button } from '@/ui/Button';
+import { ItemList, type Selection } from './ItemList';
+import { Notice } from './Notice';
+
+type State =
+  | { type: 'idle' }
+  | { type: 'reading' }
+  | { type: 'done'; result: LinkResult }
+  | { type: 'failed'; message: string; detail: string | null };
+
+/** Lists what is behind links that people share. */
+export function LinkTab({ google, selection }: { google: GoogleStatus | null; selection: Selection }) {
+  const inputId = useId();
+  const [text, setText] = useState('');
+  const [state, setState] = useState<State>({ type: 'idle' });
+  const wasPasted = useRef(false);
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
+
+  const read = async (links: string) => {
+    running.current?.abort();
+    const abort = new AbortController();
+    running.current = abort;
+    if (state.type === 'done') selection.change(state.result.items, false);
+    setState({ type: 'reading' });
+    try {
+      const result = await api.readDriveLinks(links, abort.signal);
+      setState({ type: 'done', result });
+      selection.change(result.items, true);
+    } catch (error) {
+      if (!abort.signal.aborted) setState({ type: 'failed', message: messageOf(error), detail: detailOf(error) });
+    }
+  };
+
+  const canRead = google === null || google.canReadLinks || google.account !== null;
+  if (!canRead) {
+    return (
+      <p className="text-sm text-soft">
+        Paylaşım bağlantılarını okumak için sunucuda GOOGLE_API_KEY tanımlanmalı. Adımlar README’deki “Google Drive” bölümünde.
+      </p>
+    );
+  }
+  return (
+    <>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (text.trim() !== '') void read(text);
+        }}
+      >
+        <label htmlFor={inputId} className="text-sm text-soft">
+          Dosya veya klasör bağlantısı
+        </label>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-start">
+          <textarea
+            id={inputId}
+            value={text}
+            rows={2}
+            spellCheck={false}
+            autoCapitalize="none"
+            autoComplete="off"
+            placeholder="https://drive.google.com/…"
+            onPaste={() => {
+              wasPasted.current = true;
+            }}
+            onChange={(event) => {
+              const next = event.target.value;
+              setText(next);
+              if (wasPasted.current && findDriveLinks(next).some(({ reference }) => reference)) void read(next);
+              wasPasted.current = false;
+            }}
+            className="scrollbar-quiet min-h-11 w-full min-w-0 flex-1 resize-none rounded-lg bg-raised px-3 py-2 text-base outline-offset-0 placeholder:text-faint md:text-sm"
+          />
+          <Button type="submit" className="h-11 sm:h-10" disabled={text.trim() === '' || state.type === 'reading'}>
+            {state.type === 'reading' && <LoaderCircle size={16} strokeWidth={1.75} className="animate-spin" aria-hidden />}
+            Videoları bul
+          </Button>
+        </div>
+        <p className="mt-2 text-xs text-faint">
+          Paylaşım ayarı “Bağlantıya sahip olan herkes” olmalı. Birden fazla bağlantı yapıştırabilirsiniz
+        </p>
+      </form>
+      <div className="mt-4" aria-live="polite">
+        {state.type === 'reading' && <p className="text-sm text-soft">Bağlantı okunuyor</p>}
+        {state.type === 'failed' && <Notice message={state.message} detail={state.detail} />}
+        {state.type === 'done' && <Found result={state.result} selection={selection} />}
+      </div>
+    </>
+  );
+}
+
+function Found({ result, selection }: { result: LinkResult; selection: Selection }) {
+  return (
+    <>
+      {result.failures.map(({ link, message, detail }) => (
+        <Notice
+          key={link}
+          message={`${message} (${link.length > 60 ? `${link.slice(0, 60)}…` : link})`}
+          detail={detail}
+          className="mb-3"
+        />
+      ))}
+      {result.isTruncated && (
+        <p className="mb-2 text-sm text-soft">Klasör çok büyük, yalnızca ilk {result.items.length} dosya listelendi</p>
+      )}
+      <ItemList items={result.items} selection={selection} />
+    </>
+  );
+}

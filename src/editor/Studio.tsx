@@ -1,11 +1,11 @@
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { ACCEPT_ALL, pickFiles } from '@/client/files';
 import { cx } from '@/ui/cx';
 import { Dialog } from '@/ui/Dialog';
 import { useIsCompact } from '@/ui/useMediaQuery';
 import { useEditor, useEditorState } from './context';
 import { SaveProblems, ShortcutsDialog } from './dialogs';
-import { ACCEPT_ALL, pickFiles } from './files';
 import { MobileSheet, MobileToolbar, type SheetId } from './MobileToolbar';
 import { ExportDialog } from './panels/ExportDialog';
 import { Inspector } from './panels/Inspector';

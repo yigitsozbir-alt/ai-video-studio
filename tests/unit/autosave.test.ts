@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDocument, type ProjectDocument } from '../../src/core/document.ts';
 import type { StoredProject } from '../../src/core/project.ts';
-import { ApiError, offlineError } from '../../src/editor/api.ts';
+import { ApiError, offlineError } from '../../src/client/api.ts';
 import { Autosave, type SaveStatus } from '../../src/editor/autosave.ts';
 
 /** Behaves like the project routes: revisions, conflicts, deletion, bad connections. */

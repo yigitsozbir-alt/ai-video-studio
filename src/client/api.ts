@@ -1,4 +1,13 @@
 import type { Asset } from '@/core/asset';
+import type {
+  DriveListing,
+  DriveReference,
+  DriveSection,
+  GoogleStatus,
+  ImportItem,
+  ImportResult,
+  LinkResult,
+} from '@/core/drive';
 import type { ProjectDocument } from '@/core/document';
 import type { ExportJob, ExportQuality, ExportResolution } from '@/core/export';
 import type { ProjectSummary, StoredProject } from '@/core/project';
@@ -35,6 +44,11 @@ export function messageOf(error: unknown): string {
   return error instanceof ApiError ? error.message : 'Beklenmeyen bir hata oluştu.';
 }
 
+/** The original words of a service behind the server, such as Google. */
+export function detailOf(error: unknown): string | null {
+  return error instanceof ApiError && typeof error.details.detail === 'string' ? error.details.detail : null;
+}
+
 async function request<T>(method: string, path: string, json?: unknown, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -45,7 +59,8 @@ async function request<T>(method: string, path: string, json?: unknown, init?: R
       body: json === undefined ? undefined : JSON.stringify(json),
       ...init,
     });
-  } catch {
+  } catch (error) {
+    if (init?.signal?.aborted) throw error;
     throw offlineError();
   }
   if (!response.ok) throw toApiError(response.status, await response.text().catch(() => ''));
@@ -98,5 +113,29 @@ export const api = {
   },
   deleteExport(projectId: string, jobId: string) {
     return request<void>('DELETE', `/projects/${projectId}/exports/${jobId}`);
+  },
+  async googleStatus(signal?: AbortSignal) {
+    return (await request<{ google: GoogleStatus }>('GET', '/google', undefined, { signal })).google;
+  },
+  disconnectGoogle() {
+    return request<void>('DELETE', '/google');
+  },
+  readDriveLinks(text: string, signal?: AbortSignal) {
+    return request<LinkResult>('POST', '/google/links', { text }, { signal });
+  },
+  browseDrive(
+    place: { section: DriveSection; folder: DriveReference | null; search: string; page: string | null },
+    signal?: AbortSignal,
+  ) {
+    const query = new URLSearchParams({ section: place.section });
+    if (place.folder) query.set('folder', place.folder.id);
+    if (place.folder?.resourceKey) query.set('resourceKey', place.folder.resourceKey);
+    if (place.search) query.set('search', place.search);
+    if (place.page) query.set('page', place.page);
+    return request<DriveListing>('GET', `/google/files?${query}`, undefined, { signal });
+  },
+  /** The transfer itself runs on the server and goes on after this page is closed. */
+  importFromDrive(projectId: string, items: ImportItem[]) {
+    return request<ImportResult>('POST', `/projects/${projectId}/imports`, { items });
   },
 };

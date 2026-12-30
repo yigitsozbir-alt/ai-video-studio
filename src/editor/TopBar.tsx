@@ -1,12 +1,12 @@
 import { ChevronLeft, CircleAlert, CircleCheck, Keyboard, LoaderCircle, Share } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { formatPercent } from '@/client/files';
 import { Button, IconButton } from '@/ui/Button';
 import { LogoMark } from '@/ui/Logo';
 import { CommandButton } from './CommandButton';
 import { useDocument, useEditor, useEditorState } from './context';
 import { isRunning } from './editor';
-import { formatPercent } from './files';
 
 interface TopBarProps {
   isCompact: boolean;

@@ -4,9 +4,9 @@ import { Copy, EllipsisVertical, Film, LoaderCircle, Plus, Trash2, type LucideIc
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, messageOf } from '@/client/api';
 import type { ProjectSummary } from '@/core/project';
 import { formatDuration } from '@/core/time';
-import { api, messageOf } from '@/editor/api';
 import { Button } from '@/ui/Button';
 import { Dialog, DialogActions } from '@/ui/Dialog';
 

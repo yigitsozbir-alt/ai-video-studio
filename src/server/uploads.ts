@@ -2,6 +2,7 @@ import { mkdir, open, rm, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import type { Asset } from '../core/asset.ts';
 import { createId } from '../core/ids.ts';
+import { formatBytes } from '../core/size.ts';
 import { addAsset } from './assets.ts';
 import { config } from './config.ts';
 import { hasErrorCode, HttpError } from './errors.ts';
@@ -46,8 +47,8 @@ export async function createUpload(request: { projectId: string; name: string; s
   await getProject(request.projectId);
   if (request.size === 0) throw new HttpError(400, 'empty_file', 'Dosya boş.');
   if (request.size > config.maxUploadBytes) {
-    const limit = Math.round(config.maxUploadBytes / 1024 ** 3 * 10) / 10;
-    throw new HttpError(413, 'file_too_large', `Dosya çok büyük. En fazla ${limit} GB yüklenebilir.`);
+    const limit = formatBytes(config.maxUploadBytes);
+    throw new HttpError(413, 'file_too_large', `Dosya çok büyük. En fazla ${limit} yüklenebilir.`);
   }
   await mkdir(paths.uploads(), { recursive: true });
   await removeStaleUploads();

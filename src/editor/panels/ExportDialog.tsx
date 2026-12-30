@@ -1,17 +1,18 @@
 import { Download, LoaderCircle, Play, RotateCw, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { messageOf } from '@/client/api';
+import { formatPercent } from '@/client/files';
 import { documentDuration } from '@/core/document';
 import type { ExportJob, ExportQuality, ExportResolution } from '@/core/export';
+import { formatBytes } from '@/core/size';
 import { formatDuration } from '@/core/time';
 import { outputSize } from '@/remotion/props';
 import { Button, IconButton } from '@/ui/Button';
 import { Dialog } from '@/ui/Dialog';
 import { Progress } from '@/ui/Progress';
 import { Segmented } from '@/ui/Segmented';
-import { messageOf } from '../api';
 import { useDocument, useEditor, useEditorState } from '../context';
 import { isRunning } from '../editor';
-import { formatBytes, formatPercent } from '../files';
 
 const RESOLUTIONS: Array<{ value: ExportResolution; label: string }> = [
   { value: 720, label: '720p' },
@@ -58,7 +59,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Dialog title="Dışa aktar" onClose={onClose} className="sm:max-w-lg">
+    <Dialog title="Dışa aktar" onClose={onClose}>
       <div className="flex flex-col gap-5">
         <Segmented label="Çözünürlük" value={resolution} options={RESOLUTIONS} onChange={setResolution} />
         <Segmented label="Görüntü kalitesi" value={quality} options={QUALITIES} onChange={setQuality} />

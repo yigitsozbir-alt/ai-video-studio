@@ -1,4 +1,5 @@
 import { Plus } from 'lucide-react';
+import { isPending } from '@/core/asset';
 import { Button } from '@/ui/Button';
 import { useEditorState } from '../context';
 
@@ -7,7 +8,7 @@ export function EmptyTimeline({ isCompact, onPickFiles }: { isCompact: boolean; 
   const isBusy = useEditorState(
     (state) =>
       state.uploads.some((upload) => upload.status !== 'failed') ||
-      state.assets.some((asset) => asset.status === 'processing'),
+      state.assets.some(isPending),
   );
   return (
     <div className="pointer-events-none absolute inset-0 z-30 grid place-content-center justify-items-center gap-3 px-6 text-center">

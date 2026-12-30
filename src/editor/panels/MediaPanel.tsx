@@ -1,16 +1,30 @@
-import { CircleAlert, Film, Image as ImageIcon, Layers2, Music2, Plus, RotateCw, Trash2, Upload as UploadIcon, X } from 'lucide-react';
+import {
+  CircleAlert,
+  CloudDownload,
+  Film,
+  Image as ImageIcon,
+  Layers2,
+  Music2,
+  Plus,
+  RotateCw,
+  Trash2,
+  Upload as UploadIcon,
+  X,
+} from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import type { Asset } from '@/core/asset';
+import { ACCEPT_ALL, formatPercent, pickFiles } from '@/client/files';
+import type { Upload } from '@/client/uploads';
+import { isPending, type Asset } from '@/core/asset';
+import { formatBytes } from '@/core/size';
 import { formatDuration } from '@/core/time';
 import { usesAsset } from '@/core/timeline';
-import { Button } from '@/ui/Button';
+import { DriveDialog } from '@/drive/DriveDialog';
+import { Button, IconButton } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { Dialog, DialogActions } from '@/ui/Dialog';
 import { Progress } from '@/ui/Progress';
 import { useEditor, useEditorState } from '../context';
-import { ACCEPT_ALL, formatBytes, formatPercent, pickFiles } from '../files';
 import { ASSET_DRAG_TYPE } from '../timeline/gestures';
-import type { Upload } from '../uploads';
 
 interface MediaPanelProps {
   isCompact?: boolean;
@@ -23,6 +37,7 @@ export function MediaPanel({ isCompact = false, onAdded }: MediaPanelProps) {
   const assets = useEditorState((state) => state.assets);
   const uploads = useEditorState((state) => state.uploads);
   const [doomed, setDoomed] = useState<Asset | null>(null);
+  const [isDriveOpen, setIsDriveOpen] = useState(false);
   const isEmpty = assets.length === 0 && uploads.length === 0;
 
   const upload = async () => {
@@ -46,10 +61,29 @@ export function MediaPanel({ isCompact = false, onAdded }: MediaPanelProps) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className={cx('flex shrink-0 items-center justify-between gap-2', !isCompact && 'p-3')}>
-        {!isCompact && <h2 className="text-sm font-medium">Medya</h2>}
-        <Button icon={UploadIcon} onClick={upload} className={cx(isCompact ? 'w-full' : 'h-8!')}>
-          Dosya yükle
-        </Button>
+        {isCompact ? (
+          <>
+            <Button icon={UploadIcon} onClick={upload} className="flex-1">
+              Dosya yükle
+            </Button>
+            <Button icon={CloudDownload} onClick={() => setIsDriveOpen(true)} className="flex-1">
+              Google Drive
+            </Button>
+          </>
+        ) : (
+          <>
+            <h2 className="min-w-0 flex-1 truncate text-sm font-medium">Medya</h2>
+            <IconButton
+              icon={CloudDownload}
+              label="Google Drive’dan ekle"
+              onClick={() => setIsDriveOpen(true)}
+              className="size-8!"
+            />
+            <Button icon={UploadIcon} onClick={upload} className="h-8!">
+              Dosya yükle
+            </Button>
+          </>
+        )}
       </div>
       <div className={cx('scrollbar-quiet min-h-0 flex-1 overflow-y-auto', isCompact ? 'pt-4' : 'px-3 pb-3')}>
         {isEmpty ? (
@@ -67,6 +101,12 @@ export function MediaPanel({ isCompact = false, onAdded }: MediaPanelProps) {
           </ul>
         )}
       </div>
+      {isDriveOpen && (
+        <DriveDialog
+          onImport={(items) => editor.importFromDrive(items, isCompact ? { at: editor.playback.frame } : undefined)}
+          onClose={() => setIsDriveOpen(false)}
+        />
+      )}
       {doomed && (
         <Dialog title="Medyayı sil" onClose={() => setDoomed(null)}>
           <p className="text-sm text-soft">
@@ -162,9 +202,12 @@ function AssetTile({
             )}
           </div>
         )}
-        {asset.status === 'processing' && (
+        {isPending(asset) && (
           <div className="absolute inset-x-2 bottom-2">
-            <Progress value={asset.progress} label={`${asset.name} hazırlanıyor`} />
+            <Progress
+              value={asset.progress}
+              label={`${asset.name} ${asset.status === 'importing' ? 'aktarılıyor' : 'hazırlanıyor'}`}
+            />
           </div>
         )}
         <TileButton
@@ -179,7 +222,11 @@ function AssetTile({
       <p className="mt-1 truncate text-xs text-soft" title={asset.name}>
         {asset.name}
       </p>
-      {asset.status === 'processing' && <p className="text-xs text-faint tabular-nums">Hazırlanıyor {formatPercent(asset.progress)}</p>}
+      {isPending(asset) && (
+        <p className="text-xs text-faint tabular-nums">
+          {asset.status === 'importing' ? 'Drive’dan alınıyor' : 'Hazırlanıyor'} {formatPercent(asset.progress)}
+        </p>
+      )}
       {asset.status === 'failed' && (
         <Failure message={asset.error ?? 'Dosya hazırlanamadı.'} onRetry={() => void editor.retryAsset(asset.id)} />
       )}

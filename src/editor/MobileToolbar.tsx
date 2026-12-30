@@ -1,10 +1,10 @@
 import { Blend, ChevronLeft, FolderOpen, Frame, Music2, SlidersHorizontal, Volume2 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { ACCEPT_AUDIO, pickFiles } from '@/client/files';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { CommandTile, Tile } from './CommandButton';
 import { useEditor, useEditorState } from './context';
-import { ACCEPT_AUDIO, pickFiles } from './files';
 import { FadeControls, hasSound, PictureControls, ProjectControls, SoundControls, useSelectedClip } from './panels/Inspector';
 
 export type SheetId = 'picture' | 'sound' | 'fade' | 'project';

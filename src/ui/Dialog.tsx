@@ -10,7 +10,10 @@ interface DialogProps {
   children: ReactNode;
   /** Missing when the user has to choose one of the offered actions. */
   onClose?: () => void;
-  className?: string;
+  /** Stays visible below the scrolling content. */
+  footer?: ReactNode;
+  /** For lists: wider, and as tall as the screen allows whatever the content. */
+  isLarge?: boolean;
 }
 
 /**
@@ -18,7 +21,7 @@ interface DialogProps {
  * phones it sits at the bottom of the screen like a sheet. Render it only while
  * it is open.
  */
-export function Dialog({ title, children, onClose, className }: DialogProps) {
+export function Dialog({ title, children, onClose, footer, isLarge }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -42,20 +45,28 @@ export function Dialog({ title, children, onClose, className }: DialogProps) {
       className={cx(
         'm-0 mt-auto max-h-[88dvh] w-full max-w-none overflow-hidden rounded-t-2xl border-t border-line bg-panel p-0 text-ink',
         'transition-[opacity,transform] duration-300 starting:translate-y-3 starting:opacity-0',
-        'sm:m-auto sm:max-w-md sm:rounded-2xl sm:border',
-        className,
+        'sm:m-auto sm:rounded-2xl sm:border',
+        isLarge ? 'sm:max-w-2xl' : 'sm:max-w-md',
       )}
     >
-      <div className="flex max-h-[88dvh] flex-col">
+      <div className={cx('flex max-h-[88dvh] flex-col', isLarge && 'h-[88dvh] sm:h-[min(88dvh,680px)]')}>
         <header className="flex items-center justify-between gap-4 py-3 pr-3 pl-5">
           <h2 id={titleId} className="min-w-0 truncate text-base font-medium">
             {title}
           </h2>
           {onClose && <IconButton icon={X} label="Kapat" onClick={onClose} />}
         </header>
-        <div className="scrollbar-quiet overflow-y-auto overscroll-contain px-5 pb-[max(20px,env(safe-area-inset-bottom))]">
+        <div
+          className={cx(
+            'scrollbar-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain px-5',
+            footer ? 'pb-5' : 'pb-[max(20px,env(safe-area-inset-bottom))]',
+          )}
+        >
           {children}
         </div>
+        {footer && (
+          <footer className="border-t border-line px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">{footer}</footer>
+        )}
       </div>
     </dialog>
   );

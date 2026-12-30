@@ -10,6 +10,7 @@ import { HttpError } from './errors.ts';
  *   data/projects/<project>/media/<asset>/asset.json, original, preview.mp4, ...
  *   data/projects/<project>/exports/<job>/job.json, video.mp4
  *   data/uploads/<upload>/upload.json, data
+ *   data/google/<session>.json   encrypted tokens of a connected account
  *
  * Ids from requests are checked here, so no path can leave the data folder.
  */
@@ -28,4 +29,6 @@ export const paths = {
   export: (projectId: string, jobId: string) => path.join(paths.exports(projectId), checked(jobId)),
   uploads: () => path.join(config.dataDir, 'uploads'),
   upload: (uploadId: string) => path.join(paths.uploads(), checked(uploadId)),
+  googleAccounts: () => path.join(config.dataDir, 'google'),
+  secretKey: () => path.join(config.dataDir, 'secret.key'),
 };

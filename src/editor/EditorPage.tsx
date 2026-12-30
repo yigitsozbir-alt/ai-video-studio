@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { api, ApiError, offlineError } from '@/client/api';
 import { Button } from '@/ui/Button';
-import { api, ApiError, offlineError } from './api';
 import { EditorContext, useDocument } from './context';
 import { Editor } from './editor';
 import { LoadingScreen } from './LoadingScreen';

@@ -35,4 +35,33 @@ export const config = {
   get remotionLicenseKey() {
     return process.env.REMOTION_LICENSE_KEY || null;
   },
+  /** Public address of the app, when a proxy hides it. */
+  get appUrl() {
+    return process.env.APP_URL || null;
+  },
+  get googleApiKey() {
+    return process.env.GOOGLE_API_KEY || null;
+  },
+  get googleClient() {
+    const { GOOGLE_CLIENT_ID: id, GOOGLE_CLIENT_SECRET: secret } = process.env;
+    return id && secret ? { id, secret } : null;
+  },
+  /** Encrypts stored Google tokens. */
+  get tokenSecret() {
+    return process.env.TOKEN_SECRET || null;
+  },
+  /** Google's addresses. The tests put their own server here. */
+  get googleApiUrl() {
+    return process.env.GOOGLE_API_URL || 'https://www.googleapis.com';
+  },
+  get googleTokenUrl() {
+    return process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com';
+  },
+  get googleSignInUrl() {
+    return process.env.GOOGLE_SIGN_IN_URL || 'https://accounts.google.com';
+  },
+  /** Milliseconds before the first repeat of a failed request to Google. */
+  get googleRetryDelay() {
+    return positiveInteger('GOOGLE_RETRY_DELAY', 500);
+  },
 };

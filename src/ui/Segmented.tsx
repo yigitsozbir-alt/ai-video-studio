@@ -3,6 +3,8 @@ import { cx } from './cx';
 
 interface SegmentedProps<T extends string | number> {
   label: string;
+  /** Leaves the label to screen readers. */
+  isLabelHidden?: boolean;
   value: T;
   options: Array<{ value: T; label: ReactNode; name?: string }>;
   onChange: (value: T) => void;
@@ -10,11 +12,18 @@ interface SegmentedProps<T extends string | number> {
 }
 
 /** A choice between a few options, all visible. Radio buttons underneath. */
-export function Segmented<T extends string | number>({ label, value, options, onChange, disabled }: SegmentedProps<T>) {
+export function Segmented<T extends string | number>({
+  label,
+  isLabelHidden,
+  value,
+  options,
+  onChange,
+  disabled,
+}: SegmentedProps<T>) {
   const name = useId();
   return (
     <fieldset disabled={disabled} className="min-w-0 disabled:opacity-40">
-      <legend className="mb-2 text-sm text-soft">{label}</legend>
+      <legend className={isLabelHidden ? 'sr-only' : 'mb-2 text-sm text-soft'}>{label}</legend>
       <div className="flex gap-1 rounded-lg bg-raised p-1">
         {options.map((option) => (
           <label

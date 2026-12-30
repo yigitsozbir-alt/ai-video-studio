@@ -1,9 +1,9 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { messageOf } from '@/client/api';
 import type { StoredProject } from '@/core/project';
 import { Button } from '@/ui/Button';
 import { Dialog, DialogActions } from '@/ui/Dialog';
-import { messageOf } from './api';
 import { useEditor, useEditorState } from './context';
 import { SHORTCUTS } from './useShortcuts';
 

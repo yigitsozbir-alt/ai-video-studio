@@ -1,7 +1,7 @@
+import { ApiError } from '@/client/api';
 import type { ProjectDocument } from '@/core/document';
 import { isSameJson } from '@/core/equal';
 import type { StoredProject } from '@/core/project';
-import { ApiError } from './api';
 
 /**
  * Keeps the server's copy of the document up to date.

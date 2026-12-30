@@ -1,12 +1,13 @@
 import { deleteAsset, retryAsset } from '@/server/assets';
+import { sessionOf } from '@/server/google/account';
 import { route } from '@/server/http';
 
 type Context = RouteContext<'/api/projects/[projectId]/media/[assetId]'>;
 
-/** Prepares a file again after it failed. */
-export const POST = route(async (_request, { params }: Context) => {
+/** Prepares or transfers a file again after it failed. */
+export const POST = route(async (request, { params }: Context) => {
   const { projectId, assetId } = await params;
-  return Response.json({ asset: await retryAsset(projectId, assetId) });
+  return Response.json({ asset: await retryAsset(projectId, assetId, sessionOf(request)) });
 });
 
 export const DELETE = route(async (_request, { params }: Context) => {

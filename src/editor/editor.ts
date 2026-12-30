@@ -1,6 +1,9 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { Asset, MediaMap } from '@/core/asset';
+import { api, messageOf } from '@/client/api';
+import { Uploader, type Upload } from '@/client/uploads';
+import { isPending, type Asset, type MediaMap } from '@/core/asset';
 import { clipEnd, type ProjectDocument } from '@/core/document';
+import type { ImportItem, ImportResult } from '@/core/drive';
 import { isSameJson } from '@/core/equal';
 import type { ExportJob, ExportQuality, ExportResolution } from '@/core/export';
 import { commit, createHistory, redo, rewrite, undo, type History } from '@/core/history';
@@ -9,10 +12,8 @@ import type { StoredProject } from '@/core/project';
 import { clamp } from '@/core/time';
 import { addAsset, addAssetAt, locateClip, removeAssetClips, settle, type Target } from '@/core/timeline';
 import type { ClipSource } from '@/remotion/props';
-import { api, messageOf } from './api';
 import { Autosave, type SaveStatus } from './autosave';
 import { Playback } from './playback';
-import { Uploader, type Upload } from './uploads';
 
 export interface EditorState {
   history: History<ProjectDocument>;
@@ -263,14 +264,35 @@ export class Editor {
 
   /**
    * Uploads files. With a placement they also become clips once they are ready,
-   * in the order they were chosen. An empty project always takes them in.
+   * in the order they were chosen.
    */
   upload(files: File[], placement?: Placement): void {
     if (files.length === 0) return;
-    const isEmpty = this.document.tracks.every((track) => track.clips.length === 0) && this.#placements.length === 0;
-    const where = placement ? { ...placement } : isEmpty ? { at: 0 } : null;
+    const where = this.#placementFor(placement);
     const ids = this.#uploader.add(files);
     if (where) this.#placements.push(...ids.map((uploadId) => ({ uploadId, assetId: null, placement: where })));
+  }
+
+  /**
+   * Brings files in from Google Drive. The server transfers them, also after this
+   * page is closed. Like uploads, they become clips when there is a placement.
+   */
+  async importFromDrive(items: ImportItem[], placement?: Placement): Promise<ImportResult> {
+    const result = await api.importFromDrive(this.projectId, items);
+    const where = this.#placementFor(placement);
+    if (where) {
+      this.#placements.push(...result.assets.map(({ id }) => ({ uploadId: id, assetId: id, placement: where })));
+    }
+    this.#changeAssets((current) => [...current, ...result.assets]);
+    this.#watchMedia();
+    return result;
+  }
+
+  /** New media goes where the user pointed. An empty project always takes it in. */
+  #placementFor(placement: Placement | undefined): Placement | null {
+    if (placement) return { ...placement };
+    const isEmpty = this.document.tracks.every((track) => track.clips.length === 0) && this.#placements.length === 0;
+    return isEmpty ? { at: 0 } : null;
   }
 
   retryUpload(uploadId: string): void {
@@ -367,10 +389,10 @@ export class Editor {
       (assets) => {
         if (version !== this.#mediaVersion) return again(0);
         this.#setAssets(assets);
-        if (assets.some((asset) => asset.status === 'processing')) again(MEDIA_POLL_MS);
+        if (assets.some(isPending)) again(MEDIA_POLL_MS);
       },
       () => {
-        if (this.store.getState().assets.some((asset) => asset.status === 'processing')) again(3000);
+        if (this.store.getState().assets.some(isPending)) again(3000);
       },
     );
   }
@@ -407,7 +429,7 @@ export class Editor {
     for (const pending of this.#placements) {
       const asset = assets.find(({ id }) => id === pending.assetId);
       const isUploading = uploads.some(({ id, status }) => id === pending.uploadId && status !== 'failed');
-      if (isBlocked || isUploading || asset?.status === 'processing') {
+      if (isBlocked || isUploading || (asset && isPending(asset))) {
         // Later files wait, so clips end up in the order they were chosen.
         isBlocked = true;
         remaining.push(pending);
