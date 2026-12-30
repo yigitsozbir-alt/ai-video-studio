@@ -164,7 +164,7 @@ export interface ProbeStream {
 
 export interface ProbeResult {
   streams: ProbeStream[];
-  format: { format_name?: string; duration?: string };
+  format: { format_name?: string; duration?: string; tags?: Record<string, string | undefined> };
 }
 
 export async function probe(tools: Toolchain, file: string, signal?: AbortSignal): Promise<ProbeResult> {

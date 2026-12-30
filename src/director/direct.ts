@@ -1,0 +1,423 @@
+import type { BetaMessage, BetaToolResultBlockParam, BetaToolUseBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
+import { z } from 'zod';
+import type { AspectRatio } from '../core/document.ts';
+import { changedItems, changePlan, changeSchema } from './changes.ts';
+import { ClaudeError, echoOf, type Claude, type Content, type Effort, type Message, type Tool } from './claude.ts';
+import type { Sighting } from './camera.ts';
+import { compilePlan, PlanProblems, type Compiled } from './compile.ts';
+import { describeFootage, overviewFrames } from './dossier.ts';
+import { cutsIn, describeLines, describePicture, describeSounds, pictureFacts } from './facts.ts';
+import type { SubjectFinder } from './follow.ts';
+import type { Footage } from './footage.ts';
+import { sheetsOf, type FrameOptions, type Sheet, type WantedFrame } from './frames.ts';
+import { pictureOf } from './observe.ts';
+import { describeIssues, planSchema, withoutNulls, type Plan } from './plan.ts';
+import { directingPrompt } from './prompts.ts';
+import { filmReport } from './report.ts';
+import { drawStory, storyFrames, type DrawStills } from './storyboard.ts';
+
+/**
+ * The director: a conversation in which the model looks at footage, writes the
+ * plan of the film, sees how it turned out and improves it until it is done.
+ */
+
+export interface Brief {
+  /** In the person's own words. */
+  request: string;
+  /** Null leaves the decision to the director, here and below. */
+  aspect: AspectRatio | null;
+  seconds: number | null;
+  captions: boolean | null;
+  music: boolean | null;
+}
+
+/** An edit that exists already, and that the request is about. */
+export interface EarlierEdit {
+  plan: Plan;
+  /** What was asked for before, the oldest first. */
+  requests: string[];
+}
+
+export interface Edit {
+  plan: Plan;
+  compiled: Compiled;
+  summary: string;
+  decisions: string[];
+  /** What of the request could not be done. */
+  missing: string | null;
+}
+
+export interface DirectOptions extends FrameOptions {
+  claude: Claude;
+  effort: Effort;
+  /** Name of the language that the person reads, in English. */
+  language: string;
+  footage: Footage[];
+  brief: Brief;
+  earlier: EarlierEdit | null;
+  finder: SubjectFinder;
+  drawStills: DrawStills;
+  /** What the director is doing, in its own words. */
+  onNote: (note: string) => void;
+  /** Shots of the plan that is being written. */
+  onWriting: (shots: number) => void;
+  /** A version of the film that can be shown. */
+  onVersion: (plan: Plan, compiled: Compiled) => void;
+}
+
+/** Messages of the model until the last version has to do. */
+const MOST_TURNS = 60;
+/** Versions of the film that are drawn. */
+const MOST_VERSIONS = 10;
+const MOST_TOKENS = 64_000;
+const OVERVIEW_FRAMES = 120;
+const STORY_FRAMES = 36;
+const CHANGED_FRAMES = 24;
+/** Fewer pictures than this are shown large. */
+const FEW = 9;
+
+const note = z.string().min(1).max(400).describe('What you are doing and why, in one sentence for the person who is waiting.');
+const second = z.number().min(0).max(36_000);
+
+const lookSchema = z.strictObject({
+  note,
+  views: z
+    .array(
+      z.strictObject({
+        source: z.string(),
+        from: second.optional().describe('Leave from and to out for photos.'),
+        to: second.optional(),
+        pictures: z.number().int().min(1).max(18).optional().describe('How many, evenly spread from the first to the last second. 6 by default.'),
+      }),
+    )
+    .min(1)
+    .max(6),
+});
+const lookAtEditSchema = z.strictObject({ note, seconds: z.array(second).min(1).max(18).describe('Seconds of the film.') });
+const wordsSchema = z.strictObject({ note, source: z.string(), from: second, to: second });
+const submitSchema = z.strictObject({ note, plan: planSchema });
+const changesSchema = z.strictObject({ note, changes: z.array(changeSchema).min(1).max(200) });
+const finishSchema = z.strictObject({
+  summary: z.string().min(1).max(1500).describe('What the film shows and how it tells it, in two to four sentences.'),
+  decisions: z.array(z.string().min(1).max(400)).min(1).max(8).describe('The choices that shape the film most, each with its reason.'),
+  missing: z.string().max(800).optional().describe('What of the request could not be done, and why. Leave it out when everything was.'),
+});
+
+const TOOLS = {
+  look_at_footage: {
+    description: 'Shows large pictures from the footage, up to 24 at a time over all views, together with what was measured and is said there.',
+    schema: lookSchema,
+  },
+  read_words: {
+    description: 'Lists every spoken word of a stretch with the second at which it starts and ends.',
+    schema: wordsSchema,
+  },
+  submit_plan: {
+    description:
+      'Builds the film from a complete plan, and answers with the timing of every shot, remarks and pictures of the result. Leave out every field that you do not need. Seconds with two decimals are exact enough.',
+    schema: submitSchema,
+  },
+  change_plan: {
+    description:
+      'Changes the plan that was submitted last and builds the film again. Several changes can go into one call and are made one after the other.',
+    schema: changesSchema,
+  },
+  look_at_edit: {
+    description: 'Shows larger pictures of the film as it is now, at any second. Good for titles, crops, transitions and effects.',
+    schema: lookAtEditSchema,
+  },
+  finish: {
+    description: 'Hands over the film as it is now. It is rendered right away.',
+    schema: finishSchema,
+  },
+} as const;
+type ToolName = keyof typeof TOOLS;
+
+const definitions = (): Tool[] =>
+  Object.entries(TOOLS).map(([name, { description, schema }]) => {
+    const { $schema: _, ...shape } = z.toJSONSchema(schema, { io: 'input' });
+    return { name, description, input_schema: shape as Tool['input_schema'], eager_input_streaming: true };
+  });
+
+/** Something the model has to correct. */
+class Mistake extends Error {}
+
+export function direct(options: DirectOptions): Promise<Edit> {
+  return new Director(options).run();
+}
+
+class Director {
+  readonly #options: DirectOptions;
+  readonly #footage: ReadonlyMap<string, Footage>;
+  /** The plan as it was written last. It may still have problems. */
+  #draft: Record<string, unknown> | null = null;
+  /** The last plan that became a film. */
+  #version: { plan: Plan; compiled: Compiled } | null = null;
+  #isBroken = false;
+  #versions = 0;
+  #finished: z.infer<typeof finishSchema> | null = null;
+
+  constructor(options: DirectOptions) {
+    this.#options = options;
+    this.#footage = new Map(options.footage.map((item) => [item.label, item]));
+  }
+
+  async run(): Promise<Edit> {
+    const { claude, effort, language, onWriting } = this.#options;
+    const system = directingPrompt(language, { canCompose: false });
+    const tools = definitions();
+    const messages: Message[] = [{ role: 'user', content: await this.#opening() }];
+    let idle = 0;
+    for (let turn = 0; turn < MOST_TURNS && !this.#finished; turn += 1) {
+      const reply = await claude.turn({
+        ...{ system, tools, messages, effort, maxTokens: MOST_TOKENS },
+        onDraft: (tool, json) => {
+          if (tool === 'submit_plan') onWriting(json.split('"why"').length - 1);
+        },
+      });
+      const content = echoOf(reply);
+      if (content.length > 0) messages.push({ role: 'assistant', content });
+      const calls = content.filter((block) => block.type === 'tool_use');
+      if (calls.length > 0) {
+        idle = 0;
+        messages.push({ role: 'user', content: await this.#runTools(calls, reply) });
+        continue;
+      }
+      if (reply.stop_reason === 'model_context_window_exceeded' || (idle += 1) > 2) break;
+      const text = this.#version ? 'Go on with the tools, or call finish when the film is done.' : 'Go on: the film only exists once you submit a plan.';
+      if (content.length > 0) messages.push({ role: 'user', content: text });
+    }
+    if (!this.#version) throw new ClaudeError('Claude bu çekimlerden bir kurgu çıkaramadı.');
+    const { summary, decisions, missing } = this.#finished ?? { summary: this.#version.plan.story, decisions: [] };
+    return { ...this.#version, summary, decisions, missing: missing?.trim() || null };
+  }
+
+  async #opening(): Promise<Content[]> {
+    const { footage, brief, earlier, tools, signal } = this.#options;
+    const sheets = await sheetsOf(overviewFrames(footage, OVERVIEW_FRAMES), 'small', { tools, signal });
+    const content: Content[] = [
+      { type: 'text', text: `<footage>\n${describeFootage(footage)}\n</footage>` },
+      ...(sheets.length > 0 ? [{ type: 'text', text: 'One picture of every moment. The labels give the source and the second.' } as const] : []),
+      ...sheets.map(({ data }) => pictureOf(data)),
+    ];
+    if (earlier) {
+      const answer = await this.#build(earlier.plan).catch((error: unknown) => {
+        // Footage it uses may be gone.
+        if (error instanceof Mistake) return [{ type: 'text' as const, text: error.message }];
+        throw error;
+      });
+      const before = earlier.requests.map((request) => `<request>\n${request}\n</request>`).join('\n');
+      content.push(
+        { type: 'text', text: `The film exists already. This was asked for before:\n${before}\n\nThis is its plan:\n${JSON.stringify(earlier.plan)}` },
+        ...answer,
+        { type: 'text', text: 'The person has watched it and now wants a change. Use change_plan, and leave everything as it is that the change does not touch.' },
+      );
+    }
+    content.push({ type: 'text', text: [`<request>\n${brief.request}\n</request>`, '', ...settings(brief)].join('\n') });
+    return content;
+  }
+
+  async #runTools(calls: BetaToolUseBlockParam[], { stop_reason: reason }: BetaMessage): Promise<Content[]> {
+    const results: BetaToolResultBlockParam[] = [];
+    for (const { id, name, input } of calls) {
+      const answer = (content: BetaToolResultBlockParam['content'], isError = false) =>
+        results.push({ type: 'tool_result', tool_use_id: id, content, ...(isError && { is_error: true }) });
+      if (reason !== 'tool_use') {
+        // The end of the input is missing, even where it looks complete.
+        answer('This call was cut off because the message became too long. Send it again in smaller parts: a shorter plan first, then change_plan.', true);
+        continue;
+      }
+      try {
+        answer(await this.#call(name, input));
+      } catch (error) {
+        if (!(error instanceof Mistake)) throw error;
+        answer(error.message, true);
+      }
+    }
+    return results;
+  }
+
+  async #call(name: string, input: unknown): Promise<Array<Extract<Content, { type: 'text' | 'image' }>>> {
+    const tool = Object.hasOwn(TOOLS, name) ? TOOLS[name as ToolName] : null;
+    if (!tool) throw new Mistake(`There is no tool "${name}".`);
+    const cleaned = withoutNullsExceptChanges(name, input);
+    // A plan that is slightly wrong is kept, so only its mistakes have to be sent again.
+    if (name === 'submit_plan' && this.#versions < MOST_VERSIONS) this.#keepDraft(cleaned);
+    const parsed = tool.schema.safeParse(cleaned);
+    if (!parsed.success) {
+      const hint = name === 'submit_plan' && this.#draft ? ' Correct them with change_plan, the rest of the plan is kept' : '';
+      throw new Mistake(listOf(`The input has problems.${hint}`, describeIssues(parsed.error, cleaned)));
+    }
+    if ((name === 'submit_plan' || name === 'change_plan') && this.#versions >= MOST_VERSIONS) {
+      throw new Mistake('No more versions can be built. Call finish: the film stays as it was built last.');
+    }
+    const data = parsed.data as { note?: string };
+    if (data.note) this.#options.onNote(data.note);
+    switch (name as ToolName) {
+      case 'look_at_footage':
+        return this.#lookAtFootage(parsed.data as z.infer<typeof lookSchema>);
+      case 'read_words':
+        return [this.#readWords(parsed.data as z.infer<typeof wordsSchema>)];
+      case 'submit_plan':
+        return this.#build((parsed.data as z.infer<typeof submitSchema>).plan);
+      case 'change_plan':
+        return this.#change((parsed.data as z.infer<typeof changesSchema>).changes);
+      case 'look_at_edit':
+        return this.#lookAtEdit((parsed.data as z.infer<typeof lookAtEditSchema>).seconds);
+      case 'finish':
+        if (!this.#version) throw new Mistake('There is no film yet. Submit a plan first.');
+        if (this.#isBroken && this.#versions < MOST_VERSIONS) throw new Mistake('The last changes left problems in the plan, so the film does not show them. Fix or undo them before you finish.');
+        this.#finished = parsed.data as z.infer<typeof finishSchema>;
+        return [{ type: 'text', text: 'Done.' }];
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Looking                                                           */
+  /* ---------------------------------------------------------------- */
+
+  #source(label: string): Footage {
+    const source = this.#footage.get(label);
+    if (!source) throw new Mistake(`There is no source "${label}". The footage is ${[...this.#footage.keys()].join(', ')}.`);
+    return source;
+  }
+
+  async #lookAtFootage({ views }: z.infer<typeof lookSchema>) {
+    const facts: string[] = [];
+    const wanted: WantedFrame[] = [];
+    for (const { source: label, from = 0, to, pictures = 6 } of views) {
+      const source = this.#source(label);
+      if (!source.file) throw new Mistake(`${label} is only sound, so there is nothing to see.`);
+      if (source.kind === 'image') {
+        wanted.push({ footage: source.file, second: 0, label });
+        continue;
+      }
+      const { duration } = source.media;
+      const until = Math.min(to ?? duration, duration);
+      if (from >= until) throw new Mistake(`${label} lasts ${duration.toFixed(1)} s, so nothing can be shown from ${from} to ${to ?? duration}.`);
+      const count = Math.min(pictures, Math.max(1, Math.floor((until - from) * source.media.fps)));
+      for (let index = 0; index < count; index += 1) {
+        const at = count === 1 ? (from + until) / 2 : from + ((until - from) * index) / (count - 1);
+        wanted.push({ footage: source.file, second: at, label: `${label} ${at.toFixed(2)}` });
+      }
+      facts.push(...factsAbout(source, from, until));
+    }
+    if (wanted.length > 24) throw new Mistake(`That would be ${wanted.length} pictures. Ask for 24 at most.`);
+    const sheets = await sheetsOf(wanted, 'large', this.#options);
+    return [{ type: 'text' as const, text: facts.join('\n') || 'Photos have no measurements.' }, ...sheets.map(imageOf)];
+  }
+
+  #readWords({ source: label, from, to }: z.infer<typeof wordsSchema>) {
+    const source = this.#source(label);
+    const lines = (source.listening?.lines ?? []).flatMap((line, index) => {
+      const words = line.words.filter((word) => word.end > from && word.start < to);
+      if (words.length === 0) return [];
+      return [`${index + 1}. ${words.map((word) => `${word.text} ${word.start.toFixed(2)}–${word.end.toFixed(2)}`).join(' | ')}`];
+    });
+    if (lines.length === 0) throw new Mistake(`No speech was written down in ${label} from ${from} to ${to}.`);
+    return { type: 'text' as const, text: lines.join('\n').slice(0, 24_000) };
+  }
+
+  async #lookAtEdit(seconds: number[]) {
+    if (!this.#version) throw new Mistake('There is no film yet. Submit a plan first.');
+    const { compiled } = this.#version;
+    const { fps } = compiled.document.settings;
+    const last = compiled.shots.at(-1)!.end - 1;
+    const frames = [...new Set(seconds.map((at) => Math.min(last, Math.round(at * fps))))].toSorted((a, b) => a - b);
+    const labelled = frames.map((frame) => {
+      const shot = compiled.shots.find(({ end }) => frame < end)!.shot;
+      return { frame, label: `${shot.id} ${(frame / fps).toFixed(2)}` };
+    });
+    const sheets = await drawStory(compiled.document, labelled, this.#options.drawStills, 'large');
+    return [{ type: 'text' as const, text: 'The film at these seconds, with the shot that is playing:' }, ...sheets.map(imageOf)];
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The plan                                                          */
+  /* ---------------------------------------------------------------- */
+
+  #keepDraft(input: unknown): void {
+    const plan = (input as { plan?: unknown } | null)?.plan;
+    if (typeof plan !== 'object' || plan === null || !Array.isArray((plan as { shots?: unknown }).shots)) return;
+    this.#draft = plan as Record<string, unknown>;
+    this.#isBroken = true;
+  }
+
+  async #change(changes: z.infer<typeof changesSchema>['changes']) {
+    if (!this.#draft) throw new Mistake('There is no plan yet. Submit one first.');
+    const { plan, problems } = changePlan(this.#draft, changes);
+    if (problems.length > 0) throw new Mistake(listOf('Nothing was changed, because', problems));
+    const cleaned = withoutNulls(plan);
+    this.#draft = cleaned as Record<string, unknown>;
+    this.#isBroken = true;
+    const parsed = planSchema.safeParse(cleaned);
+    if (!parsed.success) throw new Mistake(listOf('The changes are in the plan, but it has problems now, so the film is still the one from before', describeIssues(parsed.error, cleaned)));
+    return this.#build(parsed.data);
+  }
+
+  /** Turns a plan into a film and shows what became of it. */
+  async #build(plan: Plan) {
+    const { footage, finder, brief, drawStills, onVersion } = this.#options;
+    this.#draft = plan;
+    this.#isBroken = true;
+    let compiled: Compiled;
+    try {
+      compiled = compilePlan(plan, { sources: this.#footage });
+      const sightings: ReadonlyMap<string, Sighting[]> = await finder.find(plan, compiled, this.#footage);
+      if (sightings.size > 0) compiled = compilePlan(plan, { sources: this.#footage, sightings });
+    } catch (error) {
+      if (!(error instanceof PlanProblems)) throw error;
+      throw new Mistake(listOf('The film cannot be built from this plan yet. Correct it with change_plan', error.problems));
+    }
+    const before = this.#version?.plan;
+    this.#version = { plan, compiled };
+    this.#isBroken = false;
+    this.#versions += 1;
+    onVersion(plan, compiled);
+
+    const isWhole = !before || JSON.stringify(framing(before)) !== JSON.stringify(framing(plan));
+    const frames = isWhole ? storyFrames(compiled, STORY_FRAMES) : storyFrames(compiled, CHANGED_FRAMES, changedItems(before, plan));
+    const sheets = await drawStory(compiled.document, frames, drawStills, frames.length < FEW ? 'large' : 'small');
+    const report = filmReport(plan, compiled, { sources: new Map(footage.map((item) => [item.label, item])), wanted: brief.seconds });
+    const shown = isWhole ? 'Pictures from the film. The labels name the shot or title and the second of the film.' : 'Pictures of what has changed:';
+    const left = MOST_VERSIONS - this.#versions;
+    return [
+      { type: 'text' as const, text: left <= 2 ? `${report}\n\n${left === 0 ? 'This was the last version that could be built.' : `Only ${left} more versions can be built.`}` : report },
+      ...(sheets.length > 0 ? [{ type: 'text' as const, text: shown }] : []),
+      ...sheets.map(imageOf),
+    ];
+  }
+}
+
+const imageOf = ({ data }: Sheet) => pictureOf(data) as Extract<Content, { type: 'image' }>;
+
+/** What changes the picture of every shot. */
+const framing = ({ format, look, background, captions }: Plan) => ({ format, look, background, captions });
+
+const listOf = (title: string, items: string[]) => `${title}:\n${items.map((item) => `- ${item}`).join('\n')}`;
+
+/** In a change, null means that a field goes away. */
+const withoutNullsExceptChanges = (name: string, input: unknown) => (name === 'change_plan' ? input : withoutNulls(input));
+
+function settings({ aspect, seconds, captions, music }: Brief): string[] {
+  const wish = (value: boolean | null) => (value === null ? 'your decision' : value ? 'yes' : 'no');
+  return [
+    `Format: ${aspect ?? 'your decision. Vertical for phones and social media, otherwise the shape of most of the footage'}`,
+    `Length: ${seconds === null ? 'your decision, unless the request names one' : `about ${seconds} seconds`}`,
+    `Captions: ${wish(captions)}`,
+    `Music: ${wish(music)}`,
+  ];
+}
+
+function factsAbout(source: Footage, from: number, to: number): string[] {
+  const picture = source.analysis?.picture;
+  const cuts = cutsIn(source, from, to);
+  const sounds = describeSounds(source, from, to);
+  const lines = describeLines(source, from, to);
+  return [
+    `${source.label} ${from.toFixed(1)}–${to.toFixed(1)}: ${picture ? describePicture(pictureFacts(picture, from, to)) : 'nothing was measured'}`,
+    ...(cuts.length > 0 ? [`  it cuts at ${cuts.map((cut) => cut.toFixed(2)).join(', ')}`] : []),
+    ...(sounds.length > 0 ? [`  heard: ${sounds.join('; ')}`] : []),
+    ...lines.map((line) => `  ${line}`),
+  ];
+}

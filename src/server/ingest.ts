@@ -30,6 +30,8 @@ export interface PreparedMedia {
   hasAudioFile: boolean;
   strip: Omit<ThumbnailStrip, 'url'> | null;
   peaksPerSecond: number | null;
+  /** When the camera recorded it, as 2026-07-12T14:03:20. */
+  recordedAt?: string | null;
 }
 
 interface PrepareOptions {
@@ -126,7 +128,21 @@ async function prepareImage(input: string, directory: string, metadata: Metadata
     hasAudioFile: false,
     strip,
     peaksPerSecond: null,
+    recordedAt: earliestDate(metadata.exif?.toString('latin1') ?? ''),
   };
+}
+
+/** Cameras write several dates into a photo. The first one is when it was taken. */
+function earliestDate(text: string): string | null {
+  const dates = text.match(/\d{4}:\d\d:\d\d \d\d:\d\d:\d\d/g) ?? [];
+  return dates.map((date) => plausibleDate(date.replace(':', '-').replace(':', '-'))).filter((date) => date !== null).toSorted()[0] ?? null;
+}
+
+/** Clocks that were never set say 1904, 1970 or 2000. */
+export function plausibleDate(text: string | undefined): string | null {
+  const [, day, time] = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d)/.exec(text ?? '') ?? [];
+  if (!day || !time || day < '2000-01-02' || Number.isNaN(Date.parse(`${day}T${time}Z`))) return null;
+  return `${day}T${time}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -204,6 +220,8 @@ async function prepareWith(
     hasAudioFile: audio !== undefined,
     strip,
     peaksPerSecond: audio ? PEAKS_PER_SECOND : null,
+    // iPhones also write down the local time.
+    recordedAt: plausibleDate(source.format.tags?.['com.apple.quicktime.creationdate'] ?? source.format.tags?.creation_time),
   };
 }
 

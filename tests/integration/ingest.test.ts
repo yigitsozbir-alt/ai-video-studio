@@ -208,6 +208,23 @@ describe('images', () => {
   });
 });
 
+describe('the date of a recording', () => {
+  it('is read from videos and photos, unless the clock was never set', async () => {
+    const encode = (date: string) => ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-metadata', `creation_time=${date}`];
+    const dated = await makeVideo(path.join(root, 'dated.mp4'), { id: 1, frames: 5, encode: encode('2026-07-12T14:03:20Z') });
+    expect((await prepare(dated)).prepared.recordedAt).toBe('2026-07-12T14:03:20');
+    const undated = await makeVideo(path.join(root, 'undated.mp4'), { id: 1, frames: 5, encode: encode('1970-01-01T00:00:00Z') });
+    expect((await prepare(undated)).prepared.recordedAt).toBeNull();
+
+    const photo = path.join(root, 'dated.jpg');
+    await sharp({ create: { width: 40, height: 20, channels: 3, background: 'blue' } })
+      .jpeg()
+      .withExif({ IFD0: { DateTime: '2026:08:01 10:00:00' }, IFD2: { DateTimeOriginal: '2026:07:12 09:15:00' } })
+      .toFile(photo);
+    expect((await prepare(photo)).prepared.recordedAt).toBe('2026-07-12T09:15:00');
+  });
+});
+
 describe('refused files', () => {
   const refuse = async (name: string, content: string | Buffer) => {
     const input = path.join(root, name);

@@ -1,5 +1,5 @@
 import type { PictureMeasures, SoundEvent } from '../core/analysis.ts';
-import type { Source } from './source.ts';
+import { SURE, type Source } from './source.ts';
 
 /** Measured facts about a part of a source, in the short words that go to the model. */
 
@@ -91,4 +91,42 @@ export function eventsIn({ listening }: Source, from: number, to: number): Sound
     if (!known || known.certainty < event.certainty) best.set(event.name, event);
   }
   return [...best.values()].toSorted((a, b) => b.certainty - a.certainty);
+}
+
+/** Seconds that are described together. */
+const STRETCH = 1;
+
+/** What was measured from second to second. Stretches that would be described in the same words are joined. */
+export function pictureTimeline(picture: PictureMeasures, from: number, to: number): string[] {
+  const stretches: Array<{ from: number; to: number; words: string }> = [];
+  for (let at = from; at < to - 0.05; at += STRETCH) {
+    const until = Math.min(to, at + STRETCH);
+    const facts = pictureFacts(picture, at, until);
+    const words = [
+      facts.shake < 0.15 ? 'steady' : facts.shake < 0.45 ? 'handheld' : facts.shake < 1 ? 'shaky' : 'very shaky',
+      ...cameraWords(facts),
+      ...(facts.sharpness < 28 ? ['soft or blurred'] : []),
+      ...(lightWord(facts) ? [lightWord(facts).trim()] : []),
+    ].join(', ');
+    const last = stretches.at(-1);
+    if (last?.words === words) last.to = until;
+    else stretches.push({ from: at, to: until, words });
+  }
+  return stretches.map((stretch) => `${stretch.from.toFixed(1)}–${stretch.to.toFixed(1)} ${stretch.words}`);
+}
+
+/** Sounds on one line each, such as "Applause 12–18 (80%)". Speech is left out where it was written down. */
+export function describeSounds({ listening }: Pick<Source, 'listening'>, from: number, to: number): string[] {
+  return (listening?.events ?? [])
+    .filter((event) => event.end > from && event.start < to)
+    .map(({ name, start, end, certainty }) => `${name} ${start.toFixed(0)}–${end.toFixed(0)} (${Math.round(certainty * 100)}%)`);
+}
+
+/** Lines of the transcript with their numbers, as they are used in captions. */
+export function describeLines({ listening }: Pick<Source, 'listening'>, from: number, to: number): string[] {
+  return (listening?.lines ?? []).flatMap(({ start, end, words, certainty }, index) => {
+    if (end <= from || start >= to) return [];
+    const text = words.map((word) => word.text).join(' ');
+    return `${index + 1}. ${start.toFixed(2)}–${end.toFixed(2)}${certainty < SURE ? ' (uncertain)' : ''} "${text}"`;
+  });
 }
