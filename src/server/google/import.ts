@@ -1,6 +1,7 @@
 import type { Asset } from '../../core/asset.ts';
 import type { ImportItem, ImportResult } from '../../core/drive.ts';
-import { addDriveAsset, listStoredAssets } from '../assets.ts';
+import { listStoredAssets } from '../asset-store.ts';
+import { addDriveAsset } from '../assets.ts';
 import { HttpError } from '../errors.ts';
 import { withLock } from '../lock.ts';
 import { mapLimited } from '../parallel.ts';

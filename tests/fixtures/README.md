@@ -1,0 +1,1 @@
+`speech.mp3`: LJ001-0001 from the [LJ Speech Dataset](https://keithito.com/LJ-Speech-Dataset/) by Keith Ito and Linda Johnson, which is in the public domain. The sentence is "Printing, in the only sense with which we are at present concerned, differs from most if not from all the arts and crafts represented in the Exhibition".

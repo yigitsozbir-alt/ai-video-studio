@@ -8,9 +8,11 @@ import { HttpError } from './errors.ts';
  *
  *   data/projects/<project>/project.json
  *   data/projects/<project>/media/<asset>/asset.json, original, preview.mp4, ...
+ *                                         analysis.json, listening.json
  *   data/projects/<project>/exports/<job>/job.json, video.mp4
  *   data/uploads/<upload>/upload.json, data
  *   data/google/<session>.json   encrypted tokens of a connected account
+ *   data/models/<model>/         speech models, see src/analysis/models.ts
  *
  * Ids from requests are checked here, so no path can leave the data folder.
  */

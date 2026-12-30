@@ -4,16 +4,16 @@ import { assetOf, documentDuration, type ProjectDocument } from '../core/documen
 import type { ExportJob, ExportQuality, ExportResolution, ExportStage } from '../core/export.ts';
 import { createId } from '../core/ids.ts';
 import { outputSize } from '../remotion/props.ts';
-import type { RenderJob } from '../worker/messages.ts';
-import { listStoredAssets, type StoredAsset } from './assets.ts';
+import type { RenderJob, RenderReport } from '../worker/messages.ts';
+import { listStoredAssets, type StoredAsset } from './asset-store.ts';
 import { config } from './config.ts';
 import { HttpError } from './errors.ts';
 import { listDirectory, readJson, writeJson } from './files.ts';
 import { paths } from './paths.ts';
 import { getProject } from './projects.ts';
 import { JobQueue } from './queue.ts';
-import { renderInProcess } from './render-process.ts';
 import { singleton } from './singleton.ts';
+import { runInProcess } from './worker-process.ts';
 
 type StoredExport = Omit<ExportJob, 'stage' | 'progress' | 'url'>;
 
@@ -145,9 +145,9 @@ function enqueue(projectId: string, queued: StoredExport, render: RenderJob): vo
     const job: StoredExport = { ...queued, status: 'rendering' };
     try {
       await writeJson(jobFile(projectId, job.id), job);
-      await renderInProcess(render, {
+      await runInProcess<RenderJob, RenderReport>('render-worker', render, {
         signal,
-        onProgress: ({ stage, fraction }) => progress.set(key, { stage, fraction }),
+        onReport: (report) => progress.set(key, report),
       });
       const video = videoFile(projectId, job.id);
       await rename(render.output, video);

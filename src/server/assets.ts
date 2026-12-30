@@ -1,41 +1,20 @@
 import { copyFile, link, mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Asset, AssetKind, AssetStatus } from '../core/asset.ts';
-import type { DriveReference } from '../core/drive.ts';
 import { createId } from '../core/ids.ts';
-import type { SpeechRange } from '../core/sound.ts';
+import { analysisIdle, cancelAnalysis, needsAnalysis, requestAnalysis } from './analysis.ts';
+import { assetFile, listStoredAssets, readAsset, type DriveOrigin, type StoredAsset } from './asset-store.ts';
 import { config } from './config.ts';
 import { hasErrorCode, HttpError } from './errors.ts';
 import { listDirectory, readJson, writeJson } from './files.ts';
 import { accountCredential } from './google/account.ts';
 import { linkCredential } from './google/api.ts';
 import { transferDriveFile } from './google/download.ts';
-import { prepareMedia, type PreparedMedia } from './ingest.ts';
+import { prepareMedia } from './ingest.ts';
 import { paths } from './paths.ts';
 import { getProject } from './projects.ts';
 import { JobQueue } from './queue.ts';
 import { singleton } from './singleton.ts';
-
-export interface StoredAsset {
-  id: string;
-  name: string;
-  /** Guessed from the file name until the file has been read. */
-  kind: AssetKind;
-  status: AssetStatus;
-  error: string | null;
-  size: number;
-  createdAt: string;
-  prepared: PreparedMedia | null;
-  /** When somebody speaks. Missing until the sound was analysed. */
-  speech?: SpeechRange[];
-  /** Where the file comes from when it was not uploaded. */
-  origin?: DriveOrigin;
-}
-
-export interface DriveOrigin extends DriveReference {
-  /** Stored account that reads the file. Null when it is shared with everyone. */
-  session: string | null;
-}
 
 const queue = singleton('media-queue', () => new JobQueue(() => config.mediaConcurrency));
 /** Transfers mostly wait for the network, so they do not take a place among the FFmpeg jobs. */
@@ -43,7 +22,6 @@ const imports = singleton('import-queue', () => new JobQueue(() => 3));
 const progress = singleton('media-progress', () => new Map<string, number>());
 
 const jobKey = (projectId: string, assetId: string) => `${projectId}/${assetId}`;
-const assetFile = (projectId: string, assetId: string) => path.join(paths.asset(projectId, assetId), 'asset.json');
 
 /** Files a browser may request, with their type. The original is never served. */
 const PUBLIC_FILES: Record<string, string> = {
@@ -83,24 +61,13 @@ function toAsset(projectId: string, stored: StoredAsset): Asset {
   };
 }
 
-async function readAsset(projectId: string, assetId: string): Promise<StoredAsset> {
-  const asset = await readJson<StoredAsset>(assetFile(projectId, assetId));
-  if (!asset) throw new HttpError(404, 'asset_not_found', 'Medya bulunamadı. Silinmiş olabilir.');
-  return asset;
-}
-
-export async function listStoredAssets(projectId: string): Promise<StoredAsset[]> {
-  const ids = await listDirectory(paths.media(projectId));
-  const assets = await Promise.all(ids.map((id) => readJson<StoredAsset>(assetFile(projectId, id))));
-  return assets.filter((asset) => asset !== null).toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
-}
-
 export async function listAssets(projectId: string): Promise<Asset[]> {
   const assets = await listStoredAssets(projectId);
   for (const asset of assets) {
     // Work that a server restart interrupted starts again when it is next needed.
     resume(projectId, asset);
   }
+  if (assets.some(needsAnalysis)) requestAnalysis(projectId);
   return assets.map((asset) => toAsset(projectId, asset));
 }
 
@@ -198,6 +165,7 @@ function enqueuePreparation(projectId: string, assetId: string): void {
       progress.delete(key);
     }
     await writeJson(assetFile(projectId, assetId), { ...asset, ...result });
+    if (result.status === 'ready') requestAnalysis(projectId);
   });
 }
 
@@ -217,7 +185,9 @@ export async function retryAsset(projectId: string, assetId: string, session: st
 export async function deleteAsset(projectId: string, assetId: string): Promise<void> {
   await readAsset(projectId, assetId);
   await stopWork(projectId, assetId);
+  await cancelAnalysis(projectId);
   await rm(paths.asset(projectId, assetId), { recursive: true, force: true });
+  requestAnalysis(projectId);
 }
 
 /** An import hands its file over to the preparation, so it has to stop first. */
@@ -226,16 +196,18 @@ async function stopWork(projectId: string, assetId: string): Promise<void> {
   await queue.cancel(jobKey(projectId, assetId));
 }
 
-/** Stops all transfers and preparation of a project, before its folder is removed. */
+/** Stops all work on the media of a project, before its folder is removed. */
 export async function cancelPreparation(projectId: string): Promise<void> {
   const ids = await listDirectory(paths.media(projectId));
   await Promise.all(ids.map((assetId) => stopWork(projectId, assetId)));
+  await cancelAnalysis(projectId);
 }
 
-/** Waits until every queued file has been handled. */
+/** Waits until every queued file has been prepared and analysed. */
 export async function preparationIdle(): Promise<void> {
   await imports.idle();
   await queue.idle();
+  await analysisIdle();
 }
 
 /**
@@ -248,7 +220,7 @@ export async function copyAssets(fromProjectId: string, toProjectId: string): Pr
     const target = paths.asset(toProjectId, asset.id);
     await mkdir(target, { recursive: true });
     // Files still being written must not be shared, so the copy makes its own.
-    const files = await listDirectory(source);
+    const files = (await listDirectory(source)).filter((name) => !name.endsWith('.tmp'));
     const names = asset.status === 'ready' ? files : files.filter((name) => name === 'original');
     for (const name of names) {
       const from = path.join(source, name);

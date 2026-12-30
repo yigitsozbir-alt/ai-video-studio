@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { TRANSCRIBERS, type Transcriber } from '../core/analysis.ts';
 
 /** Settings come from the environment and are read on use, so tests can change them. */
 
@@ -23,6 +24,16 @@ export const config = {
   },
   get ffprobePath() {
     return process.env.FFPROBE_PATH || null;
+  },
+  /** Folder of the open models that listen to footage. */
+  get modelDir() {
+    return path.resolve(/* turbopackIgnore: true */ process.env.MODEL_DIR || path.join(config.dataDir, 'models'));
+  },
+  /** Which size of Whisper writes down speech. Null leaves the sound of footage unheard. */
+  get transcriber(): Transcriber | null {
+    const wanted = process.env.SPEECH_MODEL || 'turbo';
+    if (wanted === 'off') return null;
+    return TRANSCRIBERS.find((name) => name === wanted) ?? 'turbo';
   },
   /** Browser tabs drawing frames side by side. Null lets Remotion choose. */
   get renderConcurrency() {

@@ -3,6 +3,8 @@ export class JobQueue {
   readonly #concurrency: () => number;
   readonly #waiting: Array<{ key: string; run: (signal: AbortSignal) => Promise<void> }> = [];
   readonly #active = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  /** Runs that were asked for while the same job was running. */
+  readonly #repeats = new Map<string, (signal: AbortSignal) => Promise<void>>();
 
   constructor(concurrency: () => number) {
     this.#concurrency = concurrency;
@@ -12,8 +14,13 @@ export class JobQueue {
     return this.#active.has(key) || this.#waiting.some((job) => job.key === key);
   }
 
-  /** `run` must handle its own errors. Adding a key that is already queued does nothing. */
-  add(key: string, run: (signal: AbortSignal) => Promise<void>): void {
+  /**
+   * `run` must handle its own errors. Adding a key that is already queued does
+   * nothing. With `again`, a job that is running already runs once more afterwards.
+   */
+  add(key: string, run: (signal: AbortSignal) => Promise<void>, { again = false } = {}): void {
+    const active = this.#active.get(key);
+    if (again && active && !active.controller.signal.aborted) this.#repeats.set(key, run);
     if (this.has(key)) return;
     this.#waiting.push({ key, run });
     this.#next();
@@ -23,6 +30,7 @@ export class JobQueue {
   async cancel(key: string): Promise<void> {
     const index = this.#waiting.findIndex((job) => job.key === key);
     if (index !== -1) this.#waiting.splice(index, 1);
+    this.#repeats.delete(key);
     const active = this.#active.get(key);
     if (active) {
       active.controller.abort();
@@ -45,6 +53,9 @@ export class JobQueue {
         .catch((error: unknown) => console.error(`Job ${job.key} failed`, error))
         .finally(() => {
           this.#active.delete(job.key);
+          const repeat = this.#repeats.get(job.key);
+          this.#repeats.delete(job.key);
+          if (repeat) this.#waiting.push({ key: job.key, run: repeat });
           this.#next();
         });
       this.#active.set(job.key, { controller, done });
