@@ -15,7 +15,11 @@ interface VideoOptions {
   /** Loudness in dB while somebody speaks, and the rest of the time. */
   speech?: number;
   room?: number;
+  /** Loudness at a second, instead of speech and room. */
+  level?: (second: number) => number;
   cuts?: number[];
+  /** How fast the camera turns to the right, in percent of the picture per second. */
+  pan?: number;
 }
 
 export function video(label: string, options: VideoOptions = {}): Source {
@@ -26,10 +30,10 @@ export function video(label: string, options: VideoOptions = {}): Source {
     version: 1,
     picture: {
       ...{ step: 0.25, cuts: options.cuts ?? [], dark: flat(12), middle: flat(110), bright: flat(230) },
-      ...{ u: flat(0), v: flat(0), action: flat(1), panX: flat(0), panY: flat(0), zoom: flat(0), shake: flat(0.05) },
+      ...{ u: flat(0), v: flat(0), action: flat(0.5), panX: flat(options.pan ?? 0), panY: flat(0), zoom: flat(0), shake: flat(0.05) },
       sharpness: flat(60),
     },
-    sound: hasAudio ? soundOf(duration, lines, options.speech ?? -20, options.room ?? -50) : null,
+    sound: hasAudio ? soundOf(duration, lines, options.speech ?? -20, options.room ?? -50, options.level) : null,
     music: null,
   };
   return {
@@ -86,9 +90,10 @@ const listeningOf = (lines: SpokenLine[]): Listening => ({
   events: lines.map(({ start, end }) => ({ name: 'Speech', start, end, certainty: 0.9 })),
 });
 
-function soundOf(duration: number, lines: SpokenLine[], speech: number, room: number): Analysis['sound'] {
+function soundOf(duration: number, lines: SpokenLine[], speech: number, room: number, levelAt?: (second: number) => number): Analysis['sound'] {
   const level = Array.from({ length: Math.ceil(duration / 0.1) }, (_, index) => {
     const at = index * 0.1 + 0.05;
+    if (levelAt) return levelAt(at);
     return lines.some((spoken) => spoken.words.some((word) => word.start - 0.05 <= at && word.end + 0.05 >= at)) ? speech : room;
   });
   return { step: 0.1, level, floor: Math.min(...level), peaks: [] };

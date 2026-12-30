@@ -22,11 +22,13 @@ import { stableId } from '../core/ids.ts';
 import { shiftMotion } from '../core/motion.ts';
 import { clamp, sourceFrameCount } from '../core/time.ts';
 import { overlaps } from '../core/transition.ts';
+import { isSoundEffect, soundEffectSource } from '../music/sound-effects.ts';
 import { beatAt, gridOf, timeOfBeat, type BeatGrid } from './beats.ts';
 import { cameraFor, type Sighting } from './camera.ts';
 import { captionsFor } from './caption-lines.ts';
-import { levelGain } from './levels.ts';
-import { BLANK, type Anchor, type Overlay, type PictureItem, type Plan, type PlanSound, type Shot } from './plan.ts';
+import { cutsIn } from './facts.ts';
+import { levelGain, roleOf } from './levels.ts';
+import { BLANK, type Anchor, type Ending, type Overlay, type PictureItem, type Plan, type PlanSound, type Shot, type Title } from './plan.ts';
 import { hasPicture, hasSound, wordsOf, type Source, type SourceMap } from './source.ts';
 import { snapIn, snapOut, tighten, wordAt, type Span } from './speech-cuts.ts';
 
@@ -43,10 +45,14 @@ const TITLE_FADE = 0.3;
 const CONTINUES = 0.06;
 /** An end beyond the source that is taken for a rounding error. */
 const OVERSHOOT = 0.5;
+/** Outside of these speeds a sound that is not speech plays at its own pace. */
+const NATURAL_SPEEDS = { from: 0.8, to: 1.5 };
+/** Seconds in which a sound without a cut of its own comes and goes. */
+const SOFT = 0.08;
 
 export interface CompileContext {
   sources: SourceMap;
-  /** Where the subjects of cropped pictures are, by the id of the item. */
+  /** Where the subjects of cropped pictures are, by the id of the item. An empty list where the subject was not found. */
   sightings?: ReadonlyMap<string, readonly Sighting[]>;
 }
 
@@ -72,12 +78,27 @@ export interface PlacedShot {
   notes: string[];
 }
 
+export interface PlacedOverlay {
+  overlay: Overlay;
+  source: Source;
+  /** Seconds in the source. */
+  from: number;
+  to: number;
+  /** Frames on the timeline. */
+  start: number;
+  end: number;
+}
+
 export interface PlacedSound {
   sound: PlanSound;
   source: Source;
   isMusic: boolean;
+  /** Second in the source at which it starts. */
+  from: number;
   start: number;
   end: number;
+  /** True when the plan says where it ends. */
+  isEnded: boolean;
   grid: BeatGrid | null;
 }
 
@@ -86,7 +107,10 @@ export interface Compiled {
   /** The item of the plan that each clip belongs to. */
   items: Record<string, string>;
   shots: PlacedShot[];
+  overlays: PlacedOverlay[];
   sounds: PlacedSound[];
+  /** Everything the film is made of, with the sound effects it uses. */
+  sources: SourceMap;
   /** Remarks about everything but the shots, which have their own. */
   notes: string[];
 }
@@ -109,7 +133,7 @@ const seconds = (value: number) => value.toFixed(2);
 
 class Compiler {
   readonly #plan: Plan;
-  readonly #sources: SourceMap;
+  readonly #sources: Map<string, Source>;
   readonly #sightings: ReadonlyMap<string, readonly Sighting[]>;
   readonly #fps: number;
   readonly #canvas: Size;
@@ -117,6 +141,7 @@ class Compiler {
   readonly #notes: string[] = [];
   readonly #items: Record<string, string> = {};
   readonly #shots: PlacedShot[] = [];
+  readonly #overlays: PlacedOverlay[] = [];
   readonly #sounds: PlacedSound[] = [];
   /** Frames laid so far. */
   #cursor = 0;
@@ -125,7 +150,7 @@ class Compiler {
 
   constructor(plan: Plan, { sources, sightings }: CompileContext) {
     this.#plan = plan;
-    this.#sources = sources;
+    this.#sources = new Map(sources);
     this.#sightings = sightings ?? new Map();
     this.#fps = plan.format.fps;
     this.#canvas = ASPECT_RATIOS[plan.format.aspect];
@@ -177,7 +202,10 @@ class Compiler {
 
     const checked = documentSchema.safeParse(document);
     if (!checked.success) throw new Error(`The plan became an invalid document: ${checked.error.message}`);
-    return { document: checked.data, items: this.#items, shots: this.#shots, sounds: this.#sounds, notes: this.#notes };
+    return {
+      ...{ document: checked.data, items: this.#items, notes: this.#notes },
+      ...{ shots: this.#shots, overlays: this.#overlays, sounds: this.#sounds, sources: this.#sources },
+    };
   }
 
   #fail(): void {
@@ -191,14 +219,16 @@ class Compiler {
       if (seen.has(id)) this.#problems.push(`${id}: this id is used twice`);
       seen.add(id);
     }
-    for (const { id, start } of [...music, ...sounds]) {
-      if (start && !shots.some((shot) => shot.id === start.shot)) {
-        this.#problems.push(`${id}: there is no shot "${start.shot}" to start with`);
-      }
+    const isShot = (id: string) => shots.some((shot) => shot.id === id);
+    for (const { id, start, until, seconds: length } of [...music, ...sounds]) {
+      if (start && !isShot(start.shot)) this.#problems.push(`${id}: there is no shot "${start.shot}" to start with`);
+      if (until && !isShot(until.shot)) this.#problems.push(`${id}: there is no shot "${until.shot}" to end with`);
+      if (until && length !== undefined) this.#problems.push(`${id}: give either seconds or until, and not both`);
     }
   }
 
   #source(itemId: string, label: string, use: 'picture' | 'sound'): Source | null {
+    if (isSoundEffect(label) && !this.#sources.has(label)) this.#sources.set(label, soundEffectSource(label));
     const source = this.#sources.get(label);
     if (!source) {
       this.#problems.push(`${itemId}: there is no source "${label}"`);
@@ -239,6 +269,7 @@ class Compiler {
     this.#shots.push(placed);
     this.#cursor = placed.end;
     this.#startSounds({ shot: shot.id, inside: placed });
+    this.#endSounds(placed);
   }
 
   /** Length on the timeline. Rounding never reaches beyond the last frame of the source. */
@@ -319,8 +350,13 @@ class Compiler {
         if (at !== null && (anchor?.second === undefined) !== (at.inside === undefined)) continue;
         const source = this.#source(sound.id, sound.source, 'sound');
         if (!source) continue;
-        const start = at?.inside ? this.#frameAt(sound.id, at.inside, anchor!.second!) : this.#cursor;
-        const [from, speed] = [sound.in ?? 0, sound.speed ?? 1];
+        const moment = at?.inside ? this.#frameAt(sound.id, at.inside, anchor!.second!) : this.#cursor;
+        const speed = sound.speed ?? 1;
+        let from = sound.in ?? 0;
+        // What leads up to the hit of a sound effect comes before the moment it belongs to.
+        const wished = moment - Math.max(0, Math.round((((source.hit ?? from) - from) / speed) * this.#fps));
+        const start = Math.max(0, wished);
+        from += ((start - wished) / this.#fps) * speed;
         if (from >= source.media.duration) {
           this.#problems.push(`${sound.id}: starts at ${seconds(from)}, but ${sound.source} is only ${seconds(source.media.duration)} s long`);
           continue;
@@ -328,8 +364,25 @@ class Compiler {
         const longest = (source.media.duration - from) / speed;
         const length = Math.min(sound.seconds ?? longest, longest);
         const grid = isMusic ? gridOf(sound.id, source.analysis?.music, start / this.#fps, from, speed) : null;
-        this.#sounds.push({ sound, source, isMusic, start, end: start + Math.max(1, Math.round(length * this.#fps)), grid });
+        const end = start + Math.max(1, Math.round(length * this.#fps));
+        this.#sounds.push({ sound, source, isMusic, from, start, end, isEnded: sound.seconds !== undefined, grid });
       }
+    }
+  }
+
+  /** Ends what is tied to the end of a shot or to a moment in it. */
+  #endSounds(placed: PlacedShot): void {
+    const { music = [], sounds = [] } = this.#plan;
+    for (const { id, until } of [...music, ...sounds]) {
+      if (until?.shot !== placed.shot.id) continue;
+      const playing = this.#sounds.find(({ sound }) => sound.id === id);
+      const end = until.second === undefined ? placed.end : this.#frameAt(id, placed, until.second);
+      if (!playing || end <= playing.start) {
+        this.#problems.push(`${id}: ends before it starts`);
+        continue;
+      }
+      playing.isEnded = end < playing.end;
+      playing.end = Math.min(playing.end, end);
     }
   }
 
@@ -357,7 +410,7 @@ class Compiler {
   }
 
   /** Frame of the timeline at which a shot shows a second of its source. */
-  #frameAt(itemId: string, { shot, source, pieces, end, speed }: PlacedShot, second: number): number {
+  #frameAt(itemId: string, { shot, source, pieces, end, speed }: PlacedShot, second: number, rounding = Math.round): number {
     const [first, last] = [pieces[0]!, pieces.at(-1)!];
     if (second < first.from - 0.3 || second > last.to + 0.3) {
       const clock = source ? `plays ${seconds(first.from)} to ${seconds(last.to)} of ${shot.source}` : `lasts from ${seconds(first.from)} to ${seconds(last.to)}`;
@@ -365,9 +418,22 @@ class Compiler {
     }
     for (const piece of pieces) {
       if (second <= piece.from) return piece.start;
-      if (second <= piece.to) return piece.start + Math.min(piece.frames, Math.round(((second - piece.from) / speed) * this.#fps));
+      if (second <= piece.to) return piece.start + Math.min(piece.frames, rounding(((second - piece.from) / speed) * this.#fps));
     }
     return end;
+  }
+
+  /** Frames from the start of a title or an overlay until the moment it is tied to. */
+  #framesUntil(itemId: string, start: number, { shot: id, second }: Ending): number | null {
+    const placed = this.#shots.find(({ shot }) => shot.id === id);
+    if (!placed) {
+      this.#problems.push(`${itemId}: there is no shot "${id}" to end with`);
+      return null;
+    }
+    const end = second === undefined ? placed.end : this.#frameAt(itemId, placed, second);
+    if (end - start >= 2) return end - start;
+    this.#problems.push(`${itemId}: ends before it starts`);
+    return null;
   }
 
   #resolve(itemId: string, { shot: id, second }: Anchor): number | null {
@@ -441,9 +507,12 @@ class Compiler {
       before: this.#handle(shot),
       after: this.#handle(next),
       frameAt: (second) => this.#frameAt(shot.id, placed, clamp(second, ...range)) - start,
+      // The first frame that shows the other side of the cut, and never the one before it.
+      cuts: cutsIn(source, ...range).map((cut) => this.#frameAt(shot.id, placed, cut, (frame) => Math.ceil(frame - 0.05)) - start),
     });
     notes.push(...picture.notes);
     const sound = { ...this.#sound(source, range, this.#volumeOf(shot)), duck: shot.duck ?? 1, speed };
+    if (this.#isNatural(placed)) sound.muted = true;
     return pieces.map((piece, part): VideoClip | ImageClip => {
       const offset = piece.start - start;
       const closer = part % 2 === 1 ? 1 + (shot.punch ?? 0) : 1;
@@ -476,15 +545,17 @@ class Compiler {
     item: PictureItem,
     source: Source,
     frames: number,
-    { before, after, frameAt }: { before: number; after: number; frameAt: (second: number) => number },
+    { before, after, frameAt, cuts }: { before: number; after: number; frameAt: (second: number) => number; cuts: number[] },
   ) {
     const { box, color, effects = [] } = item;
     const { width, height } = source.media;
     const area = { width: this.#canvas.width * (box?.width ?? 1), height: this.#canvas.height * (box?.height ?? 1) };
+    const sightings = this.#sightings.get(item.id);
     const camera = cameraFor(item, {
-      ...{ source: { width, height }, area, frames, before, after, frameAt },
-      sightings: this.#sightings.get(item.id) ?? [],
+      ...{ source: { width, height }, area, fps: this.#fps, frames, before, after, frameAt, cuts },
+      sightings: sightings ?? [],
     });
+    if (sightings?.length === 0) camera.notes.push('the subject was not found in this part of the source, so the crop shows the middle; focus places it by hand');
     return {
       ...camera,
       pane: box ? { ...box, radius: box.radius ?? 0 } : null,
@@ -503,15 +574,18 @@ class Compiler {
       const source = this.#source(overlay.id, overlay.source, 'picture');
       const start = this.#resolve(overlay.id, overlay.start);
       if (!source || start === null) return [];
-      const span = this.#overlaySpan(overlay, source);
-      if (!span) return [];
       const isStill = source.kind === 'image';
       const speed = isStill ? 1 : (overlay.speed ?? 1);
+      const span = this.#overlaySpan(overlay, source, start, speed);
+      if (!span) return [];
       const duration = this.#untilTheEnd(overlay.id, start, this.#framesOf(isStill ? null : source, span, speed));
       if (duration === null) return [];
+      const [from, to] = [span[0], span[0] + (duration / this.#fps) * speed];
+      this.#overlays.push({ overlay, source, from, to, start, end: start + duration });
+      const frameOf = (second: number, rounding = Math.round) => clamp(rounding(((second - from) / speed) * this.#fps), 0, duration);
       const picture = this.#picture(overlay, source, duration, {
-        ...{ before: 0, after: 0 },
-        frameAt: (second) => clamp(Math.round(((second - span[0]) / speed) * this.#fps), 0, duration),
+        ...{ before: 0, after: 0, frameAt: (second) => frameOf(second) },
+        cuts: cutsIn(source, from, to).map((cut) => frameOf(cut, (frame) => Math.ceil(frame - 0.05))),
       });
       this.#notes.push(...picture.notes.map((note) => `${overlay.id}: ${note}`));
       const fades = this.#fades(overlay, duration);
@@ -523,18 +597,30 @@ class Compiler {
       if (isStill) return [{ kind: 'image', ...shared, sourceStart: 0, volume: 1, muted: false }];
       const sound = this.#sound(source, span, overlay.volume ?? 0);
       return [
-        { kind: 'video', ...shared, ...sound, speed, duck: overlay.duck ?? 1, sourceStart: this.#sourceStart(span[0], speed) },
+        { kind: 'video', ...shared, ...sound, speed, duck: overlay.duck ?? 1, sourceStart: this.#sourceStart(from, speed) },
       ];
     });
   }
 
-  #overlaySpan({ id, source: label, in: from = 0, out }: Overlay, source: Source): Span | null {
+  #overlaySpan({ id, source: label, in: from = 0, out, until }: Overlay, source: Source, start: number, speed: number): Span | null {
     const limit = source.kind === 'image' ? Number.POSITIVE_INFINITY : source.media.duration;
-    if (out === undefined) this.#problems.push(`${id}: give out, the second at which ${label} is left`);
-    else if (out - from < 0.04) this.#problems.push(`${id}: out (${seconds(out)}) has to be later than in (${seconds(from)})`);
-    else if (out > limit + OVERSHOOT || from >= limit) this.#problems.push(`${id}: ${label} is only ${seconds(limit)} s long`);
-    else return [from, Math.min(out, limit)];
-    return null;
+    const problem = (text: string) => {
+      this.#problems.push(`${id}: ${text}`);
+      return null;
+    };
+    if ((out === undefined) === (until === undefined)) return problem('give either out or until, and not both');
+    if (from >= limit) return problem(`starts at ${seconds(from)}, but ${label} is only ${seconds(limit)} s long`);
+    if (until) {
+      const frames = this.#framesUntil(id, start, until);
+      if (frames === null) return null;
+      const span: Span = [from, from + (frames / this.#fps) * speed];
+      // Even one frame less would let the background flash up.
+      if (source.kind === 'image' || this.#framesOf(source, span, speed) >= frames) return span;
+      return problem(`needs ${seconds(span[1] - from)} s of ${label} from ${seconds(from)} on to stay until then, but it ends at ${seconds(limit)}`);
+    }
+    if (out! - from < 0.04) return problem(`out (${seconds(out!)}) has to be later than in (${seconds(from)})`);
+    if (out! > limit + OVERSHOOT) return problem(`ends at ${seconds(out!)}, but ${label} is only ${seconds(limit)} s long`);
+    return [from, Math.min(out!, limit)];
   }
 
   /** Length that fits before the end of the film. */
@@ -554,12 +640,12 @@ class Compiler {
     const { across, down } = letterboxBars(look?.letterbox ?? null, width, height);
     return titles.flatMap((title): TextClip[] => {
       const start = this.#resolve(title.id, title.start);
-      if (start === null) return [];
-      const duration = this.#untilTheEnd(title.id, start, Math.max(1, Math.round(title.seconds * this.#fps)));
-      if (duration === null) return [];
-      const { x = 0.5, y = 0.5, animation = 'fade', opacity = 1, rotate = 0, fadeOut = TITLE_FADE } = title;
+      const frames = start === null ? null : this.#titleFrames(title, start);
+      const duration = start === null || frames === null ? null : this.#untilTheEnd(title.id, start, frames);
+      if (start === null || duration === null) return [];
+      const { x = 0.5, y = 0.5, animation = 'fade', opacity = 1, rotate = 0 } = title;
       const { font, size, weight, color, uppercase, backing, backingColor, align, spacing, lineHeight } = title;
-      const fades = this.#fades({ fadeIn: title.fadeIn, fadeOut: Math.min(fadeOut, title.seconds / 3) }, duration);
+      const fades = this.#fades({ fadeIn: title.fadeIn, fadeOut: title.fadeOut ?? this.#titleFade(animation, start, duration) }, duration);
       return [
         {
           kind: 'text',
@@ -581,8 +667,50 @@ class Compiler {
     });
   }
 
-  /** Sound that starts before its picture or goes on after it. */
+  #titleFrames({ id, seconds: length, until }: Title, start: number): number | null {
+    if ((length === undefined) === (until === undefined)) {
+      this.#problems.push(`${id}: give either seconds or until, and not both`);
+      return null;
+    }
+    return until ? this.#framesUntil(id, start, until) : Math.max(1, Math.round(length! * this.#fps));
+  }
+
+  /** Seconds in which a title goes when the plan does not say so. */
+  #titleFade(animation: Title['animation'], start: number, duration: number): number {
+    // What stays until the end goes together with the last picture.
+    if (start + duration >= this.#cursor - 1) return this.#plan.shots.at(-1)!.fadeOut ?? 0;
+    return animation === 'none' ? 0 : Math.min(TITLE_FADE, duration / this.#fps / 3);
+  }
+
+  /** True when the sound of a shot plays at its own pace, although the picture does not. */
+  #isNatural({ shot, source, speed, pieces }: PlacedShot): boolean {
+    if (!source || source.kind === 'image' || !hasSound(source) || speed === 1 || pieces.length > 1 || this.#volumeOf(shot) === 0) return false;
+    const { from, to } = pieces[0]!;
+    const isUnusual = speed < NATURAL_SPEEDS.from || speed > NATURAL_SPEEDS.to;
+    return shot.naturalSound ?? (isUnusual && roleOf(source, [from, to]) !== 'speech');
+  }
+
+  /** The sound around the middle of a shot, as long as the shot lasts on the timeline. */
+  #naturalSound({ shot, source, pieces, start, end }: PlacedShot, index: number): AudioClip {
+    const { duration } = source!.media;
+    const first = Math.max(0, start - (index === 0 ? 0 : Math.round((shot.soundLead ?? 0) * this.#fps)));
+    const last = Math.min(this.#cursor, end + Math.round((shot.soundTail ?? 0) * this.#fps));
+    const available = sourceFrameCount(duration, this.#fps);
+    const frames = Math.min(last - first, available);
+    const middle = ((pieces[0]!.from + pieces[0]!.to) / 2) * this.#fps - ((start + end) / 2 - first);
+    const sourceStart = Math.round(clamp(middle, 0, available - frames));
+    const range: Span = [sourceStart / this.#fps, (sourceStart + frames) / this.#fps];
+    const soft = Math.min(Math.floor(frames / 2), Math.max(Math.round(SOFT * this.#fps), this.#handle(shot)));
+    return {
+      kind: 'audio',
+      ...{ id: this.#clipId(shot.id, 'natural'), assetId: source!.assetId, start: first, duration: frames, sourceStart, speed: 1 },
+      ...{ ...this.#sound(source!, range, this.#volumeOf(shot)), duck: shot.duck ?? 1, fadeIn: soft, fadeOut: soft },
+    };
+  }
+
+  /** Sound that does not run together with the picture of its shot: ahead of it, after it, or at another speed. */
   #soundOutsideOfPicture(placed: PlacedShot, index: number): AudioClip[] {
+    if (this.#isNatural(placed)) return [this.#naturalSound(placed, index)];
     const { shot, source, speed, pieces, start, end, notes } = placed;
     const { soundLead = 0, soundTail = 0 } = shot;
     const volume = this.#volumeOf(shot);
@@ -590,7 +718,7 @@ class Compiler {
     const words = wordsOf(source);
     const range: Span = [pieces[0]!.from, pieces.at(-1)!.to];
     const base = { ...this.#sound(source, range, volume), assetId: source.assetId, speed, duck: shot.duck ?? 1 };
-    const [soft, clips]: [number, AudioClip[]] = [Math.round(this.#fps * 0.08), []];
+    const [soft, clips]: [number, AudioClip[]] = [Math.round(this.#fps * SOFT), []];
     const blends = 'is left out, because the transition blends the sound already';
 
     if (soundLead > 0 && index > 0) {
@@ -628,7 +756,7 @@ class Compiler {
     return this.#sounds
       .filter((placed) => placed.isMusic === isMusic)
       .flatMap((placed): AudioClip[] => {
-        const { sound, source, start } = placed;
+        const { sound, source, start, from } = placed;
         const natural = placed.end - start;
         const left = this.#cursor - start;
         if (left < 1) {
@@ -637,10 +765,9 @@ class Compiler {
         }
         const duration = Math.min(natural, left);
         placed.end = start + duration;
-        const isCutOff = duration < natural || (sound.seconds !== undefined && natural < this.#framesLeft(placed));
-        const { fadeIn, fadeOut = isMusic && isCutOff ? MUSIC_ENDING : 0, duck = isMusic ? MUSIC_DUCK : 1, volume = 1, speed = 1 } = sound;
+        const isCutOff = duration < natural || (placed.isEnded && natural < this.#framesLeft(placed));
+        const { fadeIn, fadeOut = isCutOff ? (isMusic ? MUSIC_ENDING : SOFT) : 0, duck = isMusic ? MUSIC_DUCK : 1, volume = 1, speed = 1 } = sound;
         const fades = this.#fades({ fadeIn, fadeOut }, duration);
-        const from = sound.in ?? 0;
         const range: Span = [from, from + (duration / this.#fps) * speed];
         return [
           {
@@ -653,8 +780,8 @@ class Compiler {
   }
 
   /** Frames the source of a sound could go on from where it starts. */
-  #framesLeft({ sound, source }: PlacedSound): number {
-    return Math.floor(((source.media.duration - (sound.in ?? 0)) / (sound.speed ?? 1)) * this.#fps) - 1;
+  #framesLeft({ sound, source, from }: PlacedSound): number {
+    return Math.floor(((source.media.duration - from) / (sound.speed ?? 1)) * this.#fps) - 1;
   }
 }
 

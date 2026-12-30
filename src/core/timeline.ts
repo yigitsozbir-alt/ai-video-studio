@@ -12,6 +12,7 @@ import {
   isPlayingClip,
   isVisualClip,
   laneOf,
+  MAX_OFFSET,
   MAX_SPEED,
   MAX_VOLUME,
   MIN_SPEED,
@@ -557,8 +558,8 @@ function clampLayout(layout: ClipLayout): ClipLayout {
   return {
     fit: layout.fit,
     scale: clamp(layout.scale, 0.1, 5),
-    x: clamp(layout.x, -2, 2),
-    y: clamp(layout.y, -2, 2),
+    x: clamp(layout.x, -MAX_OFFSET, MAX_OFFSET),
+    y: clamp(layout.y, -MAX_OFFSET, MAX_OFFSET),
     rotation: clamp(layout.rotation, -180, 180),
     opacity: clamp(layout.opacity, 0, 1),
   };

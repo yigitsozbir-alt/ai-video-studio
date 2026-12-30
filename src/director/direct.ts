@@ -9,7 +9,7 @@ import { ClaudeError, echoOf, type Claude, type Content, type Effort, type Messa
 import type { Sighting } from './camera.ts';
 import { compilePlan, PlanProblems, type Compiled } from './compile.ts';
 import { describeFootage, overviewFrames } from './dossier.ts';
-import { cutsIn, describeLines, describePicture, describeSounds, pictureFacts } from './facts.ts';
+import { cutsIn, describeLines, describeLoudness, describePicture, describeSounds, hearingNote, pictureFacts } from './facts.ts';
 import type { SubjectFinder } from './follow.ts';
 import type { Footage } from './footage.ts';
 import { sheetsOf, type FrameOptions, type Sheet, type WantedFrame } from './frames.ts';
@@ -17,8 +17,9 @@ import { pictureOf } from './observe.ts';
 import { describeIssues, planSchema, withoutNulls, type Plan } from './plan.ts';
 import { directingPrompt } from './prompts.ts';
 import { filmReport } from './report.ts';
+import { describeReview, reviewFilm } from './review.ts';
 import type { Source, SourceMap } from './source.ts';
-import { drawStory, storyFrames, type DrawStills } from './storyboard.ts';
+import { cutFrames, drawStory, storyFrames, type DrawStills, type StoryFrame } from './storyboard.ts';
 
 /**
  * The director: a conversation in which the model looks at footage, writes the
@@ -51,6 +52,8 @@ export interface Edit {
   missing: string | null;
   /** Music that was written for the film and plays in it. */
   compositions: Composition[];
+  /** Names of the sound effects that play in it. */
+  effects: string[];
 }
 
 export interface DirectOptions extends FrameOptions {
@@ -73,6 +76,8 @@ export interface DirectOptions extends FrameOptions {
   onWriting: (shots: number) => void;
   /** A version of the film that can be shown. */
   onVersion: (plan: Plan, compiled: Compiled) => void;
+  /** Somebody else is watching the film before it is handed over. */
+  onReview: () => void;
 }
 
 /** Messages of the model until the last version has to do. */
@@ -103,7 +108,11 @@ const lookSchema = z.strictObject({
     .min(1)
     .max(6),
 });
-const lookAtEditSchema = z.strictObject({ note, seconds: z.array(second).min(1).max(18).describe('Seconds of the film.') });
+const lookAtEditSchema = z.strictObject({
+  note,
+  seconds: z.array(second).max(18).optional().describe('Seconds of the film.'),
+  cuts: z.array(z.string()).max(6).optional().describe('Ids of shots: shows the last picture before each of them and the first one of it, and the middle of its transition.'),
+});
 const wordsSchema = z.strictObject({ note, source: z.string(), from: second, to: second });
 const composeSchema = z.strictObject({
   note,
@@ -120,7 +129,8 @@ const finishSchema = z.strictObject({
 
 const TOOLS = {
   look_at_footage: {
-    description: 'Shows large pictures from the footage, up to 24 at a time over all views, together with what was measured and is said there.',
+    description:
+      'Shows large pictures from the footage, up to 24 at a time over all views, together with what was measured there, how loud it is from second to second and what is said.',
     schema: lookSchema,
   },
   read_words: {
@@ -138,15 +148,15 @@ const TOOLS = {
   },
   change_plan: {
     description:
-      'Changes the plan that was submitted last and builds the film again. Several changes can go into one call and are made one after the other.',
+      'Changes the plan that was submitted last and builds the film again. Several changes can go into one call and are made one after the other. A field gets its whole new value: with a new color, the parts of the old one that are left out are gone.',
     schema: changesSchema,
   },
   look_at_edit: {
-    description: 'Shows larger pictures of the film as it is now, at any second. Good for titles, crops, transitions and effects.',
+    description: 'Shows larger pictures of the film as it is now, at any second and on both sides of cuts. Good for titles, crops, transitions and effects.',
     schema: lookAtEditSchema,
   },
   finish: {
-    description: 'Hands over the film as it is now. It is rendered right away.',
+    description: 'Hands over the film as it is now, to be rendered. The first call may come back with what a new viewer noticed.',
     schema: finishSchema,
   },
 } as const;
@@ -175,6 +185,9 @@ class Director {
   #version: { plan: Plan; compiled: Compiled } | null = null;
   #isBroken = false;
   #versions = 0;
+  /** What was said about the version before. */
+  #remarks: ReadonlySet<string> = new Set();
+  #isReviewed = false;
   #finished: z.infer<typeof finishSchema> | null = null;
 
   constructor(options: DirectOptions) {
@@ -210,9 +223,10 @@ class Director {
     }
     if (!this.#version) throw new ClaudeError('Claude bu çekimlerden bir kurgu çıkaramadı.');
     const { summary, decisions, missing } = this.#finished ?? { summary: this.#version.plan.story, decisions: [] };
-    const played = new Set(this.#version.compiled.sounds.map(({ source }) => source.label));
+    const played = new Map(this.#version.compiled.sounds.map(({ source }) => [source.label, source]));
     const compositions = [...this.#music.values()].filter(({ label }) => played.has(label));
-    return { ...this.#version, summary, decisions, missing: missing?.trim() || null, compositions };
+    const effects = [...played.values()].filter(({ hit }) => hit !== undefined).map(({ label }) => label);
+    return { ...this.#version, summary, decisions, missing: missing?.trim() || null, compositions, effects };
   }
 
   async #opening(): Promise<Content[]> {
@@ -291,12 +305,39 @@ class Director {
       case 'change_plan':
         return this.#change((parsed.data as z.infer<typeof changesSchema>).changes);
       case 'look_at_edit':
-        return this.#lookAtEdit((parsed.data as z.infer<typeof lookAtEditSchema>).seconds);
+        return this.#lookAtEdit(parsed.data as z.infer<typeof lookAtEditSchema>);
       case 'finish':
-        if (!this.#version) throw new Mistake('There is no film yet. Submit a plan first.');
-        if (this.#isBroken && this.#versions < MOST_VERSIONS) throw new Mistake('The last changes left problems in the plan, so the film does not show them. Fix or undo them before you finish.');
-        this.#finished = parsed.data as z.infer<typeof finishSchema>;
-        return [{ type: 'text', text: 'Done.' }];
+        return [{ type: 'text', text: await this.#finish(parsed.data as z.infer<typeof finishSchema>) }];
+    }
+  }
+
+  async #finish(finished: z.infer<typeof finishSchema>): Promise<string> {
+    if (!this.#version) throw new Mistake('There is no film yet. Submit a plan first.');
+    const canChange = this.#versions < MOST_VERSIONS;
+    if (this.#isBroken && canChange) {
+      throw new Mistake('The last changes left problems in the plan, so the film does not show them. Fix or undo them before you finish.');
+    }
+    if (canChange && !this.#isReviewed) {
+      this.#isReviewed = true;
+      const complaints = await this.#review(this.#version.compiled);
+      if (complaints) return complaints;
+    }
+    this.#finished = finished;
+    return 'Done.';
+  }
+
+  /** What somebody noticed who sees the film for the first time, or null when it was nothing. */
+  async #review(compiled: Compiled): Promise<string | null> {
+    const { claude, drawStills, brief, earlier, onReview } = this.#options;
+    onReview();
+    try {
+      const requests = [...(earlier?.requests ?? []), brief.request];
+      const review = await reviewFilm({ claude, compiled, drawStills, requests, settings: wishes(brief) });
+      return review.problems.length > 0 ? describeReview(review, compiled) : null;
+    } catch (error) {
+      // The film is ready, with or without a second opinion.
+      if (error instanceof ClaudeError) return null;
+      throw error;
     }
   }
 
@@ -342,22 +383,31 @@ class Director {
       if (words.length === 0) return [];
       return [`${index + 1}. ${words.map((word) => `${word.text} ${word.start.toFixed(2)}–${word.end.toFixed(2)}`).join(' | ')}`];
     });
-    if (lines.length === 0) throw new Mistake(`No speech was written down in ${label} from ${from} to ${to}.`);
+    if (lines.length === 0) {
+      const why = hearingNote(source).join(' ') || 'Nobody speaks there, as far as could be heard.';
+      throw new Mistake(`No words were written down in ${label} from ${from} to ${to}. ${why}`);
+    }
     return { type: 'text' as const, text: lines.join('\n').slice(0, 24_000) };
   }
 
-  async #lookAtEdit(seconds: number[]) {
+  async #lookAtEdit({ seconds = [], cuts = [] }: z.infer<typeof lookAtEditSchema>) {
     if (!this.#version) throw new Mistake('There is no film yet. Submit a plan first.');
+    if (seconds.length + cuts.length === 0) throw new Mistake('Name seconds of the film or cuts to look at.');
     const { compiled } = this.#version;
     const { fps } = compiled.document.settings;
     const last = compiled.shots.at(-1)!.end - 1;
-    const frames = [...new Set(seconds.map((at) => Math.min(last, Math.round(at * fps))))].toSorted((a, b) => a - b);
-    const labelled = frames.map((frame) => {
-      const shot = compiled.shots.find(({ end }) => frame < end)!.shot;
-      return { frame, label: `${shot.id} ${(frame / fps).toFixed(2)}` };
+    const moments = [...new Set(seconds.map((at) => Math.min(last, Math.round(at * fps))))].toSorted((a, b) => a - b);
+    const frames: StoryFrame[] = moments.map((frame) => {
+      const { shot } = compiled.shots.find(({ end }) => frame < end)!;
+      return { frame, label: `${(frame / fps).toFixed(2)} ${shot.id}` };
     });
-    const sheets = await drawStory(compiled.document, labelled, this.#options.drawStills, 'large');
-    return [{ type: 'text' as const, text: 'The film at these seconds, with the shot that is playing:' }, ...sheets.map(imageOf)];
+    for (const id of cuts) {
+      const pair = cutFrames(compiled, id);
+      if (!pair) throw new Mistake(`There is no cut before a shot "${id}".`);
+      frames.push(...pair);
+    }
+    const { sheets } = await drawStory(compiled.document, frames, this.#options.drawStills, 'large');
+    return [{ type: 'text' as const, text: 'The film at these seconds:' }, ...sheets.map(imageOf)];
   }
 
   /* ---------------------------------------------------------------- */
@@ -432,13 +482,18 @@ class Director {
 
     const isWhole = !before || JSON.stringify(framing(before)) !== JSON.stringify(framing(plan));
     const frames = isWhole ? storyFrames(compiled, STORY_FRAMES) : storyFrames(compiled, CHANGED_FRAMES, changedItems(before, plan));
-    const sheets = await drawStory(compiled.document, frames, drawStills, frames.length < FEW ? 'large' : 'small');
-    const report = filmReport(plan, compiled, { sources, wanted: brief.seconds });
-    const shown = isWhole ? 'Pictures from the film. The labels name the shot or title and the second of the film.' : 'Pictures of what has changed:';
+    const { sheets, light } = await drawStory(compiled.document, frames, drawStills, frames.length < FEW ? 'large' : 'story');
+    const { text, remarks } = filmReport(plan, compiled, { wanted: brief.seconds, known: this.#remarks });
+    this.#remarks = new Set(remarks);
     const left = MOST_VERSIONS - this.#versions;
+    const limit = left === 0 ? 'This was the last version that could be built.' : `Only ${left} more ${left === 1 ? 'version' : 'versions'} can be built.`;
+    const shown = [
+      isWhole ? 'Pictures from the film. The labels give the second of the film and what is on screen.' : 'Pictures of what has changed:',
+      `Their light with all colours applied, from 0 to 255: ${frames.map(({ label }, index) => `${label} = ${light[index]}`).join(', ')}`,
+    ];
     return [
-      { type: 'text' as const, text: left <= 2 ? `${report}\n\n${left === 0 ? 'This was the last version that could be built.' : `Only ${left} more versions can be built.`}` : report },
-      ...(sheets.length > 0 ? [{ type: 'text' as const, text: shown }] : []),
+      { type: 'text' as const, text: left <= 2 ? `${text}\n\n${limit}` : text },
+      ...(sheets.length > 0 ? [{ type: 'text' as const, text: shown.join('\n') }] : []),
       ...sheets.map(imageOf),
     ];
   }
@@ -464,8 +519,15 @@ function settings({ aspect, seconds, captions, music }: Brief): string[] {
   ];
 }
 
+/** What the person has fixed, for somebody who judges the result. */
+const wishes = ({ seconds, captions, music }: Brief): string[] => [
+  ...(seconds === null ? [] : [`It should be about ${seconds} seconds long.`]),
+  ...(captions === null ? [] : [`It should have ${captions ? 'captions' : 'no captions'}.`]),
+  ...(music === null ? [] : [`It should have ${music ? 'music' : 'no music'}.`]),
+];
+
 function factsAbout(source: Footage, from: number, to: number): string[] {
-  const picture = source.analysis?.picture;
+  const { picture, sound } = source.analysis ?? {};
   const cuts = cutsIn(source, from, to);
   const sounds = describeSounds(source, from, to);
   const lines = describeLines(source, from, to);
@@ -473,6 +535,7 @@ function factsAbout(source: Footage, from: number, to: number): string[] {
     `${source.label} ${from.toFixed(1)}–${to.toFixed(1)}: ${picture ? describePicture(pictureFacts(picture, from, to)) : 'nothing was measured'}`,
     ...(cuts.length > 0 ? [`  it cuts at ${cuts.map((cut) => cut.toFixed(2)).join(', ')}`] : []),
     ...(sounds.length > 0 ? [`  heard: ${sounds.join('; ')}`] : []),
+    ...(sound ? [`  ${describeLoudness(sound, from, to)}`] : []),
     ...lines.map((line) => `  ${line}`),
   ];
 }

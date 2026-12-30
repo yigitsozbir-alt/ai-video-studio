@@ -12,6 +12,7 @@ import {
   TRANSITION_KINDS,
   type AspectRatio,
 } from '../core/document.ts';
+import { describeSoundEffects } from '../music/sound-effects.ts';
 
 /**
  * The edit as the director writes it: in seconds and names instead of frames and
@@ -32,17 +33,26 @@ const itemId = z
   .string()
   .regex(/^[A-Za-z][\w-]{0,31}$/, 'use a letter first, then letters, digits, - and _')
   .describe('Short name of your choice, unique in the whole plan.');
-const sourceLabel = z.string().min(1).max(12);
+const sourceLabel = z.string().min(1).max(16);
 
+const shotId = z.string().describe('Id of a shot.');
 const anchor = z
   .strictObject({
-    shot: z.string().describe('Id of a shot.'),
+    shot: shotId,
     second: second
       .optional()
       .describe("A second in that shot's own source, on the same clock as its in and out. Left out: where the shot starts."),
   })
   .describe('A moment in the film, tied to a shot, so it stays right when other shots change.');
 export type Anchor = z.infer<typeof anchor>;
+
+const ending = z
+  .strictObject({
+    shot: shotId,
+    second: second.optional().describe("A second in that shot's own source. Left out: where the shot ends."),
+  })
+  .describe('Where it ends, tied to a shot. Without a second it ends exactly with that shot.');
+export type Ending = z.infer<typeof ending>;
 
 /* ------------------------------------------------------------------ */
 /* Pictures                                                            */
@@ -80,12 +90,16 @@ const pictureFields = {
     .string()
     .max(160)
     .optional()
-    .describe('What has to stay in the frame when the picture is cropped, in words. It is found in the frames and followed.'),
+    .describe(
+      'What has to stay in the frame when the picture is cropped, in words. It is found in the pictures and followed. Name the thing itself and not what flies around it. Left out: the subject from the notes.',
+    ),
   zoom: z.number().min(1).max(5).optional().describe('Closer crop: 1.3 shows about three quarters of the width.'),
-  offset: z
-    .strictObject({ x: z.number().min(-2).max(2), y: z.number().min(-2).max(2) })
+  focus: z
+    .strictObject({ x: part, y: part })
     .optional()
-    .describe('Places the crop by hand instead of following the subject: moves the picture by these parts of the frame.'),
+    .describe(
+      'Crops by hand instead of following the subject: the point of the source picture that goes to the middle of the frame. 0, 0 is its top left corner, 1, 1 its bottom right corner.',
+    ),
   rotate: z.number().min(-180).max(180).optional().describe('Degrees, to level a horizon. Needs some zoom to hide the corners.'),
   move: z
     .strictObject({
@@ -97,16 +111,16 @@ const pictureFields = {
   path: z
     .array(
       z.strictObject({
-        second,
-        x: z.number().min(-2).max(2),
-        y: z.number().min(-2).max(2),
-        scale: z.number().min(0.1).max(10),
+        second: second.describe('Second in the source.'),
+        x: part,
+        y: part,
+        zoom: z.number().min(1).max(5).optional().describe('Left out: the zoom of the whole shot.'),
       }),
     )
     .min(1)
     .max(200)
     .optional()
-    .describe('An exact camera path instead of move. x and y shift the picture by parts of the frame.'),
+    .describe('A camera that goes by hand from point to point, instead of subject, focus and move. x and y as in focus.'),
   color: colorSchema
     .optional()
     .describe('Correction of this picture alone, so it matches its neighbours. 0 changes nothing, 0.2 is visible, 0.6 is extreme.'),
@@ -142,7 +156,7 @@ const rangeFields = {
   source: sourceLabel.describe('Label of the footage, such as V3 or P1.'),
   in: second.optional().describe('First second used from the source. Leave it out for photos.'),
   out: second.optional().describe('Second at which the source is left. For photos: how long it stays on screen.'),
-  speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional().describe('2 is twice as fast, 0.5 is slow motion.'),
+  speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional().describe('2 is twice as fast, 0.5 is slow motion. Voices keep their pitch.'),
 };
 
 const shotSchema = z.strictObject({
@@ -185,7 +199,18 @@ const shotSchema = z.strictObject({
     .optional()
     .describe('True keeps in and out as they are. Otherwise a cut inside of a spoken word moves to the edge of that word.'),
   soundLead: z.number().min(0).max(10).optional().describe('Seconds its sound starts before its picture.'),
-  soundTail: z.number().min(0).max(10).optional().describe('Seconds its sound goes on after its picture.'),
+  soundTail: z
+    .number()
+    .min(0)
+    .max(10)
+    .optional()
+    .describe('Seconds its sound goes on after its picture. Neither is needed at a transition, which blends the sound already.'),
+  naturalSound: z
+    .boolean()
+    .optional()
+    .describe(
+      'True plays the sound at its own speed although the picture is faster or slower. That is what happens anyway below 0.8 and above 1.5, unless somebody speaks.',
+    ),
   ...pictureFields,
   ...soundFields,
   ...fadeFields,
@@ -195,7 +220,9 @@ export type Shot = z.infer<typeof shotSchema>;
 const overlaySchema = z.strictObject({
   id: itemId,
   ...rangeFields,
+  out: rangeFields.out.describe('Second at which the source is left. Give either out or until. For photos: how long it stays on screen.'),
   start: anchor,
+  until: ending.optional().describe('Instead of out: it stays exactly until this shot ends. The best choice for split screens.'),
   why: z.string().max(400).describe('Why it is there. The person reads it.'),
   opacity: part.optional(),
   ...pictureFields,
@@ -228,17 +255,22 @@ const titleSchema = z.strictObject({
   id: itemId,
   text: z.string().min(1).max(400).describe('Line breaks are kept.'),
   start: anchor,
-  seconds: z.number().min(0.2).max(600),
+  seconds: z.number().min(0.2).max(600).optional().describe('How long it stays. Give either seconds or until.'),
+  until: ending.optional(),
   x: part.optional().describe('Place in the visible picture, 0.5 by default. Belongs to the edge or the middle that align names.'),
   y: part.optional().describe('Height of the middle of the text, 0 is the top. 0.5 by default.'),
   align: z.enum(['left', 'center', 'right']).optional(),
   ...typeFields,
   spacing: z.number().min(-0.1).max(1).optional().describe('Space between letters, in em.'),
   lineHeight: z.number().min(0.7).max(2.5).optional(),
-  animation: z.enum(TEXT_ANIMATIONS).optional().describe('fade by default.'),
+  animation: z
+    .enum(TEXT_ANIMATIONS)
+    .optional()
+    .describe('How it comes. fade by default. none for text that changes in place, such as a score: one title right after the other.'),
   opacity: part.optional(),
   rotate: z.number().min(-180).max(180).optional(),
-  ...fadeFields,
+  fadeIn: fadeFields.fadeIn.describe('Seconds, in addition to the animation. 0 by default.'),
+  fadeOut: fadeFields.fadeOut.describe('Seconds. 0.3 by default, 0 with animation none and for titles that stay until the film ends.'),
 });
 export type Title = z.infer<typeof titleSchema>;
 
@@ -268,10 +300,11 @@ export type PlanCaptions = z.infer<typeof captionsSchema>;
 
 const soundSchema = z.strictObject({
   id: itemId,
-  source: sourceLabel.describe('Anything with sound: S1, V3 or music you composed.'),
+  source: sourceLabel.describe('Anything with sound: S1, V3, music you composed or the name of a sound effect.'),
   in: second.optional().describe('Second in the source at which it starts, 0 by default.'),
-  seconds: z.number().min(0.04).max(36_000).optional().describe('Left out: until the source or the film ends.'),
-  start: anchor.optional().describe('Left out: with the film.'),
+  seconds: z.number().min(0.04).max(36_000).optional().describe('How long it plays. Without seconds and until: to the end of the source or the film.'),
+  until: ending.optional(),
+  start: anchor.optional().describe('Left out: with the film. The hit of a sound effect falls on this moment, and what leads up to it comes before.'),
   speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional(),
   ...soundFields,
   ...fadeFields,
@@ -312,7 +345,11 @@ export const planSchema = z.strictObject({
   overlays: z.array(overlaySchema).max(1000).optional().describe('Pictures in front of the shots.'),
   titles: z.array(titleSchema).max(500).optional(),
   music: z.array(soundSchema).max(50).optional().describe('Goes down to 0.3 while somebody speaks, unless duck says otherwise.'),
-  sounds: z.array(soundSchema).max(500).optional().describe('Voice-over, sound effects and sound taken from other footage.'),
+  sounds: z
+    .array(soundSchema)
+    .max(500)
+    .optional()
+    .describe(`Voice-over, sound taken from other footage, and sound effects. These effects are there, by their names:\n${describeSoundEffects()}`),
   captions: captionsSchema.optional().describe('Subtitles for everything that is said. Left out: none.'),
   look: lookSchema.optional().describe('The colours of the whole film. 0 changes nothing, 0.2 is visible, 0.6 is extreme.'),
 });

@@ -3,7 +3,7 @@ import type { AssetKind, MediaInfo } from '../core/asset.ts';
 
 /** Footage as the director knows it. */
 export interface Source {
-  /** V3 for a video, P1 for a photo, S1 for a sound file, M1 for composed music. */
+  /** V3 for a video, P1 for a photo, S1 for a sound file, M1 for composed music, or the name of a sound effect. */
   label: string;
   assetId: string;
   name: string;
@@ -11,6 +11,8 @@ export interface Source {
   media: MediaInfo;
   analysis: Analysis | null;
   listening: Listening | null;
+  /** Second at which a sound effect happens. That moment is placed, and what leads up to it comes before. */
+  hit?: number;
 }
 
 export type SourceMap = ReadonlyMap<string, Source>;

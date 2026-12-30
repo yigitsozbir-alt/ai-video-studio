@@ -257,8 +257,8 @@ describe('removing and duplicating', () => {
 
 describe('clip properties', () => {
   it('limits values to their valid range', () => {
-    const document = updateClip(twoClips(), 'clipfirst1', { volume: 9, layout: { scale: 0, opacity: 4, x: -7 } });
-    expect(mainClips(document)[0]).toMatchObject({ volume: 4, layout: { scale: 0.1, opacity: 1, x: -2 } });
+    const document = updateClip(twoClips(), 'clipfirst1', { volume: 9, layout: { scale: 0, opacity: 4, x: -70 } });
+    expect(mainClips(document)[0]).toMatchObject({ volume: 4, layout: { scale: 0.1, opacity: 1, x: -20 } });
     expect(documentSchema.safeParse(document).success).toBe(true);
   });
 

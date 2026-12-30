@@ -1,4 +1,4 @@
-import type { PictureMeasures, SoundEvent } from '../core/analysis.ts';
+import type { PictureMeasures, SoundEvent, SoundMeasures } from '../core/analysis.ts';
 import { SURE, type Source } from './source.ts';
 
 /** Measured facts about a part of a source, in the short words that go to the model. */
@@ -120,6 +120,48 @@ export function describeSounds({ listening }: Pick<Source, 'listening'>, from: n
   return (listening?.events ?? [])
     .filter((event) => event.end > from && event.start < to)
     .map(({ name, start, end, certainty }) => `${name} ${start.toFixed(0)}–${end.toFixed(0)} (${Math.round(certainty * 100)}%)`);
+}
+
+/** What is not known about the sound of a source. Without it, silence in the notes would be taken for silence in the footage. */
+export function hearingNote({ media, listening }: Pick<Source, 'media' | 'listening'>): string[] {
+  if (!media.hasAudio) return ['It has no sound.'];
+  if (!listening) return ['Nobody could listen to it, so it is not known what can be heard and whether somebody speaks.'];
+  const isSpoken = listening.events.some(({ name }) => /speech|conversation|narration|monologue/i.test(name));
+  return isSpoken && listening.lines.length === 0 ? ['Somebody speaks in it, but the words could not be understood.'] : [];
+}
+
+/** Values that fit on one line. */
+const MOST_VALUES = 60;
+
+/** Loudness by the second, so the loud moments of a stretch can be found. */
+export function describeLoudness({ level, step }: SoundMeasures, from: number, to: number): string {
+  const length = Math.max(1, Math.ceil((to - from) / MOST_VALUES));
+  const values: number[] = [];
+  for (let at = from; at < to - 0.05; at += length) {
+    const part = level.slice(Math.floor(at / step), Math.max(Math.floor(at / step) + 1, Math.floor(Math.min(to, at + length) / step)));
+    const power = part.reduce((sum, value) => sum + 10 ** (value / 10), 0) / Math.max(1, part.length);
+    values.push(Math.round(10 * Math.log10(power + 1e-9)));
+  }
+  return `loudness in dB from ${from.toFixed(1)} on, one value for every ${length === 1 ? 'second' : `${length} seconds`}: ${values.join(' ')}`;
+}
+
+/** Decibels above the usual loudness of the source that make a moment stick out. */
+const STICKS_OUT = 6;
+/** Recordings begin with the click of the button. */
+const BUTTON = 0.7;
+
+/** Seconds at which the sound swells or bursts, the loudest first. */
+export function loudMoments({ level, step }: SoundMeasures, from: number, to: number, above = STICKS_OUT): number[] {
+  const usual = level.toSorted((a, b) => a - b)[Math.floor(level.length / 2)] ?? 0;
+  const found: Array<{ at: number; value: number }> = [];
+  const [first, last] = [Math.ceil(Math.max(from, BUTTON) / step), Math.min(level.length, Math.floor(to / step))];
+  for (let index = first; index < last; index += 1) found.push({ at: Math.round(index * step * 10) / 10, value: level[index]! });
+  const chosen: number[] = [];
+  for (const { at, value } of found.toSorted((a, b) => b.value - a.value)) {
+    if (value < usual + above) break;
+    if (chosen.every((other) => Math.abs(other - at) >= 1)) chosen.push(at);
+  }
+  return chosen;
 }
 
 /** Lines of the transcript with their numbers, as they are used in captions. */

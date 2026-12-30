@@ -29,6 +29,9 @@ export const MAX_VOLUME = 4;
 export const MIN_SPEED = 0.25;
 export const MAX_SPEED = 4;
 
+/** Enough to bring any corner of a wide picture that is enlarged a lot into an upright frame. */
+export const MAX_OFFSET = 20;
+
 /** Ten hours at 60 fps. Anything beyond this is a corrupt document. */
 const MAX_FRAME = 60 * 60 * 60 * 10;
 
@@ -38,6 +41,7 @@ const frameSchema = z.number().int().min(0).max(MAX_FRAME);
 const offsetSchema = z.number().int().min(-MAX_FRAME).max(MAX_FRAME);
 const hexSchema = z.string().regex(/^#[0-9a-f]{6}$/i);
 const fraction = z.number().min(0).max(1);
+const positionSchema = z.number().min(-MAX_OFFSET).max(MAX_OFFSET);
 /** 0 changes nothing, so two settings can be added up. */
 const signed = z.number().min(-1).max(1);
 
@@ -53,8 +57,8 @@ const layoutSchema = z.object({
   fit: z.enum(['contain', 'cover', 'blur']),
   scale: z.number().min(0.1).max(5),
   /** Offset of the centre, as a fraction of the canvas width / height. */
-  x: z.number().min(-2).max(2),
-  y: z.number().min(-2).max(2),
+  x: positionSchema,
+  y: positionSchema,
   rotation: z.number().min(-180).max(180),
   opacity: fraction,
 });
@@ -68,8 +72,8 @@ const motionSchema = z.object({
     .array(
       z.object({
         at: offsetSchema,
-        x: z.number().min(-2).max(2),
-        y: z.number().min(-2).max(2),
+        x: positionSchema,
+        y: positionSchema,
         scale: z.number().min(0.1).max(10),
       }),
     )

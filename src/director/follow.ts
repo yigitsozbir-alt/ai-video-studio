@@ -1,11 +1,11 @@
 import { z } from 'zod';
+import type { PictureMeasures } from '../core/analysis.ts';
 import { ASPECT_RATIOS } from '../core/document.ts';
 import { clamp } from '../core/time.ts';
 import { mapLimited } from '../server/parallel.ts';
 import { isCropped, type Sighting } from './camera.ts';
 import type { Claude, Content } from './claude.ts';
 import type { Compiled } from './compile.ts';
-import { pictureFacts } from './facts.ts';
 import type { Footage } from './footage.ts';
 import { readFrame, sizeWithin, type FrameOptions } from './frames.ts';
 import { pictureOf } from './observe.ts';
@@ -16,22 +16,25 @@ import type { Span } from './speech-cuts.ts';
 
 /** Finds the subject of every picture that is cropped, so the crop can stay on it. */
 
-const BOX = { width: 768, height: 768 };
+const BOX = { width: 640, height: 640 };
 const PER_REQUEST = 16;
-const MOST_PER_ITEM = 8;
+const MOST_PER_ITEM = 14;
 
 const boxesSchema = z.object({
   pictures: z.array(
     z.object({
       picture: z.number().int().describe('Number of the picture.'),
-      visible: z.boolean().describe('False when the subject is not in the picture. The box does not matter then.'),
+      visible: z.boolean().describe('False when the subject is not in the picture. The numbers do not matter then.'),
       left: z.number().int(),
       top: z.number().int(),
       right: z.number().int(),
       bottom: z.number().int(),
+      x: z.number().int().describe('The point of the subject that matters most, across.'),
+      y: z.number().int().describe('The same point, down.'),
     }),
   ),
 });
+type Found = z.infer<typeof boxesSchema>['pictures'][number];
 
 interface Look {
   item: string;
@@ -54,7 +57,7 @@ export class SubjectFinder {
     this.#options = options;
   }
 
-  /** Sightings for `compilePlan`, by the id of the item. */
+  /** Sightings for `compilePlan`, by the id of the item. The list is empty where the subject was not found. */
   async find(plan: Plan, compiled: Compiled, footage: ReadonlyMap<string, Footage>): Promise<Map<string, Sighting[]>> {
     const looks = looksFor(plan, compiled, footage);
     const missing = [...new Map(looks.filter((look) => !this.#known.has(keyOf(look))).map((look) => [keyOf(look), look])).values()];
@@ -66,7 +69,7 @@ export class SubjectFinder {
     const sightings = new Map<string, Sighting[]>();
     for (const look of looks) {
       const sighting = this.#known.get(keyOf(look));
-      if (sighting) sightings.set(look.item, [...(sightings.get(look.item) ?? []), sighting]);
+      sightings.set(look.item, [...(sightings.get(look.item) ?? []), ...(sighting ? [sighting] : [])]);
     }
     return sightings;
   }
@@ -88,22 +91,28 @@ export class SubjectFinder {
 
 const keyOf = ({ footage, second, subject }: Look) => `${footage.assetId}/${second}/${subject}`;
 
-function sightingOf(box: { left: number; top: number; right: number; bottom: number }, { footage, second }: Look): Sighting | null {
+/** Pixels of the small picture as parts of the whole one. */
+export function sightingOf(found: Omit<Found, 'picture' | 'visible'>, { footage, second }: Pick<Look, 'footage' | 'second'>): Sighting | null {
   const { width, height } = sizeWithin(footage.media, BOX);
-  const [left, right] = [clamp(box.left / width, 0, 1), clamp(box.right / width, 0, 1)];
-  const [top, bottom] = [clamp(box.top / height, 0, 1), clamp(box.bottom / height, 0, 1)];
+  const [across, down] = [(value: number) => clamp(value / width, 0, 1), (value: number) => clamp(value / height, 0, 1)];
+  const [left, right, top, bottom] = [across(found.left), across(found.right), down(found.top), down(found.bottom)];
   if (right - left < 0.005 || bottom - top < 0.005) return null;
-  return { second, x: (left + right) / 2, y: (top + bottom) / 2, width: right - left, height: bottom - top };
+  return {
+    ...{ second, x: (left + right) / 2, y: (top + bottom) / 2, width: right - left, height: bottom - top },
+    main: { x: clamp(across(found.x), left, right), y: clamp(down(found.y), top, bottom) },
+  };
 }
 
 /** The pictures that show where to crop. */
-export function looksFor(plan: Plan, { shots }: Pick<Compiled, 'shots'>, footage: ReadonlyMap<string, Footage>): Look[] {
+export function looksFor(plan: Plan, { shots, overlays }: Pick<Compiled, 'shots' | 'overlays'>, footage: ReadonlyMap<string, Footage>): Look[] {
   const canvas = ASPECT_RATIOS[plan.format.aspect];
-  const played = shots.map(({ shot, pieces }): [PictureItem, Span] => [shot, [pieces[0]!.from, pieces.at(-1)!.to]]);
-  const above = (plan.overlays ?? []).map((overlay): [PictureItem, Span] => [overlay, [overlay.in ?? 0, overlay.out ?? 0]]);
-  return [...played, ...above].flatMap(([item, span]): Look[] => {
+  const pictures: Array<[PictureItem, Span]> = [
+    ...shots.map(({ shot, pieces }): [PictureItem, Span] => [shot, [pieces[0]!.from, pieces.at(-1)!.to]]),
+    ...overlays.map(({ overlay, from, to }): [PictureItem, Span] => [overlay, [from, to]]),
+  ];
+  return pictures.flatMap(([item, span]): Look[] => {
     const source = footage.get(item.source);
-    if (!source?.file || item.offset || item.path) return [];
+    if (!source?.file || item.focus || item.path) return [];
     const area = { width: canvas.width * (item.box?.width ?? 1), height: canvas.height * (item.box?.height ?? 1) };
     if (!isCropped(item, source.media, area)) return [];
     const subject = item.subject?.trim() || subjectAt(source, span) || 'whatever the picture is about';
@@ -119,21 +128,52 @@ function subjectAt({ observation, kind }: Footage, [from, to]: Span): string | u
   return moments.toSorted((a, b) => shared(b) - shared(a))[0]?.subject;
 }
 
+/** Movement, in parts of the picture, after which the subject may be somewhere else. */
+const TRAVEL = 0.15;
+/** Seconds after which it is worth another look although nothing moved. */
+const PATIENCE = 2;
+const APART = 0.25;
+/** The ends of a shot are looked at when nothing closer than this was. */
+const NEAR = 0.4;
+
 /**
- * Seconds at which to look, denser where there is movement. They lie on a fixed
- * grid, so a shot that is trimmed later does not need new pictures.
+ * Seconds at which to look, closer together where the picture moves. Most of
+ * them only depend on the source, so a shot that is trimmed later does not need
+ * new pictures.
  */
-export function secondsToLook({ kind, analysis }: Pick<Footage, 'kind' | 'analysis'>, [from, to]: Span): number[] {
+export function secondsToLook({ kind, media, analysis }: Pick<Footage, 'kind' | 'media' | 'analysis'>, [from, to]: Span): number[] {
   if (kind === 'image') return [0];
-  const facts = analysis?.picture ? pictureFacts(analysis.picture, from, to) : null;
-  const movement = facts ? facts.action + Math.hypot(facts.panX, facts.panY) : 4;
-  let step = movement < 2 ? 2 : movement < 6 ? 1 : 0.5;
-  const inside = () => {
-    const first = Math.ceil((from + 0.05) / step);
-    const count = Math.floor((to - 0.05) / step) - first + 1;
-    return Array.from({ length: Math.max(0, count) }, (_, index) => (first + index) * step);
-  };
-  while (inside().length > MOST_PER_ITEM) step *= 2;
-  const seconds = inside();
-  return seconds.length > 0 ? seconds : [Math.round(((from + to) / 2) * 10) / 10];
+  const all = restlessSeconds(analysis?.picture ?? null, media.duration);
+  const inside = (every: number) => all.filter((second, index) => index % every === 0 && second > from + 0.05 && second < to - 0.05);
+  let every = 1;
+  while (inside(every).length > MOST_PER_ITEM - 2) every += 1;
+  const seconds = inside(every);
+  const look = (second: number) => seconds.push(Math.round(second * 10) / 10);
+  const isFar = (second: number) => seconds.every((other) => Math.abs(other - second) > NEAR);
+
+  // Every view of a source that is edited already.
+  const cuts = (analysis?.picture?.cuts ?? []).filter((cut) => cut > from + 0.1 && cut < to - 0.1);
+  for (const [index, cut] of cuts.slice(0, MOST_PER_ITEM).entries()) {
+    const next = cuts[index + 1] ?? to;
+    if (!seconds.some((second) => second > cut + 0.05 && second < next - 0.05)) look((cut + next) / 2);
+  }
+  if (to - from < NEAR * 2) return seconds.length > 0 ? seconds.toSorted((a, b) => a - b) : [Math.round(((from + to) / 2) * 10) / 10];
+  if (isFar(from)) look(from + 0.1);
+  if (isFar(to)) look(to - 0.1);
+  return seconds.toSorted((a, b) => a - b);
+}
+
+function restlessSeconds(picture: PictureMeasures | null, duration: number): number[] {
+  if (!picture) return Array.from({ length: Math.floor(duration) }, (_, second) => second + 0.5);
+  const { step, panX, panY, zoom, action } = picture;
+  const seconds: number[] = [];
+  let [last, travelled] = [0, 0];
+  for (const [index, across] of panX.entries()) {
+    travelled += (Math.hypot(across, panY[index]!) / 100 + Math.abs(zoom[index]!) / 200 + action[index]! * 0.06) * step;
+    const second = (index + 1) * step;
+    if (second - last < APART || (travelled < TRAVEL && second - last < PATIENCE)) continue;
+    seconds.push(second);
+    [last, travelled] = [second, 0];
+  }
+  return seconds;
 }

@@ -68,22 +68,34 @@ export interface SheetFormat {
   rows: number;
 }
 
-/** Small pictures to tell what happens, and large ones to judge details. */
+/**
+ * Small pictures of footage to tell what happens, pictures of the film in which
+ * titles and crops can be seen, and large ones to judge details.
+ */
 const FORMATS = {
   small: {
     wide: { cell: { width: 426, height: 240 }, columns: 3, rows: 3 },
+    square: { cell: { width: 300, height: 375 }, columns: 4, rows: 2 },
     tall: { cell: { width: 240, height: 426 }, columns: 5, rows: 2 },
+  },
+  story: {
+    wide: { cell: { width: 426, height: 240 }, columns: 3, rows: 3 },
+    square: { cell: { width: 320, height: 400 }, columns: 4, rows: 2 },
+    tall: { cell: { width: 288, height: 512 }, columns: 4, rows: 2 },
   },
   large: {
     wide: { cell: { width: 640, height: 360 }, columns: 2, rows: 3 },
+    square: { cell: { width: 560, height: 700 }, columns: 2, rows: 2 },
     tall: { cell: { width: 400, height: 712 }, columns: 3, rows: 1 },
   },
-} satisfies Record<string, Record<'wide' | 'tall', SheetFormat>>;
+} satisfies Record<string, Record<'wide' | 'square' | 'tall', SheetFormat>>;
 
 export type SheetSize = keyof typeof FORMATS;
 
-export const formatFor = (size: SheetSize, shape: { width: number; height: number }): SheetFormat =>
-  FORMATS[size][shape.width >= shape.height ? 'wide' : 'tall'];
+export function formatFor(size: SheetSize, { width, height }: { width: number; height: number }): SheetFormat {
+  const ratio = width / height;
+  return FORMATS[size][ratio > 1.2 ? 'wide' : ratio > 0.7 ? 'square' : 'tall'];
+}
 
 /** Puts frames on as few sheets as possible. Upright and wide pictures never share one. */
 export async function sheetsOf(wanted: readonly WantedFrame[], size: SheetSize, options: FrameOptions): Promise<Sheet[]> {

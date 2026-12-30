@@ -5,6 +5,7 @@ import { clipEnd, documentDuration, documentSchema, type AudioClip, type TextCli
 import { compilePlan, PlanProblems, type Compiled } from '../../src/director/compile.ts';
 import { planSchema, withoutNulls, type Plan } from '../../src/director/plan.ts';
 import { filmReport } from '../../src/director/report.ts';
+import { soundtrack } from '../../src/director/review.ts';
 import type { SourceMap } from '../../src/director/source.ts';
 import { snapIn, snapOut, tighten } from '../../src/director/speech-cuts.ts';
 import { line, mapOf, music, photo, planOf, video } from '../support/director.ts';
@@ -253,7 +254,111 @@ describe('music and sounds', () => {
     const [voice, song] = audioOf(compile(plan, mapOf(V1, V2, music('S1'))));
     expect(song).toMatchObject({ duck: 0.3, duration: 250, fadeOut: 38 });
     expect(song!.volume).toBeCloseTo(10 ** (-8 / 20), 1);
-    expect(voice).toMatchObject({ start: 100, duration: 75, duck: 1, fadeOut: 0, sourceStart: 50 });
+    // What is cut off in the middle ends softly.
+    expect(voice).toMatchObject({ start: 100, duration: 75, duck: 1, fadeOut: 2, sourceStart: 50 });
+  });
+});
+
+describe('what is tied to the end of a shot', () => {
+  const three = [
+    { source: 'V1', out: 2 },
+    { source: 'V1', in: 5, out: 8 },
+    { source: 'V2', out: 4 },
+  ];
+
+  it('stays exactly that long, whatever happens to the shots', () => {
+    const plan = planOf(three, {
+      titles: [{ id: 't1', text: 'Kalır', start: { shot: 's1', second: 1 }, until: { shot: 's2' } }],
+      overlays: [{ id: 'o1', source: 'V2', in: 1, start: { shot: 's2' }, until: { shot: 's2' }, why: '', box: { x: 0, y: 0.5, width: 1, height: 0.5 } }],
+      sounds: [{ id: 'x1', source: 'V2', in: 1, start: { shot: 's1' }, until: { shot: 's2', second: 6 } }],
+    });
+    const lengthOf = (compiled: Compiled, id: string) => {
+      const clip = compiled.document.tracks.flatMap((track) => track.clips).find((one) => compiled.items[one.id] === id)!;
+      return [clip.start, clipEnd(clip)];
+    };
+    const compiled = compile(plan);
+    expect([lengthOf(compiled, 't1'), lengthOf(compiled, 'o1'), lengthOf(compiled, 'x1')]).toEqual([[25, 125], [50, 125], [0, 75]]);
+    expect(compiled.overlays).toMatchObject([{ from: 1, to: 4, start: 50, end: 125 }]);
+    const longer = compile({ ...plan, shots: plan.shots.map((shot) => (shot.id === 's2' ? { ...shot, out: 9 } : shot)) });
+    expect([lengthOf(longer, 't1'), lengthOf(longer, 'o1'), lengthOf(longer, 'x1')]).toEqual([[25, 150], [50, 150], [0, 75]]);
+  });
+
+  it('needs footage that is long enough, and only one kind of end', () => {
+    const overlay = { id: 'o1', source: 'V2', in: 18.5, start: { shot: 's2' }, until: { shot: 's2' }, why: '' };
+    expect(problemsOf(planOf(three, { overlays: [overlay] })).join()).toMatch(/o1: needs 3\.00 s of V2 from 18\.50 on to stay until then, but it ends at 20\.00/);
+    expect(problemsOf(planOf(three, { overlays: [{ ...overlay, in: 1, out: 3 }] })).join()).toMatch(/o1: give either out or until/);
+    const title = { id: 't1', text: 'Yazı', start: { shot: 's2' } };
+    expect(problemsOf(planOf(three, { titles: [title] })).join()).toMatch(/t1: give either seconds or until/);
+    expect(problemsOf(planOf(three, { titles: [{ ...title, until: { shot: 's1' } }] })).join()).toMatch(/t1: ends before it starts/);
+    expect(problemsOf(planOf(three, { titles: [{ ...title, until: { shot: 's7' } }] })).join()).toMatch(/t1: there is no shot "s7" to end with/);
+    const sound = { id: 'x1', source: 'V2', start: { shot: 's2' }, until: { shot: 's1' } };
+    expect(problemsOf(planOf(three, { sounds: [sound] })).join()).toMatch(/x1: ends before it starts/);
+  });
+
+  it('lets titles go softly, except where they change in place or the film ends', () => {
+    const titles = [
+      { id: 't1', text: '1 – 0', start: { shot: 's1' }, until: { shot: 's1' }, animation: 'none' as const },
+      { id: 't2', text: 'Ortada', start: { shot: 's2' }, seconds: 2 },
+      { id: 't3', text: 'Son', start: { shot: 's3' }, until: { shot: 's3' } },
+    ];
+    const plan = planOf(three, { titles });
+    const fadesOf = (compiled: Compiled) =>
+      Object.fromEntries(compiled.document.tracks.flatMap((track) => track.clips).flatMap((clip) => (clip.kind === 'text' ? [[compiled.items[clip.id], clip.fadeOut]] : [])));
+    expect(fadesOf(compile(plan))).toEqual({ t1: 0, t2: 8, t3: 0 });
+    // Together with the last picture.
+    const fading = { ...plan, shots: plan.shots.map((shot) => (shot.id === 's3' ? { ...shot, fadeOut: 1 } : shot)) };
+    expect(fadesOf(compile(fading))).toMatchObject({ t3: 25 });
+  });
+});
+
+describe('sound effects', () => {
+  it('hit on the moment they belong to', () => {
+    const plan = planOf([{ source: 'V1', out: 3 }, { source: 'V1', in: 6, out: 9 }], {
+      sounds: [
+        { id: 'up', source: 'riser', start: { shot: 's2' } },
+        { id: 'late', source: 'riser', start: { shot: 's1', second: 1 } },
+        { id: 'hit', source: 'impact', start: { shot: 's2' } },
+      ],
+    });
+    const compiled = compile(plan);
+    const at = (id: string) => audioOf(compiled).find((clip) => compiled.items[clip.id] === id)!;
+    const { hit } = compiled.sources.get('riser')!;
+    expect(at('up').start).toBe(75 - Math.round(hit! * 25));
+    // There is not enough film before it, so its beginning is skipped.
+    expect(at('late').start).toBe(0);
+    expect(Math.abs(at('late').sourceStart - (hit! - 1) * 25)).toBeLessThanOrEqual(1);
+    expect(at('hit')).toMatchObject({ start: 75, volume: 1 });
+    expect(compiled.sources.get('riser')!.assetId).toBe(at('up').assetId);
+  });
+
+  it('are known by name only', () => {
+    expect(problemsOf(planOf([{ source: 'V1', out: 3 }], { sounds: [{ id: 'x', source: 'explosion' }] })).join()).toMatch(/x: there is no source "explosion"/);
+    expect(problemsOf(planOf([{ source: 'whoosh', out: 1 }])).join()).toMatch(/s1: whoosh has no picture/);
+  });
+});
+
+describe('sound of pictures at another speed', () => {
+  const plain = [{ source: 'V1', in: 2, out: 4, speed: 0.5 }, { source: 'V1', in: 6, out: 9 }];
+
+  it('plays at its own pace, around the middle of the moment', () => {
+    const compiled = compile(planOf(plain));
+    const [slow, normal] = mainOf(compiled);
+    expect([slow!.muted, normal!.muted]).toEqual([true, false]);
+    // Four seconds on the timeline, around second 3 of the source.
+    expect(audioOf(compiled)).toMatchObject([{ start: 0, duration: 100, sourceStart: 25, speed: 1, muted: false }]);
+  });
+
+  it('stays with the picture where somebody speaks, or where the plan says so', () => {
+    const talk = video('V1', { lines: [line(2.2, 'bir iki üç dört')] });
+    expect(audioOf(compile(planOf(plain), mapOf(talk)))).toEqual([]);
+    expect(audioOf(compile(planOf([{ ...plain[0]!, naturalSound: false }])))).toEqual([]);
+    expect(audioOf(compile(planOf([{ ...plain[1]!, speed: 0.9, naturalSound: true }])))).toHaveLength(1);
+  });
+
+  it('never needs more sound than there is', () => {
+    const short = video('V1', { duration: 1.5 });
+    const [clip] = audioOf(compile(planOf([{ source: 'V1', out: 1.5, speed: 0.25 }]), mapOf(short)));
+    expect(clip!.sourceStart + clip!.duration).toBeLessThanOrEqual(37);
   });
 });
 
@@ -302,7 +407,7 @@ describe('the report', () => {
       { titles: [{ id: 't1', text: 'Bu yazıyı bu kadar kısa sürede kimse okuyamaz', start: { shot: 's1' }, seconds: 1 }] },
     );
     const sources = mapOf(V1, talk);
-    const report = filmReport(plan, compile(plan, sources), { sources, wanted: 30 });
+    const report = filmReport(plan, compile(plan, sources), { wanted: 30 }).text;
     expect(report).toMatch(/^The film is 20\.9 s long, asked for: 30 s\. 5 shots/);
     expect(report).toMatch(/s1: 0–3 \| V3 0\.00–3\.00 \| light 110, sharp 60, steady/);
     expect(report).toMatch(/says: "merhaba dünya nasılsın"/);
@@ -318,12 +423,33 @@ describe('the report', () => {
 
 describe('any plan', () => {
   const sources = mapOf(
-    video('V1', { lines: [line(2, 'bir iki üç'), line(9, 'dört beş')] }),
+    video('V1', { lines: [line(2, 'bir iki üç'), line(9, 'dört beş')], cuts: [1.5, 3.21] }),
     video('V2', { width: 720, height: 1280, duration: 7, hasAudio: false }),
     photo('P1'),
     music('S1'),
   );
   const optional = <T,>(value: fc.Arbitrary<T>) => fc.option(value, { nil: undefined });
+  const unit = fc.double({ min: 0, max: 1, noNaN: true });
+  const point = fc.record({ x: unit, y: unit });
+  const moment = fc.double({ min: 0, max: 7, noNaN: true });
+  const sighting = fc.record({ second: moment, x: unit, y: unit, width: unit, height: unit, main: point });
+  /** Mostly things that exist, so most plans are possible. */
+  const rarely = <T,>(value: T) => fc.oneof({ weight: 8, arbitrary: fc.constant(undefined) }, { weight: 1, arbitrary: fc.constant(value) });
+  const anchor = fc.record({ shot: fc.constantFrom('s1', 's1', 's1', 's2'), second: rarely(0.5) });
+  const ending = fc.record({ shot: fc.constantFrom('s2', 's2', 's2', 's1'), second: rarely(3) });
+  const overlay = fc
+    .record({
+      source: fc.constantFrom('V1', 'V2', 'P1'),
+      in: optional(fc.constantFrom(0, 1.3)),
+      out: optional(fc.constantFrom(2, 5)),
+      until: optional(ending),
+      start: anchor,
+      fadeIn: optional(fc.constantFrom(0.2, 4)),
+      box: optional(fc.constant({ x: 0, y: 0.5, width: 1, height: 0.5 })),
+      speed: optional(fc.constantFrom(0.5, 2)),
+    })
+    .map(({ out, until, ...rest }) => ({ ...rest, ...(until ? { until } : { out: out ?? 3 }) }));
+  const sound = fc.record({ source: fc.constantFrom('V1', 'whoosh', 'riser', 'ding'), start: optional(anchor), until: optional(ending), in: rarely(0.2) });
   const shot = fc
     .record({
       source: fc.oneof({ weight: 30, arbitrary: fc.constantFrom('V1', 'V2', 'P1', 'blank') }, { weight: 1, arbitrary: fc.constant('V9') }),
@@ -341,6 +467,10 @@ describe('any plan', () => {
       fit: optional(fc.constantFrom('fill', 'whole', 'blur')),
       zoom: optional(fc.constantFrom(1, 1.4)),
       move: optional(fc.record({ kind: fc.constantFrom('in', 'out', 'left', 'right', 'up', 'down') })),
+      focus: optional(point),
+      path: optional(fc.array(fc.record({ second: moment, x: unit, y: unit, zoom: optional(fc.constantFrom(1, 2)) }), { minLength: 1, maxLength: 4 })),
+      naturalSound: optional(fc.boolean()),
+      box: optional(fc.constant({ x: 0, y: 0, width: 1, height: 0.5 })),
     })
     .map(({ length, beats, tighten: longest, ...rest }) => ({
       ...rest,
@@ -354,30 +484,40 @@ describe('any plan', () => {
 
   it('becomes a valid document or a list of problems', () => {
     let documents = 0;
+    const parts = fc.record({
+      shots: fc.array(shot, { minLength: 2, maxLength: 6 }),
+      titles: fc.array(title, { maxLength: 3 }),
+      overlays: fc.array(overlay, { maxLength: 2 }),
+      sounds: fc.array(sound, { maxLength: 2 }),
+      hasMusic: fc.oneof({ weight: 4, arbitrary: fc.constant(true) }, { weight: 1, arbitrary: fc.constant(false) }),
+      seen: fc.array(sighting, { maxLength: 6 }),
+    });
     fc.assert(
-      fc.property(fc.array(shot, { minLength: 1, maxLength: 6 }), fc.array(title, { maxLength: 3 }), fc.boolean(), (shots, titles, hasMusic) => {
+      fc.property(parts, ({ shots, titles, overlays, sounds, hasMusic, seen }) => {
+        const named = <T extends object>(letter: string, items: T[]) => items.map((one, index) => ({ id: `${letter}${index}`, ...one }));
         const plan = planSchema.parse(
           withoutNulls({
-            ...planOf(shots as Array<{ source: string }>),
-            titles: titles.map((one, index) => ({ id: `t${index}`, ...one })),
+            ...planOf(shots as Array<{ source: string }>, { format: { aspect: '9:16', fps: 25 } }),
+            ...{ titles: named('t', titles), overlays: named('o', overlays).map((one) => ({ ...one, why: '' })), sounds: named('x', sounds) },
             music: hasMusic ? [{ id: 'song', source: 'S1' }] : [],
             captions: {},
           }),
         );
         try {
-          const compiled = compilePlan(plan, { sources });
+          const compiled = compilePlan(plan, { sources, sightings: new Map([['s1', seen], ['s2', seen], ['o0', seen], ['s3', []]]) });
           documents += 1;
           documentSchema.parse(compiled.document);
           const main = mainOf(compiled);
           for (const [index, clip] of main.entries()) expect(clip.start).toBe(index === 0 ? 0 : clipEnd(main[index - 1]!));
           expect(documentDuration(compiled.document)).toBe(clipEnd(main.at(-1)!));
-          filmReport(plan, compiled, { sources });
+          filmReport(plan, compiled);
+          soundtrack(compiled);
         } catch (error) {
           if (!(error instanceof PlanProblems)) throw error;
         }
       }),
-      { numRuns: 400 },
+      { numRuns: 1500 },
     );
-    expect(documents).toBeGreaterThan(100);
+    expect(documents).toBeGreaterThan(400);
   });
 });

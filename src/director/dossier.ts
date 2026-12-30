@@ -1,5 +1,6 @@
+import { MIN_SPEED } from '../core/document.ts';
 import { STEADY } from './beats.ts';
-import { describeLines, describePicture, describeSounds, eventsIn, pictureFacts } from './facts.ts';
+import { describeLines, describePicture, describeSounds, eventsIn, hearingNote, loudMoments, pictureFacts } from './facts.ts';
 import type { Footage } from './footage.ts';
 import type { WantedFrame } from './frames.ts';
 import { isMusic } from './levels.ts';
@@ -7,33 +8,46 @@ import type { Moment } from './observe.ts';
 
 /** Everything that is known about the footage, written down for the director. */
 
+/** With more moments than this, dull ones are only mentioned. */
+const MANY = 150;
+/** Fewer pictures per second than this do not look like movement. */
+const FLUENT = 24;
+
 const s = (second: number) => second.toFixed(1);
 
 export function describeFootage(footage: readonly Footage[]): string {
-  return footage.map((item) => [heading(item), ...(item.kind === 'audio' ? soundFile(item) : pictures(item))].join('\n')).join('\n\n');
+  const isShort = footage.reduce((sum, { observation }) => sum + (observation?.moments.length ?? 0), 0) > MANY;
+  return footage.map((item) => [heading(item), ...(item.kind === 'audio' ? soundFile(item) : pictures(item, isShort))].join('\n')).join('\n\n');
 }
 
 function heading({ label, name, kind, media, recordedAt }: Footage): string {
   const facts = [
     kind === 'image' ? 'photo' : kind === 'video' ? `video, ${s(media.duration)} s` : `sound, ${s(media.duration)} s`,
     ...(kind === 'audio' ? [] : [`${media.width}×${media.height}`]),
-    ...(kind === 'video' ? [`${Math.round(media.fps)} pictures per second`, media.hasAudio ? 'with sound' : 'without sound'] : []),
+    ...(kind === 'video' ? [slowness(media.fps)] : []),
     ...(recordedAt ? [`recorded ${recordedAt.replace('T', ' ')}`] : []),
   ];
   return `## ${label} "${name}": ${facts.join(', ')}`;
 }
 
-function pictures(item: Footage): string[] {
+/** How slow footage can be played before it stutters. */
+function slowness(fps: number): string {
+  const slowest = Math.max(MIN_SPEED, Math.ceil((FLUENT / fps) * 20) / 20);
+  return `${Math.round(fps)} pictures per second, ${slowest > 0.85 ? 'so no slow motion' : `slow motion down to speed ${slowest}`}`;
+}
+
+function pictures(item: Footage, isShort: boolean): string[] {
   const { kind, media, observation } = item;
   const moments = observation?.moments ?? [];
   const lines = describeLines(item, 0, media.duration);
   return [
     ...(observation?.summary ? [observation.summary] : []),
     ...(observation && observation.cast.length > 0 ? [`In it: ${observation.cast.join('; ')}`] : []),
+    ...(kind === 'video' ? hearingNote(item) : []),
     ...(moments.length > 0
       ? kind === 'image'
-        ? [`- ${grades(moments[0]!)} ${describeMoment(moments[0]!)}`]
-        : ['Moments:', ...moments.map((moment) => momentLine(item, moment))]
+        ? [`- ${grades(moments[0]!)} ${describeMoment(item, moments[0]!)}`]
+        : ['Moments:', ...moments.map((moment) => (isShort && moment.interest <= 2 ? dullLine(moment) : momentLine(item, moment)))]
       : ['Nobody watched this one, so look at it before you use it.']),
     ...(lines.length > 0 ? ['Transcript:', ...lines] : []),
   ];
@@ -41,25 +55,36 @@ function pictures(item: Footage): string[] {
 
 const grades = ({ quality, interest }: Moment) => `quality ${quality}, interest ${interest};`;
 
+const dullLine = (moment: Moment) => `- ${s(moment.start)}–${s(moment.end)}; ${grades(moment)} ${moment.shot}; ${moment.what.split(/(?<=\.) /)[0]}`;
+
 function momentLine(item: Footage, moment: Moment): string {
-  const { start, end, best, peak } = moment;
-  const picture = item.analysis?.picture;
+  const { start, end, best, peak, events } = moment;
+  const { analysis, listening } = item;
   const heard = eventsIn(item, start, end)
-    .filter(({ name }) => (item.listening?.lines.length ?? 0) === 0 || !/speech|conversation|narration/i.test(name))
+    .filter(({ name }) => (listening?.lines.length ?? 0) === 0 || !/speech|conversation|narration/i.test(name))
     .slice(0, 3)
     .map(({ name, certainty }) => `${name} ${Math.round(certainty * 100)}%`);
-  const loud = (item.analysis?.sound?.peaks ?? []).filter(({ at }) => at >= start && at < end).slice(0, 3);
+  const loud = analysis?.sound ? loudMoments(analysis.sound, start, end).slice(0, 3).toSorted((a, b) => a - b) : [];
   const facts = [
-    ...(picture ? [describePicture(pictureFacts(picture, start, end))] : []),
+    ...(analysis?.picture ? [describePicture(pictureFacts(analysis.picture, start, end))] : []),
     ...(heard.length > 0 ? [`heard: ${heard.join(', ')}`] : []),
-    ...(loud.length > 0 ? [`suddenly loud at ${loud.map(({ at }) => at.toFixed(1)).toSorted((a, b) => Number(a) - Number(b)).join(', ')}`] : []),
+    ...(loud.length > 0 ? [`loudest at ${loud.map(s).join(', ')}`] : []),
   ];
   const when = `${s(start)}–${s(end)}, best ${s(best.start)}–${s(best.end)}${peak === null ? '' : `, peak ${s(peak)}`};`;
-  return `- ${when} ${grades(moment)} ${describeMoment(moment)}${facts.length > 0 ? ` [${facts.join('; ')}]` : ''}`;
+  const happens = events.length > 0 ? ` At ${events.map(({ second, what }) => `${s(second)} ${what.replace(/\.$/, '')}`).join(', ')}.` : '';
+  return `- ${when} ${grades(moment)} ${describeMoment(item, moment)}${happens}${facts.length > 0 ? ` [${facts.join('; ')}]` : ''}`;
 }
 
-const describeMoment = ({ what, shot, subject, feeling, problems }: Moment) =>
-  [`${shot};`, what, `Subject: ${subject}.`, `Feels ${feeling}.`, ...(problems ? [`Problems: ${problems}.`] : [])].join(' ').replaceAll('..', '.');
+function describeMoment({ media }: Footage, { what, shot, subject, upright, problems }: Moment): string {
+  const parts = [
+    `${shot};`,
+    what,
+    `Subject: ${subject}.`,
+    ...(media.width > media.height ? [`Upright crop ${upright}.`] : []),
+    ...(problems ? [`Problems: ${problems}.`] : []),
+  ];
+  return parts.join(' ').replaceAll('..', '.');
+}
 
 function soundFile(item: Footage): string[] {
   const { analysis, listening, media } = item;
@@ -79,6 +104,7 @@ function soundFile(item: Footage): string[] {
   const sounds = listening ? describeSounds(item, 0, media.duration).slice(0, 40) : [];
   return [
     ...known,
+    ...hearingNote(item),
     ...(sounds.length > 0 ? [`Can be heard: ${sounds.join('; ')}`] : []),
     ...(lines.length > 0 ? ['Transcript:', ...lines] : []),
   ];

@@ -26,7 +26,8 @@ export type SoundRole = 'speech' | 'music' | 'surroundings';
 /** Gain that brings a part of a source to the usual level. */
 export function levelGain(source: Source, range: Span): number {
   const sound = source.analysis?.sound;
-  if (!sound) return 1;
+  // Sound effects are made at the level they need.
+  if (!sound || source.hit !== undefined) return 1;
   const role = roleOf(source, range);
   // One gain for all speech of a source, so a voice does not change from shot to shot.
   const spans = role === 'speech' ? spokenIn(source, [0, source.media.duration]) : role === 'music' ? null : [range];

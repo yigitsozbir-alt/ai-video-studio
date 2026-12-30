@@ -4,7 +4,7 @@ import { clamp } from '../core/time.ts';
 import { writeJson } from '../server/files.ts';
 import { mapLimited } from '../server/parallel.ts';
 import type { Claude, Content } from './claude.ts';
-import { describeLines, describeSounds, pictureTimeline } from './facts.ts';
+import { describeLines, describeSounds, hearingNote, pictureTimeline } from './facts.ts';
 import type { Footage } from './footage.ts';
 import { encode } from './sheet.ts';
 import { readFrame, sheetsOf, type FrameOptions, type WantedFrame } from './frames.ts';
@@ -13,16 +13,25 @@ import { chooseSeconds } from './sampling.ts';
 
 /** Watches the footage once and keeps notes about it, so later edits do not have to watch it again. */
 
-export const OBSERVATION_VERSION = 1;
+export const OBSERVATION_VERSION = 2;
 
 const SHOTS = ['wide', 'medium', 'close', 'detail', 'aerial', 'screen'] as const;
+const CROPS = ['easy', 'tight', 'impossible'] as const;
 
 const grade = z.number().int().min(1).max(5);
 const momentFields = {
   what: z.string(),
-  shot: z.enum(SHOTS).describe('How much can be seen. medium shows a person from the waist up, detail is a part of a thing. screen is a recording of a display.'),
+  shot: z
+    .enum(SHOTS)
+    .describe(
+      'How large the subject is. wide: less than a third of the height of the picture, so the place counts as much. medium: up to two thirds, or a person from the waist up. close: it fills the picture. detail: only a part of it fills the picture. aerial: from the air. screen: a recording of a display.',
+    ),
   subject: z.string(),
-  feeling: z.string().describe('The mood, in one to four words.'),
+  upright: z
+    .enum(CROPS)
+    .describe(
+      'Whether it still works in an upright crop that shows a third of the width of a wide picture. easy: everything that matters fits. tight: parts of the subject are cut off, but it can be understood. impossible: it needs the whole width.',
+    ),
   quality: grade,
   interest: grade,
   problems: z.string(),
@@ -37,6 +46,7 @@ const watchedSchema = z.object({
         start: z.number().describe('Second in the video.'),
         end: z.number(),
         ...momentFields,
+        events: z.array(z.object({ second: z.number(), what: z.string().describe('In two to eight words.') })),
         best: z.object({ start: z.number(), end: z.number() }),
         peak: z.number().nullable(),
       }),
@@ -54,7 +64,10 @@ export interface Moment {
   what: string;
   shot: (typeof SHOTS)[number];
   subject: string;
-  feeling: string;
+  /** How well it can be cropped to an upright picture. */
+  upright: (typeof CROPS)[number];
+  /** What happens at an exact second. */
+  events: Array<{ second: number; what: string }>;
   quality: number;
   interest: number;
   problems: string;
@@ -167,7 +180,8 @@ async function watchPart({ video, from, to, seconds, number, count }: Part, opti
     ...(analysis?.picture ? ['', 'Measured (seconds, then the camera and the picture):', ...pictureTimeline(analysis.picture, from, to)] : []),
     ...cutsNote(video, from, to),
     '',
-    media.hasAudio ? `Can be heard: ${sounds.join('; ') || 'nothing that was recognised'}` : 'It has no sound.',
+    ...(media.hasAudio ? [`Can be heard: ${sounds.join('; ') || 'nothing that was recognised'}`] : []),
+    ...hearingNote(video),
     ...(lines.length > 0 ? ['Is said:', ...lines] : []),
   ];
   return claude.ask({
@@ -202,6 +216,10 @@ export function joinNotes(parts: Array<{ part: Pick<Part, 'from' | 'to'>; notes:
           ...{ start: tidy(start), end: tidy(end) },
           best: isUseful ? { start: tidy(best.start), end: tidy(best.end) } : { start: tidy(start), end: tidy(end) },
           peak: moment.peak === null ? null : tidy(clamp(moment.peak, start, end)),
+          events: moment.events
+            .filter(({ second }) => second >= start - 0.1 && second <= end + 0.1)
+            .map(({ second, what }) => ({ second: tidy(clamp(second, start, end)), what }))
+            .toSorted((a, b) => a.second - b.second),
         };
       })
       .filter(({ start, end }) => end - start >= 0.1)
@@ -225,15 +243,14 @@ async function lookAtPhotos(photos: Footage[], options: WatchOptions): Promise<O
   }
   const { photos: found } = await options.claude.ask({ system: photoPrompt(options.language), content, schema: photosSchema, effort: 'medium' });
   return photos.map(({ label }, index) => {
-    const { summary, ...note } = found.find((one) => one.label === label) ?? found[index] ?? UNSEEN;
-    const { what, shot, subject, feeling, quality, interest, problems } = note;
-    const moment: Moment = { start: 0, end: 0, what, shot, subject, feeling, quality, interest, problems, best: { start: 0, end: 0 }, peak: null };
+    const { summary, label: _, ...note } = found.find((one) => one.label === label) ?? found[index] ?? UNSEEN;
+    const moment: Moment = { ...note, start: 0, end: 0, events: [], best: { start: 0, end: 0 }, peak: null };
     return { version: OBSERVATION_VERSION, summary, cast: [], moments: [moment] };
   });
 }
 
 /** For a photo that the answer left out. */
 const UNSEEN = {
-  ...{ summary: '', what: 'Nobody described this photo. Look at it before using it.', shot: 'medium' as const, subject: '', feeling: '' },
-  ...{ quality: 3, interest: 3, problems: '' },
+  ...{ label: '', summary: '', what: 'Nobody described this photo. Look at it before using it.', shot: 'medium' as const, subject: '' },
+  ...{ upright: 'tight' as const, quality: 3, interest: 3, problems: '' },
 };
