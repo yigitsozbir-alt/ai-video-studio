@@ -29,12 +29,6 @@ export type StudioProps = {
   silent: boolean;
 };
 
-/** Thickness of the bars that give the picture another shape: at the sides, and above and below. */
-export function letterboxBars(ratio: number | null, width: number, height: number): { across: number; down: number } {
-  if (ratio === null) return { across: 0, down: 0 };
-  return { across: Math.max(0, (width - height * ratio) / 2), down: Math.max(0, (height - width / ratio) / 2) };
-}
-
 /** Picture size with the given short side. Always even, as H.264 requires. */
 export function outputSize(
   aspect: ProjectDocument['settings']['aspect'],

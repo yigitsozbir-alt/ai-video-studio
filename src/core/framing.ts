@@ -33,11 +33,18 @@ export function panTo(
   source: Size,
   area: Size,
   scale: number,
+  fit: ClipLayout['fit'] = 'cover',
 ): { x: number; y: number } {
-  const size = fittedSize(source, area, 'cover');
-  const range = panRange(source, area, 'cover', scale);
+  const size = fittedSize(source, area, fit);
+  const range = panRange(source, area, fit, scale);
   return {
     x: clamp(target.x - 0.5 - ((point.x - 0.5) * size.width * scale) / area.width, -range.x, range.x),
     y: clamp(target.y - 0.5 - ((point.y - 0.5) * size.height * scale) / area.height, -range.y, range.y),
   };
+}
+
+/** Thickness of the bars that give the picture another shape: at the sides, and above and below. */
+export function letterboxBars(ratio: number | null, width: number, height: number): { across: number; down: number } {
+  if (ratio === null) return { across: 0, down: 0 };
+  return { across: Math.max(0, (width - height * ratio) / 2), down: Math.max(0, (height - width / ratio) / 2) };
 }

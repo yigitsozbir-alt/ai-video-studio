@@ -3,13 +3,14 @@ import { useLayoutEffect, useMemo, useState } from 'react';
 import { AbsoluteFill, getRemotionEnvironment, Sequence, useDelayRender, useVideoConfig } from 'remotion';
 import type { MediaInfo } from '../core/asset.ts';
 import type { Clip, Look, ProjectDocument, TextClip, Track } from '../core/document.ts';
+import { letterboxBars } from '../core/framing.ts';
 import { soundLevel, soundPieces, speechIntervals, type Interval, type SoundPiece } from '../core/sound.ts';
 import { handlesOf, sourceFrameAt } from '../core/source-time.ts';
 import { piecesOf, type Piece } from '../core/transition.ts';
 import { CaptionLayer } from './CaptionLayer.tsx';
 import { loadFonts, usedFonts } from './fonts.ts';
 import { PictureLayer, type PictureLayerProps } from './PictureLayer.tsx';
-import { letterboxBars, type StudioProps } from './props.ts';
+import type { StudioProps } from './props.ts';
 import { TextLayer } from './TextLayer.tsx';
 
 type Sources = StudioProps['sources'];

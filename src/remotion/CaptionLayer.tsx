@@ -2,9 +2,9 @@ import { useMemo, type CSSProperties } from 'react';
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from 'remotion';
 import { activeWord, captionCues, type Cue } from '../core/captions.ts';
 import type { CaptionStyle, ProjectDocument } from '../core/document.ts';
+import { letterboxBars } from '../core/framing.ts';
 import { fitText } from './fit-text.ts';
 import { toDisplay } from './fonts.ts';
-import { letterboxBars } from './props.ts';
 import { letterStyle } from './TextLayer.tsx';
 
 export function CaptionLayer({ document }: { document: ProjectDocument }) {
