@@ -1,0 +1,252 @@
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import sharp from 'sharp';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { nominalFrameRate, PeakCollector, prepareMedia } from '../../src/server/ingest.ts';
+import { ffmpegBundled, makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';
+
+let root: string;
+let remove: () => Promise<void>;
+beforeAll(async () => {
+  ({ directory: root, remove } = await temporaryDirectory('ingest'));
+});
+afterAll(() => remove());
+
+async function prepare(input: string) {
+  const directory = `${input}.out`;
+  await mkdir(directory);
+  const steps: number[] = [];
+  const prepared = await prepareMedia(input, directory, { onProgress: (fraction) => steps.push(fraction) });
+  return { prepared, steps, out: (name: string) => path.join(directory, name) };
+}
+
+const numbered = (id: number, count: number) => Array.from({ length: count }, (_, frame) => `${id}:${frame}`);
+
+describe('ordinary video', () => {
+  it('keeps every frame and the sound', async () => {
+    const input = await makeVideo(path.join(root, 'plain.mp4'), { id: 3, frames: 60, sound: tone(440) });
+    const { prepared, steps, out } = await prepare(input);
+    expect(prepared).toMatchObject({
+      media: { kind: 'video', duration: 2, hasAudio: true, width: 640, height: 360, fps: 30 },
+      picture: 'preview.mp4',
+      renderPicture: 'original',
+      strip: { count: 2, columns: 2, width: 160, height: 90 },
+    });
+    expect(await readFrames(out('preview.mp4'))).toEqual(numbered(3, 60));
+
+    const sound = await readSound(out('audio.m4a'));
+    expect(sound.data.length / sound.rate).toBeCloseTo(2, 1);
+    expect(toneLevel(sound, 440, 0.2, 1.8)).toBeCloseTo(0.5, 1);
+
+    const peaks = await readFile(out('peaks.bin'));
+    expect(peaks.length).toBeGreaterThanOrEqual(200);
+    expect(peaks.length).toBeLessThanOrEqual(206);
+    expect(peaks[100]).toBeGreaterThan(110);
+    expect(peaks[100]).toBeLessThan(145);
+
+    const strip = await sharp(out('strip.jpg')).metadata();
+    expect([strip.width, strip.height]).toEqual([320, 90]);
+    expect(steps.at(-1)).toBe(1);
+    expect(steps).toEqual(steps.toSorted((a, b) => a - b));
+  });
+
+  it('shrinks large pictures for the preview only', async () => {
+    const input = await makeVideo(path.join(root, 'large.mp4'), { id: 1, frames: 5, width: 1920, height: 1080 });
+    const { prepared, out } = await prepare(input);
+    expect(prepared.media).toMatchObject({ width: 1920, height: 1080, hasAudio: false });
+    expect(prepared.hasAudioFile).toBe(false);
+    expect((await sharp(await firstFrame(out('preview.mp4'))).metadata()).height).toBe(720);
+  });
+});
+
+async function firstFrame(file: string): Promise<Buffer> {
+  return ffmpegBundled(['-i', file, '-frames:v', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1']);
+}
+
+describe('difficult sources', () => {
+  it('turns a rotated phone video upright', async () => {
+    const flat = await makeVideo(path.join(root, 'flat.mp4'), { id: 2, frames: 10 });
+    const input = path.join(root, 'rotated.mp4');
+    await ffmpegBundled(['-display_rotation', '90', '-i', flat, '-c', 'copy', input]);
+    const { prepared, out } = await prepare(input);
+    expect(prepared.media).toMatchObject({ width: 360, height: 640 });
+    // Turned a quarter anticlockwise, so turning it back makes it readable.
+    expect(await readFrames(out('preview.mp4'), { rotate: 90 })).toEqual(numbered(2, 10));
+  });
+
+  it('gives a varying frame rate a steady one without drifting', async () => {
+    // 1 second at 30 fps, then 1 second where only every third frame exists.
+    const kept = [...Array(30).keys(), ...Array.from({ length: 10 }, (_, index) => 30 + index * 3)];
+    const source = await makeVideo(path.join(root, 'steady.mp4'), { id: 4, frames: 60 });
+    const pictures = path.join(root, 'vfr-pictures');
+    await mkdir(pictures);
+    await ffmpegBundled(['-i', source, '-f', 'image2', '-start_number', '0', path.join(pictures, '%d.png')]);
+    const lines = kept.map((frame, index) => `file '${frame}.png'\nduration ${((kept[index + 1] ?? 60) - frame) / 30}`);
+    await writeFile(path.join(pictures, 'list.txt'), `ffconcat version 1.0\n${lines.join('\n')}\n`);
+    const input = path.join(root, 'vfr.mp4');
+    await ffmpegBundled(['-f', 'concat', '-i', path.join(pictures, 'list.txt'), '-fps_mode', 'vfr', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', input]);
+
+    const { prepared, out } = await prepare(input);
+    const frames = await readFrames(out('preview.mp4'));
+    const fps = prepared.media.fps;
+    expect(Number.isInteger(fps)).toBe(true);
+    // At every moment the preview shows the frame that was on screen then.
+    for (const [index, frame] of frames.entries()) {
+      const expected = kept.findLast((candidate) => candidate / 30 <= index / fps + 0.001)!;
+      expect(Math.abs(Number(frame.split(':')[1]) - expected)).toBeLessThanOrEqual(3);
+    }
+    expect(prepared.media.duration).toBeCloseTo(59 / 30, 0);
+  });
+
+  it('keeps late sound in sync by padding it with silence', async () => {
+    const silent = await makeVideo(path.join(root, 'silent.mp4'), { id: 5, frames: 60 });
+    const soundFile = path.join(root, 'late.wav');
+    await writeFile(soundFile, wav(1, tone(700)));
+    const input = path.join(root, 'late.mp4');
+    await ffmpegBundled(['-i', silent, '-itsoffset', '1', '-i', soundFile, '-c:v', 'copy', '-c:a', 'aac', input]);
+    const { out } = await prepare(input);
+    const sound = await readSound(out('audio.m4a'));
+    expect(toneLevel(sound, 700, 0.1, 0.9)).toBeLessThan(0.01);
+    expect(toneLevel(sound, 700, 1.1, 1.9)).toBeCloseTo(0.5, 1);
+  });
+
+  it('converts HDR to standard colours and exports from that copy', async () => {
+    const input = await makeVideo(path.join(root, 'hdr.mov'), {
+      id: 6,
+      frames: 10,
+      encode: [
+        ...['-c:v', 'libx265', '-preset', 'ultrafast', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p10le'],
+        ...['-x265-params', 'log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc'],
+        ...['-color_primaries', 'bt2020', '-color_trc', 'arib-std-b67', '-colorspace', 'bt2020nc'],
+      ],
+    });
+    const { prepared, out } = await prepare(input);
+    expect(prepared.renderPicture).toBe('render.mp4');
+    expect((await stat(out('render.mp4'))).size).toBeGreaterThan(0);
+  });
+
+  it('makes a render copy for codecs Chromium cannot decode, with square pixels', async () => {
+    const input = await makeVideo(path.join(root, 'old.avi'), {
+      id: 7,
+      frames: 25,
+      fps: 25,
+      width: 720,
+      height: 576,
+      sound: tone(500),
+      encode: ['-c:v', 'mjpeg', '-pix_fmt', 'yuvj420p', '-q:v', '2', '-aspect', '16:9', '-c:a', 'pcm_s16le'],
+    });
+    const { prepared, out } = await prepare(input);
+    expect(prepared).toMatchObject({ renderPicture: 'render.mp4', media: { width: 1024, height: 576, fps: 25 } });
+    expect(await readFrames(out('render.mp4'))).toEqual(numbered(7, 25));
+  });
+
+  it('makes a render copy of an MP4 with stretched pixels', async () => {
+    const encode = ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-aspect', '16:9'];
+    const input = await makeVideo(path.join(root, 'stretched.mp4'), { id: 7, frames: 5, width: 640, height: 480, encode });
+    const { prepared } = await prepare(input);
+    expect(prepared).toMatchObject({ renderPicture: 'render.mp4', media: { width: 853, height: 480 } });
+  });
+
+  it('exports HEVC from the original, which Remotion can decode', async () => {
+    const input = await makeVideo(path.join(root, 'phone.mov'), {
+      id: 8,
+      frames: 10,
+      encode: ['-c:v', 'libx265', '-preset', 'ultrafast', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', '-x265-params', 'log-level=error'],
+    });
+    const { prepared, out } = await prepare(input);
+    expect(prepared.renderPicture).toBe('original');
+    expect(await readFrames(out('preview.mp4'))).toEqual(numbered(8, 10));
+  });
+});
+
+describe('sound', () => {
+  it('treats a song with an album cover as audio', async () => {
+    const soundFile = path.join(root, 'song.wav');
+    await writeFile(soundFile, wav(3, tone(440)));
+    const cover = path.join(root, 'cover.jpg');
+    await sharp({ create: { width: 300, height: 300, channels: 3, background: 'red' } }).jpeg().toFile(cover);
+    const input = path.join(root, 'song.mp3');
+    await ffmpegBundled([
+      ...['-i', soundFile, '-i', cover, '-map', '0:a', '-map', '1:v'],
+      ...['-c:a', 'libmp3lame', '-c:v', 'copy', '-disposition:v', 'attached_pic', input],
+    ]);
+    const { prepared } = await prepare(input);
+    expect(prepared).toMatchObject({ picture: null, renderPicture: null, strip: null, hasAudioFile: true });
+    expect(prepared.media).toMatchObject({ kind: 'audio', width: 0 });
+    expect(prepared.media.duration).toBeCloseTo(3, 1);
+  });
+
+  it('measures peaks across chunk boundaries', () => {
+    const data = wav(1, (seconds) => (seconds < 0.5 ? 0 : 1), 8000);
+    const whole = new PeakCollector();
+    whole.push(data);
+    const pieces = new PeakCollector();
+    for (let offset = 0; offset < data.length; offset += 7) pieces.push(data.subarray(offset, offset + 7));
+    const expected = [...Array(50).fill(0), ...Array(50).fill(255)];
+    expect([...whole.finish()]).toEqual(expected);
+    expect([...pieces.finish()]).toEqual(expected);
+  });
+});
+
+describe('images', () => {
+  it('applies the camera orientation and keeps transparency', async () => {
+    const photo = path.join(root, 'photo.jpg');
+    await sharp({ create: { width: 400, height: 200, channels: 3, background: 'blue' } })
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .toFile(photo);
+    const { prepared, out } = await prepare(photo);
+    expect(prepared.media).toMatchObject({ kind: 'image', width: 200, height: 400, duration: 0 });
+    const rendered = await sharp(out('render.webp')).metadata();
+    expect([rendered.width, rendered.height]).toEqual([200, 400]);
+
+    const logo = path.join(root, 'logo.png');
+    await sharp({ create: { width: 50, height: 50, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toFile(logo);
+    const second = await prepare(logo);
+    expect((await sharp(second.out('render.webp')).metadata()).hasAlpha).toBe(true);
+  });
+});
+
+describe('refused files', () => {
+  const refuse = async (name: string, content: string | Buffer) => {
+    const input = path.join(root, name);
+    await writeFile(input, content);
+    await expect(prepare(input)).rejects.toMatchObject({ status: 422, code: 'unreadable_media' });
+  };
+
+  it('rejects text, SVG and truncated files', async () => {
+    await refuse('notes.mp4', 'bu bir video değil');
+    await refuse('drawing.png', '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>');
+    const video = await readFile(await makeVideo(path.join(root, 'whole.mp4'), { id: 1, frames: 10 }));
+    await refuse('truncated.mp4', video.subarray(0, 600));
+  });
+
+  it('does not follow playlists to other files', async () => {
+    const secret = await makeVideo(path.join(root, 'secret.mp4'), { id: 9, frames: 5 });
+    await refuse('list.mp4', `ffconcat version 1.0\nfile '${secret}'\n`);
+    await refuse('stream.m3u8', `#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n${secret}\n#EXT-X-ENDLIST\n`);
+  });
+
+  it('stops when cancelled', async () => {
+    const input = await makeVideo(path.join(root, 'cancel.mp4'), { id: 1, frames: 30 });
+    const directory = `${input}.out`;
+    await mkdir(directory);
+    const controller = new AbortController();
+    const pending = prepareMedia(input, directory, { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('nominalFrameRate', () => {
+  it.each([
+    ['30/1', '30/1', 30],
+    ['30000/1001', '30000/1001', 30000 / 1001],
+    ['2987/100', '90000/1', 30],
+    ['120/1', '120/1', 60],
+    ['0/0', '0/0', 30],
+    ['330/19', '30/1', 30],
+  ])('average %s with base %s becomes %d', (average, base, expected) => {
+    expect(nominalFrameRate({ avg_frame_rate: average, r_frame_rate: base })).toBeCloseTo(expected, 6);
+  });
+});
