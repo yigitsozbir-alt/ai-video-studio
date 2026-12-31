@@ -138,15 +138,19 @@ async function show(film: ChatFilm): Promise<void> {
   if (questions.length === 1) return showOne(first);
   console.info(`${questions.length} questions are open. Each stands on its own: read its ${REQUEST_FILE}, look at its pictures and answer it.\n`);
   for (const { number, what, about, pictures, directory } of questions) {
-    console.info(`${String(number).padStart(4)}  ${what}, ${pictures} pictures: ${about}\n      ${path.join(directory, REQUEST_FILE)}`);
+    console.info(`${String(number).padStart(4)}  ${what}, ${countOf(pictures)}: ${about}\n      ${path.join(directory, REQUEST_FILE)}`);
   }
+}
+
+function countOf(pictures: number): string {
+  return `${pictures} ${pictures === 1 ? 'picture' : 'pictures'}`;
 }
 
 async function showOne(question: Question): Promise<void> {
   const { number, what, advice, directory, pictures } = question;
   const file = path.join(directory, REQUEST_FILE);
   const request = await readFile(file, 'utf8');
-  console.info(`Question ${number}: ${what}, ${pictures} pictures${advice ? `\n${advice}` : ''}\n`);
+  console.info(`Question ${number}: ${what}, ${countOf(pictures)}${advice ? `\n${advice}` : ''}\n`);
   console.info(request.length <= MOST_SHOWN ? request : `Read all of ${file} (${request.length} characters)`);
 }
 

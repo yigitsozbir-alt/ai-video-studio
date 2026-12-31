@@ -4,15 +4,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { EditJob } from '../core/edit.ts';
 import { createId } from '../core/ids.ts';
 import { UNNAMED } from '../core/project.ts';
-import { listStoredAssets } from '../server/asset-store.ts';
-import { addAsset } from '../server/assets.ts';
+import { listStoredAssets, updateAsset } from '../server/asset-store.ts';
+import { addAsset, retryAsset } from '../server/assets.ts';
 import { claimDataFolder } from '../server/claim.ts';
-import { createEdit, getEdit, listEdits, retryEdit } from '../server/edits.ts';
+import { createEdit, deleteEdit, getEdit, listEdits, restoreTimeline, retryEdit } from '../server/edits.ts';
 import { HttpError } from '../server/errors.ts';
 import { finishedExport } from '../server/exports.ts';
 import { copyInPlace, listDirectory } from '../server/files.ts';
 import { paths } from '../server/paths.ts';
-import { createProject } from '../server/projects.ts';
+import { createProject, getProject } from '../server/projects.ts';
 import { openBridge } from './bridge.ts';
 import { installedHeadlessShell } from './browser.ts';
 import { readFilm, writeFilm, type ChatFilm, type FinishedFilm } from './film.ts';
@@ -75,12 +75,30 @@ async function work(record: FilmRecord): Promise<void> {
 
   const projectId = record.film.projectId ?? (await createProject(UNNAMED)).id;
   await record.change({ projectId });
+  // What failed for a passing reason gets another chance.
+  if (record.film.isRetry || record.film.order.isChange) {
+    for (const { id, status, made } of await listStoredAssets(projectId)) {
+      if (made) continue;
+      if (status === 'failed') await retryAsset(projectId, id);
+      else if (status === 'processing') await updateAsset(projectId, id, { attempts: 0 });
+    }
+  }
   await addFiles(projectId, record);
 
   // This also goes on with an edit that was interrupted.
   const { edits } = await listEdits(projectId);
   const isOpen = ({ status }: EditJob) => status === 'queued' || status === 'working';
-  let edit = edits.find(({ id }) => id === record.film.editId) ?? edits.find(isOpen);
+  const { order } = record.film;
+  const isOurs = ({ brief, isChange }: EditJob) => isChange === order.isChange && JSON.stringify(brief) === JSON.stringify(order.brief);
+  // Somebody gave it up and wants something else now.
+  for (const given of edits) {
+    if (!isOpen(given) || isOurs(given)) continue;
+    await deleteEdit(projectId, given.id);
+    // It may be on the timeline already, and the next change starts from there.
+    const last = edits.find(({ status }) => status === 'done');
+    if (last && (await getProject(projectId)).editId === given.id) await restoreTimeline(projectId, { edit: last.id });
+  }
+  let edit = edits.find(({ id }) => id === record.film.editId) ?? edits.find((one) => isOpen(one) && isOurs(one));
   if (!edit) edit = await createEdit(projectId, record.film.order);
   else if (edit.status === 'failed' && record.film.isRetry) edit = await retryEdit(projectId, edit.id);
   await record.change({ editId: edit.id, isRetry: false });

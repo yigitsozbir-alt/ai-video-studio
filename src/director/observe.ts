@@ -113,9 +113,11 @@ export async function watchFootage(footage: readonly Footage[], options: WatchOp
   const missing = footage.filter((item) => !isWatched(item) && item.file);
   const videos = missing.filter(({ kind }) => kind === 'video');
   const photos = missing.filter(({ kind }) => kind === 'image');
+  // Chosen for all of the footage, so that the rest is asked in the same way after an interruption.
+  const all = footage.filter(({ kind, file }) => kind === 'video' && file);
   const seconds = chooseSeconds(
-    videos.map(({ assetId, media, analysis }) => ({ id: assetId, duration: media.duration, picture: analysis?.picture ?? null })),
-    Math.max(videos.length, budget - photos.length),
+    all.map(({ assetId, media, analysis }) => ({ id: assetId, duration: media.duration, picture: analysis?.picture ?? null })),
+    Math.max(all.length, budget - footage.filter(({ kind, file }) => kind === 'image' && file).length),
   );
 
   const parts = videos.flatMap((video) => partsOf(video, seconds.get(video.assetId)!));

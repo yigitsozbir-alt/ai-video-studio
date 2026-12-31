@@ -41,6 +41,8 @@ export interface ChatFilm {
   id: string;
   order: Order;
   projectId: string | null;
+  /** Project of the last film that was finished, which is the one that people mean when they want a change. */
+  finished: string | null;
   editId: string | null;
   status: 'working' | 'done' | 'failed';
   moment: EditMoment | null;
@@ -83,9 +85,10 @@ export async function begin(order: Order): Promise<ChatFilm> {
   return alone(async () => {
     const last = await readFilm();
     if (last?.status === 'working') throw new Problem('A film is still being made. Finish it first, or give it up with stop.');
-    if (order.isChange && !last?.projectId) throw new Problem('There is no film that could be changed.');
+    const finished = last?.status === 'done' ? last.projectId : (last?.finished ?? null);
+    if (order.isChange && !finished) throw new Problem('No film was finished yet, so none can be changed. Use start with the whole wish.');
     return launch({
-      ...{ id: randomUUID(), order, projectId: order.isChange ? last!.projectId : null, editId: null },
+      ...{ id: randomUUID(), order, projectId: order.isChange ? finished : null, finished, editId: null },
       ...{ status: 'working', moment: null, questions: [], notes: [], error: null, film: null },
       ...{ pid: null, address: null, starts: 0, isRetry: false },
     });
@@ -102,13 +105,16 @@ export async function retry(): Promise<ChatFilm> {
 }
 
 export async function stop(): Promise<void> {
-  const film = await requireFilm();
-  if (film.status !== 'working') throw new Problem('No film is being made.');
-  if (film.pid !== null && (await isAlive(film))) {
-    process.kill(film.pid);
-    while (await isAlive(film)) await sleep(100);
-  }
-  await writeFilm({ ...film, status: 'failed', questions: [], error: { message: 'Durduruldu.', detail: null } });
+  // While somebody starts the process, nobody knows it yet.
+  return alone(async () => {
+    const film = await requireFilm();
+    if (film.status !== 'working') throw new Problem('No film is being made.');
+    if (film.pid !== null && (await isAlive(film))) {
+      process.kill(film.pid);
+      while (await isAlive(film)) await sleep(100);
+    }
+    await writeFilm({ ...film, status: 'failed', questions: [], error: { message: 'Durduruldu.', detail: null } });
+  });
 }
 
 /** Milliseconds between two looks, and between two checks of the process. */
@@ -212,6 +218,11 @@ async function launch(film: ChatFilm): Promise<ChatFilm> {
     const now = await requireFilm();
     if (now.address || now.status !== 'working') {
       child.unref();
+      // It was only slow to answer, and still holds the folder.
+      if (now.status === 'failed' && (await isAlive(film))) {
+        await writeFilm(film);
+        return film;
+      }
       return now;
     }
     if (isOver || Date.now() > end) {

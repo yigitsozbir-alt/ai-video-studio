@@ -60,7 +60,7 @@ describe('a film that cannot be started', () => {
     expect(await failed([])).toMatch(/^node scripts\/film\.ts start --wish/);
     expect(await failed(['next'])).toBe('No film was started yet.\n');
     expect(await failed(['retry'])).toBe('No film was started yet.\n');
-    expect(await failed(['change', '--wish', 'Kısalt.'])).toBe('There is no film that could be changed.\n');
+    expect(await failed(['change', '--wish', 'Kısalt.'])).toBe('No film was finished yet, so none can be changed. Use start with the whole wish.\n');
     expect(await failed(['start', clips])).toMatch(/^Say with --wish/);
     const wrong = (...args: string[]) => failed(['start', '--wish', 'Bir film.', ...args]);
     expect(await wrong()).toMatch(/^Name the videos and photos/);

@@ -76,17 +76,19 @@ describe('shared files', () => {
         { id: 'a', title: 'IMG_1.MOV', content: bytes(300_000, 1), breaksAt: 100_000 },
         { id: 'b', title: 'img_1.mov', content: bytes(20, 2) },
         { id: 'c', title: 'Sahil / akşam', content: bytes(30, 3) },
+        { id: 'long', title: `${'Uzun '.repeat(60)}ad.mp4`, content: bytes(50, 5) },
+        { id: 'empty', title: 'boş.mp4', content: bytes(0, 0) },
         { id: 'folder', title: 'Eski', mimeType: 'application/vnd.google-apps.folder' },
       ),
       // The second page names one of them again.
       await list({ id: 'd', title: 'Şarkı.mp3', mimeType: 'audio/mpeg', content: bytes(40, 4) }, { id: 'b', title: 'img_1.mov', content: bytes(20, 2) }),
     ];
     const output = await film(['fetch', ...lists, folder]);
-    expect(output).toContain(`All 4 files are in ${folder}`);
-    const names = ['IMG_1.MOV', 'Sahil - akşam.mp4', 'img_1 (2).mov', 'Şarkı.mp3'];
-    expect(new Set(await readdir(folder))).toEqual(new Set(names));
+    expect(output).toContain(`All 6 files are in ${folder}`);
+    const names = ['IMG_1.MOV', 'Sahil - akşam.mp4', 'img_1 (2).mov', 'Şarkı.mp3', `${'Uzun '.repeat(20)}.mp4`, 'boş.mp4'];
+    expect(new Set(await readdir(folder))).toEqual(new Set([...names, '.drive.json']));
     const contents = await Promise.all(names.map((name) => readFile(path.join(folder, name))));
-    expect(contents.map(({ length, 0: first }) => [length, first])).toEqual([[300_000, 1], [30, 3], [20, 2], [40, 4]]);
+    expect(contents.map(({ length, 0: first }) => [length, first])).toEqual([[300_000, 1], [30, 3], [20, 2], [40, 4], [50, 5], [0, undefined]]);
     // The long one goes on where it broke off. Nothing was asked of Drive but to read.
     expect(requests.filter((request) => request.startsWith('GET a '))).toEqual(['GET a 0', expect.stringMatching(/^GET a [1-9]/)]);
     expect(requests.every((request) => request.startsWith('GET '))).toBe(true);
@@ -110,7 +112,7 @@ describe('shared files', () => {
     expect(output).toMatch(/^silinmiş\.mp4: Drive has no such file, or it is not shared/m);
     expect(output).toMatch(/^çok istenmiş\.mp4: Drive answered with a page instead of the file\./m);
     expect(output).toMatch(/^arızalı\.mp4: Drive answered with status 500$/m);
-    expect(await readdir(folder)).toEqual(['var.mp4']);
+    expect(new Set(await readdir(folder))).toEqual(new Set(['var.mp4', '.drive.json']));
     // Only what may get better is tried again.
     expect(requests.filter((request) => request.includes('broken'))).toHaveLength(4);
     expect(requests.filter((request) => request.includes('private'))).toHaveLength(1);
