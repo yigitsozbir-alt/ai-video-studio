@@ -11,7 +11,7 @@ import { Notice } from '@/ui/Notice';
 import { useNow } from '@/ui/useNow';
 import { Feed } from './Feed';
 import { FilmStrip } from './FilmStrip';
-import { momentText, STAGE_NAMES } from './words';
+import { draftText, momentText, STAGE_NAMES } from './words';
 
 interface EditProgressProps {
   edit: EditJob;
@@ -48,9 +48,7 @@ export function EditProgress({ edit, assets, failure, onStop }: EditProgressProp
         {failure && <Notice message={failure.message} detail={failure.detail} className="mt-6" />}
         {draft && (
           <div className="mt-6">
-            <p className="mb-2 text-sm text-soft tabular-nums">
-              {drafts.length}. taslak, {draft.shots.length} sahne, {formatDuration(draft.seconds)}
-            </p>
+            <p className="mb-2 text-sm text-soft tabular-nums">{draftText(drafts.length, draft)}</p>
             <FilmStrip shots={draft.shots} assets={assets} />
           </div>
         )}

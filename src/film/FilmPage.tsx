@@ -16,12 +16,12 @@ import { Composer, WISH_EXAMPLES, WISH_PLACEHOLDER } from './Composer';
 import { EditProgress } from './EditProgress';
 import { EmptyTray, FootageTray, useFootage, type FootageActions } from './FootageTray';
 import { isOpen, productionOf, strangerOf, type Production, type ProductionRecord } from './production';
-import { Actions, filmFacts, Result, ResultDetails } from './Result';
+import { Actions, Result, ResultDetails } from './Result';
 import { useFileDrop } from './useFileDrop';
 import { Versions } from './Versions';
 import { VideoBox } from './VideoBox';
 import { WishForm } from './WishForm';
-import { momentText } from './words';
+import { filmFacts, momentText } from './words';
 
 /** A project from its footage to the finished film. */
 export function FilmPage({ record }: { record: ProductionRecord }) {
@@ -173,7 +173,7 @@ function Body({ production, isDropping, onFiles, onOpenDrive }: BodyProps) {
           >
             <h1 className="text-2xl font-medium break-words">{state.name}</h1>
             <p className="mt-1 text-sm text-faint tabular-nums">
-              Elle hazırlandı, {filmFacts(current.seconds, 0, current.video?.status === 'done' ? current.video : null)}
+              Elle hazırlandı, {filmFacts(current.seconds, [], current.video?.status === 'done' ? current.video : null)}
             </p>
             <Actions
               projectId={production.projectId}

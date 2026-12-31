@@ -196,6 +196,11 @@ describe('footage of people who talk', () => {
     const [heard, silent] = mainOf(compile(plan, mapOf(talk)));
     expect(heard!.volume).toBeCloseTo(10 ** (12 / 20), 1);
     expect(silent).toMatchObject({ muted: true });
+    // Somebody who whispers is brought up as well.
+    const { analysis } = talk;
+    const sound = { ...analysis!.sound!, level: analysis!.sound!.level.map((level) => level - 5) };
+    const [whispered] = mainOf(compile(plan, mapOf({ ...talk, analysis: { ...analysis!, sound } })));
+    expect(whispered!.volume).toBeCloseTo(10 ** (17 / 20), 1);
   });
 
   it('lets sound start before its picture and go on after it', () => {

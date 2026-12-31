@@ -14,7 +14,7 @@ import { missingLines } from '../../src/director/caption-lines.ts';
 import { compilePlan } from '../../src/director/compile.ts';
 import type { SourceMap } from '../../src/director/source.ts';
 import { line as spoken, mapOf, planOf, video } from '../support/director.ts';
-import { clip, documentWith, VIDEO } from './helpers.ts';
+import { clip, documentWith, MUSIC, PHOTO, SHORT_VIDEO, VIDEO } from './helpers.ts';
 
 const closeTo = (value: number) => expect.closeTo(value, 2) as unknown as number;
 
@@ -59,6 +59,46 @@ describe('captions', () => {
       clip({ asset: VIDEO, start: 14, sourceStart: 60, duration: 40 }),
     ];
     expect(texts(withCaptions(clips, [line()]))).toEqual(['bir üç dört']);
+  });
+
+  it('come and go together with the shot', () => {
+    const shown = (clips: Clip[], lines: CaptionLine[] = [line()]) => captionCues(withCaptions(clips, lines)).map(({ from, to }) => [from, to]);
+    const next = clip({ asset: SHORT_VIDEO, start: 95, duration: 60 });
+    // The first word comes 5 frames after the cut, the last one ends 5 frames before the next cut.
+    expect(shown([clip({ asset: VIDEO, start: 25, sourceStart: 25, duration: 70 }), next])).toEqual([[25, 95]]);
+    // Nobody waits for a word that comes later than that, and nobody needs more than a moment to finish reading.
+    expect(shown([clip({ asset: VIDEO, start: 15, sourceStart: 15, duration: 100 })])).toEqual([[30, 102]]);
+    // The words of the shot before are not hidden by those of the next one.
+    const other = line({ id: 'line00000002', assetId: SHORT_VIDEO, start: 0.1, end: 1, text: 'beş', times: [0.1, 1] });
+    expect(shown([clip({ asset: VIDEO, start: 25, sourceStart: 25, duration: 65 }), { ...next, start: 90 }], [line(), other])).toEqual([[25, 90], [90, 132]]);
+  });
+
+  it('do not wait for a cut in the picture when the voice goes on', () => {
+    const film = documentWith([
+      { kind: 'video', clips: [clip({ asset: SHORT_VIDEO, duration: 92 }), clip({ asset: PHOTO, start: 92, duration: 60 })] },
+      { kind: 'audio', clips: [clip({ asset: MUSIC, duration: 150 })] },
+    ]);
+    const captions = { hidden: false, style: DEFAULT_CAPTION_STYLE, lines: [line({ assetId: MUSIC })] };
+    expect(captionCues({ ...film, captions })).toMatchObject([{ from: 30, to: 102 }]);
+  });
+
+  it('stay whole when the sound of a shot begins before its picture', () => {
+    // 'bir' is heard over the end of the shot before, whose own words are still there.
+    const lead = clip({ asset: VIDEO, start: 30, sourceStart: 30, duration: 14 });
+    const [before, shot] = [clip({ asset: SHORT_VIDEO, duration: 44 }), clip({ asset: VIDEO, start: 44, sourceStart: 44, duration: 60 })];
+    const said = line({ id: 'line00000002', assetId: SHORT_VIDEO, start: 0.2, end: 1.1, text: 'beş altı', times: [0.2, 0.6, 0.7, 1.1] });
+    const film: ProjectDocument = {
+      ...documentWith([{ kind: 'video', clips: [before, shot] }, { kind: 'audio', clips: [lead] }]),
+      captions: { hidden: false, style: DEFAULT_CAPTION_STYLE, lines: [line(), said] },
+    };
+    expect(texts(film)).toEqual(['beş altı', 'bir iki üç dört']);
+  });
+
+  it('stay whole over a jump cut in a pause', () => {
+    // Nothing is said in the middle part, which lies between two words.
+    const pause = line({ text: 'bir iki', times: [1, 1.4, 2.5, 3] });
+    const clips = [[0, 45], [45, 15], [60, 60]].map(([start, duration]) => clip({ asset: VIDEO, start: start!, sourceStart: start!, duration: duration! }));
+    expect(texts(withCaptions(clips, [pause]))).toEqual(['bir iki']);
   });
 
   it('show nothing for sound that is switched off', () => {

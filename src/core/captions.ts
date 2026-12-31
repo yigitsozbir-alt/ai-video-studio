@@ -1,4 +1,4 @@
-import { isPlayingClip, type CaptionLine, type CaptionStyle, type ProjectDocument } from './document.ts';
+import { clipEnd, isPlayingClip, type CaptionLine, type CaptionStyle, type ProjectDocument } from './document.ts';
 import { clipFrameAt, sourceRange } from './source-time.ts';
 
 /** A word on the timeline, in frames. */
@@ -35,8 +35,10 @@ export type CaptionReport =
 
 export const wordsOf = (text: string): string[] => text.split(/\s+/).filter((word) => word !== '');
 
-/** Seconds a caption stays after its last word, unless the next one is due. */
+/** Seconds a caption stays after its last word, unless the next one is due or the shot is over. */
 const HOLD = 0.4;
+/** A caption comes together with the shot when its first word follows within this many seconds. */
+const EARLY = 0.25;
 /** Pieces of the same line this close to each other stay one caption, across jump cuts. */
 const JOIN = 0.35;
 /** A line without word times is left out when less than this part of it can be heard. */
@@ -44,8 +46,11 @@ const LEAST_PART = 0.3;
 
 /** A cue while it is put together from the clips that play its line. */
 interface Draft extends Cue {
-  /** Second of the source up to which the line was played. */
+  /** Where these clips begin and end, in frames. */
+  edges: number[];
+  /** Second of the source up to which the line was played, and when that is on the timeline. */
   playedUntil: number;
+  heardUntil: number;
   /** Seconds of the line that can be heard. */
   heard: number;
 }
@@ -82,35 +87,42 @@ export function captionCues(document: Pick<ProjectDocument, 'captions' | 'settin
         .map((word, index) => ({ ...word, index }))
         .filter((word) => !isTimed || isInside((word.start + word.end) / 2, range))
         .map((word) => ({ text: word.text, from: place(word.start), to: place(word.end), index: word.index }));
-      if (words.length === 0) continue;
-      const [from, to] = [words[0]!.from, words.at(-1)!.to];
+      const edges = [clip.start, clipEnd(clip)];
+      const played = { playedUntil: end, heardUntil: place(end) };
 
-      const previous = drafts.at(-1);
-      const goesOn =
-        previous?.lineId === line.id && from - previous.to <= JOIN * fps && start >= previous.playedUntil - 0.01;
-      if (previous && goesOn) {
-        previous.to = to;
+      const previous = drafts.findLast((draft) => draft.lineId === line.id);
+      // Also when somebody pauses there, or when the piece is nothing but a pause.
+      if (previous && place(start) - previous.heardUntil <= JOIN * fps && start >= previous.playedUntil - 0.01) {
+        Object.assign(previous, played);
+        previous.edges.push(...edges);
         previous.heard += end - start;
-        previous.playedUntil = end;
+        previous.to = words.at(-1)?.to ?? previous.to;
         // A translation is shown whole, so its words spread over everything that is heard of it.
-        previous.words = isTimed ? [...previous.words, ...words] : estimateFrames(line.text, previous.from, to);
-      } else {
-        drafts.push({ lineId: line.id, from, to, words, isTimed, playedUntil: end, heard: end - start });
+        previous.words = isTimed ? [...previous.words, ...words] : estimateFrames(line.text, previous.from, previous.to);
+      } else if (words.length > 0) {
+        const [from, to] = [words[0]!.from, words.at(-1)!.to];
+        drafts.push({ ...{ lineId: line.id, from, to, words, isTimed, edges }, ...played, heard: end - start });
       }
     }
   }
 
   const lengths = new Map(captions.lines.map((line) => [line.id, line.end - line.start]));
   const limit = captions.style.wordsAtOnce;
-  const cues = drafts
+  const spoken = drafts
     .filter((draft) => draft.isTimed || draft.heard >= (lengths.get(draft.lineId) ?? 0) * LEAST_PART)
-    .map(({ lineId, from, to, words, isTimed }): Cue => ({ lineId, from, to, words, isTimed }))
-    .flatMap((cue) => (limit === null ? [cue] : splitCue(cue, limit)))
+    .flatMap((draft) => (limit === null ? [draft] : splitDraft(draft, limit)))
     .toSorted((a, b) => a.from - b.from || a.to - b.to);
-  return cues
-    .map((cue, index) => {
-      const next = cues[index + 1]?.from ?? Number.POSITIVE_INFINITY;
-      return { ...cue, to: Math.min(next, cue.to + Math.round(HOLD * fps)) };
+
+  // A caption that changes shortly before or after a cut looks like a mistake, so it changes with it.
+  const starts = spoken.map(({ from, edges }, index) => {
+    const cut = edges.findLast((edge) => edge <= from) ?? from;
+    return from - cut <= EARLY * fps ? Math.min(from, Math.max(cut, spoken[index - 1]?.to ?? 0)) : from;
+  });
+  return spoken
+    .map(({ lineId, to, words, isTimed, edges }, index): Cue => {
+      const cut = edges.find((edge) => edge >= to) ?? to;
+      const next = starts[index + 1] ?? Number.POSITIVE_INFINITY;
+      return { lineId, from: starts[index]!, to: Math.min(next, cut, to + Math.round(HOLD * fps)), words, isTimed };
     })
     .filter((cue) => cue.to > cue.from);
 }
@@ -148,15 +160,15 @@ export function timedWords(line: Pick<CaptionLine, 'text' | 'times' | 'start' | 
 }
 
 /** Splits evenly, so no single word is left over at the end. */
-function splitCue(cue: Cue, limit: number): Cue[] {
-  const parts = Math.ceil(cue.words.length / limit);
-  if (parts <= 1) return [cue];
+function splitDraft(draft: Draft, limit: number): Draft[] {
+  const parts = Math.ceil(draft.words.length / limit);
+  if (parts <= 1) return [draft];
   return Array.from({ length: parts }, (_, index) => {
-    const words = cue.words.slice(
-      Math.round((index * cue.words.length) / parts),
-      Math.round(((index + 1) * cue.words.length) / parts),
+    const words = draft.words.slice(
+      Math.round((index * draft.words.length) / parts),
+      Math.round(((index + 1) * draft.words.length) / parts),
     );
-    return { ...cue, words, from: words[0]!.from, to: words.at(-1)!.to };
+    return { ...draft, words, from: words[0]!.from, to: words.at(-1)!.to };
   });
 }
 

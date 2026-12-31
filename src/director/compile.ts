@@ -6,6 +6,7 @@ import {
   DOCUMENT_VERSION,
   documentSchema,
   MAX_SCALE,
+  MAX_VOLUME,
   NEUTRAL_COLOR,
   NEUTRAL_LOOK,
   type AudioClip,
@@ -523,7 +524,7 @@ class Compiler {
   #sound(source: Source, range: Span, volume: number): Pick<VideoClip, 'volume' | 'muted'> {
     const gain = hasSound(source) ? levelGain(source, range) : 1;
     // A silent clip keeps its usual level, for whoever turns it on again.
-    return { volume: clamp(round(gain * (volume === 0 ? 1 : volume)), 0, 4), muted: volume === 0 };
+    return { volume: clamp(round(gain * (volume === 0 ? 1 : volume)), 0, MAX_VOLUME), muted: volume === 0 };
   }
 
   #clipId(itemId: string, part: number | string = 0): string {

@@ -24,8 +24,8 @@ export const ASPECT_RATIOS = {
 export type AspectRatio = keyof typeof ASPECT_RATIOS;
 export const ASPECT_RATIO_IDS = Object.keys(ASPECT_RATIOS) as AspectRatio[];
 
-/** Gain 4 is +12 dB, enough to bring a quiet voice up. */
-export const MAX_VOLUME = 4;
+/** A gain of 9 is +19 dB, enough to bring up a whisper. */
+export const MAX_VOLUME = 9;
 
 export const MIN_SPEED = 0.25;
 export const MAX_SPEED = 4;

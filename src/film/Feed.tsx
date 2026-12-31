@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import type { Asset } from '@/core/asset';
 import type { EditEvent } from '@/core/edit';
-import { formatDuration } from '@/core/time';
 import { When } from '@/ui/When';
 import { FilmStrip } from './FilmStrip';
 import { SourceFrame } from './SourceFrame';
+import { draftText } from './words';
 
 const clock = new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit' });
 
@@ -73,7 +73,7 @@ function Entry({ event, version, assets }: { event: EditEvent; version: number; 
       return (
         <>
           <p className="mb-2 text-soft tabular-nums">
-            {version}. taslak, {event.shots.length} sahne, {formatDuration(event.seconds)}
+            {draftText(version, event)}
           </p>
           <FilmStrip shots={event.shots} assets={assets} height={32} />
         </>

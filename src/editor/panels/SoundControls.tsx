@@ -18,14 +18,15 @@ export function SoundControls({ clip }: { clip: MediaClip }) {
     <>
       <Slider
         label="Ses düzeyi"
-        value={clip.volume}
+        // The usual volumes get more room than the ones for whispers.
+        value={Math.sqrt(clip.volume)}
         min={0}
-        max={MAX_VOLUME}
+        max={Math.sqrt(MAX_VOLUME)}
         step={0.01}
         initial={1}
-        format={percent}
+        format={(root) => percent(root ** 2)}
         disabled={clip.muted}
-        onChange={(volume) => show({ volume })}
+        onChange={(root) => show({ volume: root ** 2 })}
         onCommit={commit}
       />
       {isPlayingClip(clip) && (
