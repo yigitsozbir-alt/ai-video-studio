@@ -106,7 +106,7 @@ test('two windows do not overwrite each other', async ({ page, context, app }) =
     await expect(page.getByRole('textbox', { name: 'Videonun adı' })).toHaveValue('Deniz kıyısı');
     await expect(dialogIn(page)).toBeHidden();
     await press(button(page, 'Geri al'));
-    await expect(clipsOf(page)).toHaveCount(1);
+    await expect.poll(() => app.outline(projectId)).toEqual(FIRST);
   });
 
   await test.step('and says when the project is gone', async () => {

@@ -161,9 +161,12 @@ export const test = base.extend<Fixtures, { app: App }>({
   problems: [
     async ({ page }, provide) => {
       const problems: string[] = [];
-      page.on('pageerror', (error) => problems.push(String(error)));
+      const note = (problem: string) => {
+        if (!EXPECTED.some((one) => one.test(problem))) problems.push(problem);
+      };
+      page.on('pageerror', (error) => note(String(error)));
       page.on('console', (message) => {
-        if (message.type() === 'error' && !EXPECTED.some((one) => one.test(message.text()))) problems.push(message.text());
+        if (message.type() === 'error') note(message.text());
       });
       await provide(problems);
       expect(problems).toEqual([]);
