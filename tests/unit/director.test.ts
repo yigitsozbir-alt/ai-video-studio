@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { WorkloadIdentityError } from '@anthropic-ai/sdk/lib/credentials/types';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { captionCues } from '../../src/core/captions.ts';
@@ -252,7 +253,14 @@ describe('pictures of the film', () => {
 describe('talking to Claude', () => {
   it('turns errors into what to do about them', () => {
     const failed = (status: number) => explain(Anthropic.APIError.generate(status, { type: 'error', error: { type: 'x', message: 'Because.' } }, undefined, new Headers()), 'some-model');
-    expect(failed(401)).toMatchObject({ message: 'Claude API anahtarı geçersiz.' });
+    expect(failed(401).message).toMatch(/API anahtarını kontrol edin/);
+    expect(explain(new Anthropic.CredentialsError(), 'x').message).toMatch(/“ant auth login” .* ANTHROPIC_API_KEY/);
+    // An expired sign-in is no problem of the network, and where it is stored is nobody's business.
+    const expired = [new WorkloadIdentityError('No refresh for /home/somebody/default.json'), new WorkloadIdentityError('Refresh failed (HTTP 400)', 400)];
+    expect(expired.map((error) => explain(error, 'x'))).toMatchObject([
+      { message: expect.stringContaining('yeniden giriş yapın'), details: null },
+      { details: 'Refresh failed (HTTP 400)' },
+    ]);
     expect(failed(404).message).toMatch(/“some-model” modelini kullanamıyor/);
     expect(failed(429).message).toMatch(/kullanım sınırına/);
     expect(failed(529).message).toMatch(/yanıt veremiyor/);

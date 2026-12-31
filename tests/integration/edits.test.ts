@@ -274,10 +274,10 @@ describe('when something is wrong', () => {
 
     vi.stubEnv('ANTHROPIC_API_KEY', 'wrong');
     const { problem } = (await (await call(claudeRoute.GET, 'GET', {})).json()) as { problem: { message: string; detail: string } };
-    expect(problem).toEqual({ message: 'Claude API anahtarı geçersiz.', detail: 'Invalid API key.' });
+    expect(problem).toEqual({ message: expect.stringMatching(/^Claude girişi geçersiz\./), detail: 'Invalid API key.' });
     expect(await expectFailure(await ask(projectId), 503, 'claude_unavailable')).toMatchObject({ message: problem.message, detail: problem.detail });
     vi.stubEnv('ANTHROPIC_API_KEY', '');
-    expect((await expectFailure(await ask(projectId), 503, 'claude_unavailable')).message).toMatch(/ANTHROPIC_API_KEY ekleyin/);
+    expect((await expectFailure(await ask(projectId), 503, 'claude_unavailable')).message).toMatch(/ANTHROPIC_API_KEY ayarını/);
     vi.stubEnv('ANTHROPIC_API_KEY', claude.env.ANTHROPIC_API_KEY!);
     vi.stubEnv('AI_MODEL', 'claude-of-tomorrow');
     expect((await expectFailure(await ask(projectId), 503, 'claude_unavailable')).message).toBe('Bu Claude hesabı “claude-of-tomorrow” modelini kullanamıyor.');

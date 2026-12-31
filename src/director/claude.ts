@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+import { WorkloadIdentityError } from '@anthropic-ai/sdk/lib/credentials/types';
 import type {
   BetaContentBlockParam,
   BetaMessage,
@@ -199,7 +200,14 @@ const refusal = ({ stop_details: details }: BetaMessage) =>
 export function explain(error: unknown, model: string): Error {
   if (error instanceof ClaudeError) return error;
   if (error instanceof Anthropic.CredentialsError) {
-    return new ClaudeError('Claude API anahtarı tanımlı değil. Sunucunun ortam değişkenlerine ANTHROPIC_API_KEY ekleyin.');
+    return new ClaudeError(
+      'Claude hesabı bağlı değil. Sunucuda “ant auth login” çalıştırın ya da ANTHROPIC_API_KEY ayarını verip yeniden başlatın. README’deki “Claude” bölümü ikisini de anlatır.',
+    );
+  }
+  if (error instanceof WorkloadIdentityError) {
+    // Without a status the reason names files of this server.
+    const reason = error.statusCode === null ? null : error.message;
+    return new ClaudeError('Claude oturumunun süresi dolmuş. Sunucuda “ant auth login” ile yeniden giriş yapın.', reason);
   }
   if (error instanceof Anthropic.APIConnectionError) {
     const cause = error.cause instanceof Error ? error.cause.message : null;
@@ -208,9 +216,9 @@ export function explain(error: unknown, model: string): Error {
   if (!(error instanceof Anthropic.APIError)) return error instanceof Error ? error : new Error(String(error));
   const { status, apiMessage } = error;
   const details = apiMessage ?? error.message;
-  if (status === 401) return new ClaudeError('Claude API anahtarı geçersiz.', details);
+  if (status === 401) return new ClaudeError('Claude girişi geçersiz. API anahtarını kontrol edin ya da yeniden giriş yapın.', details);
   if (status === 402) return new ClaudeError('Claude hesabının bakiyesi yetmiyor ya da ödemesinde bir sorun var.', details);
-  if (status === 403) return new ClaudeError('Bu API anahtarının Claude’u kullanma izni yok.', details);
+  if (status === 403) return new ClaudeError('Bu Claude girişinin modeli kullanma izni yok.', details);
   if (status === 404) return new ClaudeError(`Bu Claude hesabı “${model}” modelini kullanamıyor.`, details);
   if (status === 413) return new ClaudeError('Claude’a gönderilen istek çok büyük oldu.', details);
   if (status === 429) return new ClaudeError('Claude hesabının kullanım sınırına ulaşıldı. Biraz bekleyip yeniden deneyin.', details);
