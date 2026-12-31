@@ -159,7 +159,7 @@ export interface ProbeStream {
   duration?: string;
   color_transfer?: string;
   disposition?: { attached_pic?: number; default?: number };
-  side_data_list?: Array<{ rotation?: number }>;
+  side_data_list?: Array<{ rotation?: number; displaymatrix?: string }>;
 }
 
 /** Streams that make up one picture, as in the photos of iPhones. */

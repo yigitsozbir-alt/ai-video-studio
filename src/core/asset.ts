@@ -10,6 +10,11 @@ export const isPending = (asset: { status: AssetStatus }): boolean =>
 /** Sounds that the AI made for a film. Everything else is footage. */
 export type MadeSound = 'music' | 'effect';
 
+/** Quarter turns clockwise. */
+export type QuarterTurns = 0 | 1 | 2 | 3;
+
+export const addTurns = (a: number, b: number): QuarterTurns => ((((a + b) % 4) + 4) % 4) as QuarterTurns;
+
 /** What the timeline needs to know about a source. */
 export interface MediaInfo {
   kind: AssetKind;
@@ -53,6 +58,10 @@ export interface Asset {
   createdAt: string;
   /** Null for footage. */
   made: MadeSound | null;
+  /** How its picture is turned, compared to how it was recorded. */
+  turn: QuarterTurns;
+  /** How much of that the files do not show yet. They are made anew then. */
+  missingTurn: QuarterTurns;
   media: MediaInfo | null;
   /** Light picture source for the preview: an MP4 without sound, or an image. */
   pictureUrl: string | null;

@@ -22,8 +22,8 @@ export async function getProject(projectId: string): Promise<StoredProject> {
   return { ...project, document: documentSchema.parse(project.document) };
 }
 
-/** Whether the AI is working on a project is not known here, nor the footage of one without a timeline. */
-export async function listProjects(): Promise<Array<Omit<ProjectSummary, 'isEditing'>>> {
+/** `picture` is the file that is seen first in its film. Whether the AI is working on it is not known here. */
+export async function listProjects(): Promise<Array<Omit<ProjectSummary, 'isEditing' | 'coverUrl'> & { picture: string | null }>> {
   const ids = await listDirectory(paths.projects());
   const projects = await Promise.all(
     ids.map(async (id) => {
@@ -44,12 +44,9 @@ export async function listProjects(): Promise<Array<Omit<ProjectSummary, 'isEdit
       name: document.name,
       duration: documentDuration(document) / document.settings.fps,
       aspect: document.settings.aspect,
-      coverUrl: coverUrl(id, firstPicture(document)),
+      picture: firstPicture(document),
     }));
 }
-
-export const coverUrl = (projectId: string, assetId: string | null): string | null =>
-  assetId && `/api/projects/${projectId}/media/${assetId}/cover.jpg`;
 
 /** The first picture of the main track, or of an overlay when that one is empty. */
 function firstPicture(document: ProjectDocument): string | null {

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { Transcriber } from '../core/analysis.ts';
-import type { AssetKind, AssetStatus, MadeSound } from '../core/asset.ts';
+import type { AssetKind, AssetStatus, MadeSound, QuarterTurns } from '../core/asset.ts';
 import type { DriveReference } from '../core/drive.ts';
 import type { SpeechRange } from '../core/sound.ts';
 import { HttpError } from './errors.ts';
@@ -25,8 +25,12 @@ export interface StoredAsset {
   made?: MadeSound;
   /** Where the file comes from when it was not uploaded. */
   origin?: DriveOrigin;
-  /** Set once the picture and the sound were measured. */
-  measured?: AnalysisRecord;
+  /** How the picture is to be turned. The files that are there may still be turned otherwise. */
+  turn?: QuarterTurns;
+  /** Set once the AI looked which way is up, or somebody turned it. */
+  isOriented?: boolean;
+  /** Set once the picture and the sound were measured. `turn` is how the picture was turned then. */
+  measured?: AnalysisRecord & { turn?: QuarterTurns };
   /** Set once the sound was listened to with a speech model. */
   heard?: AnalysisRecord & { model: Transcriber };
   /** When somebody speaks. */
@@ -59,11 +63,14 @@ export async function listStoredAssets(projectId: string): Promise<StoredAsset[]
   return assets.filter((asset) => asset !== null).toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
-/** Changes a record. Does nothing when the asset has been deleted meanwhile. */
-export async function updateAsset(projectId: string, assetId: string, change: Partial<StoredAsset>): Promise<void> {
+/** Changes a record and returns it. Null when the asset has been deleted meanwhile. */
+export async function updateAsset(projectId: string, assetId: string, change: Partial<StoredAsset>): Promise<StoredAsset | null> {
   const file = assetFile(projectId, assetId);
-  await withLock(file, async () => {
+  return withLock(file, async () => {
     const asset = await readJson<StoredAsset>(file);
-    if (asset) await writeJson(file, { ...asset, ...change });
+    if (!asset) return null;
+    const next = { ...asset, ...change };
+    await writeJson(file, next);
+    return next;
   });
 }

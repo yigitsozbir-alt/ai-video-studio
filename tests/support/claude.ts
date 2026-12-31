@@ -18,6 +18,8 @@ export interface Call {
 interface Said {
   text: string;
   pictures: number;
+  /** The pictures themselves. */
+  images: Buffer[];
 }
 
 export interface Question extends Said {
@@ -31,7 +33,7 @@ export interface Turn extends Said {
 }
 
 export interface Script {
-  /** Answers a question whose answer has a fixed shape. The usual answers do when it returns undefined. */
+  /** Answers a question whose answer has a fixed shape, now or later. The usual answers do when that is undefined. */
   ask?: (question: Question) => unknown;
   /** What the director does next. */
   turn: (turn: Turn) => Call[] | Promise<Call[]>;
@@ -127,7 +129,7 @@ export class FakeClaude {
     if (body.output_config.format) {
       const question: Question = { ...said, fields: Object.keys(body.output_config.format.schema.properties) };
       this.questions.push(question);
-      const answer = this.script.ask?.(question) ?? usualAnswer(question);
+      const answer = (await this.script.ask?.(question)) ?? usualAnswer(question);
       if (answer === REFUSAL) [content, stop] = [[], 'refusal'];
       else content = [{ type: 'text', text: JSON.stringify(answer) }];
     } else {
@@ -252,10 +254,8 @@ function saidSince(messages: Json[]): Said {
   const { content } = messages.at(-1);
   const blocks: Json[] = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
   const parts = blocks.flatMap((block) => (block.type === 'tool_result' ? block.content : [block]));
-  return {
-    text: parts.filter(({ type }) => type === 'text').map(({ text }) => text).join('\n'),
-    pictures: parts.filter(({ type }) => type === 'image').length,
-  };
+  const images = parts.filter(({ type }) => type === 'image').map(({ source }) => Buffer.from(source.data, 'base64'));
+  return { text: parts.filter(({ type }) => type === 'text').map(({ text }) => text).join('\n'), pictures: images.length, images };
 }
 
 /* ------------------------------------------------------------------ */
@@ -263,6 +263,9 @@ function saidSince(messages: Json[]): Said {
 /* ------------------------------------------------------------------ */
 
 const note = { what: 'A bar code.', shot: 'wide', subject: 'the bars', upright: 'easy', quality: 4, interest: 4, problems: '' };
+
+/** Names of the recordings in the questions about which way is up. */
+export const namesIn = (text: string): string[] => [...text.matchAll(/^(?:Photo|Video) (\S+):$/gm)].map(([, name]) => name!);
 
 function usualAnswer({ fields, text }: Question): unknown {
   if (fields.includes('moments')) {
@@ -281,5 +284,6 @@ function usualAnswer({ fields, text }: Question): unknown {
     };
   }
   if (fields.includes('impression')) return { impression: 'Çubuklar.', problems: [] };
+  if (fields.includes('recordings')) return { recordings: namesIn(text).map((name) => ({ name, shown_by: 'the bars', top: 'top' })) };
   throw new Error(`Nobody wrote an answer with ${fields.join(', ')}`);
 }

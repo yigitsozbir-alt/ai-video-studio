@@ -28,7 +28,7 @@ const footageOf = (source: Source, moments: Moment[] | null): Footage => {
   const { duration, width, height } = source.media;
   const observation: Observation | null = moments && { version: 2, summary: `Özet ${source.label}.`, cast: ['the dog'], moments };
   const file = source.kind === 'audio' ? null : { kind: source.kind, file: `/${source.label}`, duration, width, height };
-  return { ...source, directory: '', file, recordedAt: null, observation };
+  return { ...source, directory: '', file, recordedAt: null, turn: 0, observation };
 };
 
 describe('changes to a plan', () => {

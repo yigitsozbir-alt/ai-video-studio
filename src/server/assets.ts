@@ -1,10 +1,10 @@
 import { copyFile, link, mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { isPending, type Asset, type AssetKind, type AssetStatus, type MadeSound } from '../core/asset.ts';
+import { addTurns, isPending, type Asset, type AssetKind, type AssetStatus, type MadeSound, type QuarterTurns } from '../core/asset.ts';
 import { createId } from '../core/ids.ts';
 import { analysisIdle, cancelAnalysis, needsAnalysis, requestAnalysis } from './analysis.ts';
-import { assetFile, listStoredAssets, readAsset, type DriveOrigin, type StoredAsset } from './asset-store.ts';
+import { assetFile, listStoredAssets, readAsset, updateAsset, type DriveOrigin, type StoredAsset } from './asset-store.ts';
 import { config } from './config.ts';
 import { hasErrorCode, HttpError } from './errors.ts';
 import { listDirectory, readJson, writeJson } from './files.ts';
@@ -34,15 +34,28 @@ const PUBLIC_FILES: Record<string, string> = {
   'peaks.bin': 'application/octet-stream',
 };
 
-export function publicFile(projectId: string, assetId: string, name: string): { file: string; contentType: string } {
+interface PublicFile {
+  file: string;
+  contentType: string;
+  /** Whether this address will always give the same. */
+  immutable: boolean;
+}
+
+/** `turn` is how the picture is turned according to the address. */
+export async function publicFile(projectId: string, assetId: string, name: string, turn: number): Promise<PublicFile> {
   const contentType = Object.hasOwn(PUBLIC_FILES, name) ? PUBLIC_FILES[name] : undefined;
   if (!contentType) throw new HttpError(404, 'not_found', 'Dosya bulunamadı.');
-  return { file: path.join(paths.asset(projectId, assetId), name), contentType };
+  // Files are only replaced while the picture is being turned.
+  const asset = await readJson<StoredAsset>(assetFile(projectId, assetId));
+  const immutable = asset?.status === 'ready' && (asset.prepared?.turn ?? 0) === turn;
+  return { file: path.join(paths.asset(projectId, assetId), name), contentType, immutable };
 }
 
 function toAsset(projectId: string, stored: StoredAsset): Asset {
-  const url = (name: string) => `/api/projects/${projectId}/media/${stored.id}/${name}`;
   const { prepared } = stored;
+  // Browsers keep these files for good, so another picture needs another address.
+  const version = prepared?.turn ? `?turn=${prepared.turn}` : '';
+  const url = (name: string) => `/api/projects/${projectId}/media/${stored.id}/${name}${version}`;
   return {
     id: stored.id,
     name: stored.name,
@@ -53,6 +66,8 @@ function toAsset(projectId: string, stored: StoredAsset): Asset {
     size: stored.size,
     createdAt: stored.createdAt,
     made: stored.made ?? null,
+    turn: stored.turn ?? 0,
+    missingTurn: addTurns(stored.turn ?? 0, -(prepared?.turn ?? 0)),
     media: prepared?.media ?? null,
     pictureUrl: prepared?.picture ? url(prepared.picture) : null,
     audioUrl: prepared?.hasAudioFile ? url('audio.m4a') : null,
@@ -71,6 +86,12 @@ export async function listAssets(projectId: string): Promise<Asset[]> {
   }
   if (assets.some(needsAnalysis)) requestAnalysis(projectId);
   return assets.map((asset) => toAsset(projectId, asset));
+}
+
+/** Address of a picture that stands for a file. Null when there is none. */
+export async function coverOf(projectId: string, assetId: string): Promise<string | null> {
+  const asset = await readJson<StoredAsset>(assetFile(projectId, assetId));
+  return asset && toAsset(projectId, asset).coverUrl;
 }
 
 function guessKind(name: string): AssetKind {
@@ -185,12 +206,18 @@ function enqueuePreparation(projectId: string, assetId: string): void {
     const directory = paths.asset(projectId, assetId);
     const asset = await readJson<StoredAsset>(assetFile(projectId, assetId));
     if (asset?.status !== 'processing') return;
+    const fresh = path.join(directory, 'preparing');
     let result: Partial<StoredAsset>;
     try {
-      const prepared = await prepareMedia(path.join(directory, 'original'), directory, {
+      await rm(fresh, { recursive: true, force: true });
+      await mkdir(fresh);
+      const prepared = await prepareMedia(path.join(directory, 'original'), fresh, {
+        turn: asset.turn,
         signal,
         onProgress: (fraction) => progress.set(key, fraction),
       });
+      signal.throwIfAborted();
+      await replaceFiles(directory, fresh);
       result = { status: 'ready', kind: prepared.media.kind, prepared };
     } catch (error) {
       if (signal.aborted) return;
@@ -199,10 +226,33 @@ function enqueuePreparation(projectId: string, assetId: string): void {
       result = { status: 'failed', error: message };
     } finally {
       progress.delete(key);
+      await rm(fresh, { recursive: true, force: true });
     }
-    await writeJson(assetFile(projectId, assetId), { ...asset, ...result });
+    await updateAsset(projectId, assetId, result);
     if (result.status === 'ready') requestAnalysis(projectId);
   });
+}
+
+/** Moves the new files in. Copies of the project share the old ones, so nothing is ever written into those. */
+async function replaceFiles(directory: string, fresh: string): Promise<void> {
+  const names = await listDirectory(fresh);
+  for (const name of names) await rename(path.join(fresh, name), path.join(directory, name));
+  // A picture that is turned back is exported from the original again.
+  if (!names.includes('render.mp4')) await rm(path.join(directory, 'render.mp4'), { force: true });
+}
+
+/** Turns the picture of a file, for good and everywhere it is used. The file itself stays as it is. */
+export async function turnAsset(projectId: string, assetId: string, turn: QuarterTurns): Promise<Asset> {
+  await readAsset(projectId, assetId);
+  // Somebody may turn it further before it is ready.
+  await queue.cancel(jobKey(projectId, assetId));
+  const { prepared } = await readAsset(projectId, assetId);
+  if (!prepared?.picture) throw new HttpError(409, 'not_turnable', 'Bu dosya döndürülemez. Görüntüsü yok ya da henüz hazır değil.');
+  const isThere = (prepared.turn ?? 0) === turn;
+  const change = { turn, isOriented: true, status: isThere ? 'ready' : 'processing', error: null } as const;
+  const next = (await updateAsset(projectId, assetId, change)) ?? (await readAsset(projectId, assetId));
+  resume(projectId, next);
+  return toAsset(projectId, next);
 }
 
 /** `session` is the Google account connected now, which may be a newer connection than the one that failed. */
@@ -271,6 +321,6 @@ export async function copyAssets(fromProjectId: string, toProjectId: string): Pr
         await copyFile(from, to);
       }
     }
-    await writeJson(path.join(target, 'asset.json'), asset);
+    await writeJson(path.join(target, 'asset.json'), asset.status === 'ready' ? asset : { ...asset, prepared: null });
   }
 }

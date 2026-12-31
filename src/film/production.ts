@@ -176,6 +176,10 @@ export class Production {
     return this.#act(() => this.library.retry(assetId));
   }
 
+  turnAsset(asset: Asset): Promise<void> {
+    return this.#act(() => this.library.turn(asset));
+  }
+
   async #act(action: () => Promise<void>): Promise<void> {
     this.store.setState({ isBusy: true, failure: null });
     try {

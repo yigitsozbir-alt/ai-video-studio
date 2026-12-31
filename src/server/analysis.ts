@@ -28,7 +28,8 @@ const progress = singleton('analysis-progress', () => new Map<string, AnalysisPr
 
 const isStale = (record: { version: number } | undefined) => record?.version !== ANALYSIS_VERSION;
 
-const isUnmeasured = ({ measured }: StoredAsset) => isStale(measured);
+/** Which way things move, for example, is only true for a picture as long as nobody turns it. */
+const isUnmeasured = ({ measured, prepared }: StoredAsset) => isStale(measured) || (measured?.turn ?? 0) !== (prepared?.turn ?? 0);
 const isUnheard = ({ heard }: StoredAsset) =>
   config.transcriber !== null && (isStale(heard) || heard?.model !== config.transcriber);
 
@@ -43,6 +44,7 @@ function toSource(projectId: string, asset: StoredAsset): AnalysisSource | null 
     ...{ id, kind, measure: isUnmeasured(asset), listen: isUnheard(asset) },
     directory: paths.asset(projectId, id),
     media: prepared.media,
+    turn: prepared.turn ?? 0,
     hasPicture: prepared.picture !== null,
     hasSound: prepared.hasAudioFile,
   };
@@ -73,9 +75,10 @@ async function runBatch(projectId: string, job: AnalysisJob, crashes: number, si
   const { sources, transcriber } = job;
   const toMeasure = new Set(sources.filter(({ measure }) => measure).map(({ id }) => id));
   const toHear = new Set(sources.filter(({ listen }) => listen).map(({ id }) => id));
-  const writes: Array<Promise<void>> = [];
+  const writes: Array<Promise<unknown>> = [];
+  const turns = new Map(sources.map(({ id, turn }) => [id, turn]));
   const measured = (id: string, problem: string | null) => {
-    if (toMeasure.delete(id)) writes.push(updateAsset(projectId, id, { measured: { version, problem } }));
+    if (toMeasure.delete(id)) writes.push(updateAsset(projectId, id, { measured: { version, problem, turn: turns.get(id)! } }));
   };
   const heard = (id: string, problem: string | null, speech?: SpeechRange[]) => {
     if (!toHear.delete(id) || transcriber === null) return;

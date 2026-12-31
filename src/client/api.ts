@@ -1,4 +1,4 @@
-import type { Asset } from '@/core/asset';
+import type { Asset, QuarterTurns } from '@/core/asset';
 import type { CaptionReport } from '@/core/captions';
 import type {
   DriveListing,
@@ -116,6 +116,10 @@ export const api = {
   },
   async retryMedia(projectId: string, assetId: string) {
     return (await request<{ asset: Asset }>('POST', `/projects/${projectId}/media/${assetId}`)).asset;
+  },
+  /** `turn` counts from how the file was recorded. */
+  async turnMedia(projectId: string, assetId: string, turn: QuarterTurns) {
+    return (await request<{ asset: Asset }>('PATCH', `/projects/${projectId}/media/${assetId}`, { turn })).asset;
   },
   deleteMedia(projectId: string, assetId: string) {
     return request<void>('DELETE', `/projects/${projectId}/media/${assetId}`);

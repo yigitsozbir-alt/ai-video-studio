@@ -1,5 +1,5 @@
-import { CircleAlert, Film, Image as ImageIcon, Music2, RotateCw, Upload as UploadIcon, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { CircleAlert, Film, Image as ImageIcon, Music2, RotateCw, RotateCwSquare, Upload as UploadIcon, X } from 'lucide-react';
+import type { CSSProperties, ReactNode } from 'react';
 import { formatPercent } from '@/client/files';
 import type { Upload } from '@/client/uploads';
 import { isPending, type Asset } from '@/core/asset';
@@ -19,7 +19,7 @@ export function AssetPicture({ asset, children }: { asset: Asset; children?: Rea
     <TileFrame>
       {asset.coverUrl ? (
         // eslint-disable-next-line @next/next/no-img-element -- served by our own API in the right size
-        <img src={asset.coverUrl} alt="" draggable={false} loading="lazy" className="size-full object-contain" />
+        <img src={asset.coverUrl} alt="" draggable={false} loading="lazy" className="size-full object-contain" style={turnedCover(asset)} />
       ) : (
         <Icon size={22} strokeWidth={1.5} className={asset.kind === 'audio' ? 'text-sound' : 'text-faint'} aria-hidden />
       )}
@@ -29,7 +29,7 @@ export function AssetPicture({ asset, children }: { asset: Asset; children?: Rea
         </span>
       )}
       {isPending(asset) && (
-        <div className="absolute inset-x-2 bottom-2">
+        <div className={cx('absolute right-2 bottom-2', asset.coverUrl ? 'left-11' : 'left-2')}>
           <Progress
             value={asset.progress}
             label={`${asset.name} ${asset.status === 'importing' ? 'aktarılıyor' : 'hazırlanıyor'}`}
@@ -38,6 +38,30 @@ export function AssetPicture({ asset, children }: { asset: Asset; children?: Rea
       )}
       {children}
     </TileFrame>
+  );
+}
+
+/** Shows the picture turned as somebody just asked for, long before the files are. */
+function turnedCover({ missingTurn, media }: Asset): CSSProperties | undefined {
+  if (missingTurn === 0 || !media) return undefined;
+  // Lying on its side, it fits into the frame in another size.
+  const fit = (width: number, height: number) => Math.min(16 / width, 9 / height);
+  const scale = missingTurn % 2 === 0 ? 1 : fit(media.height, media.width) / fit(media.width, media.height);
+  return { transform: `rotate(${missingTurn * 90}deg) scale(${scale})` };
+}
+
+/** For pictures that lie on their side. Pressed several times, it turns further. */
+export function TurnButton({ asset, onTurn }: { asset: Asset; onTurn: () => void }) {
+  if (!asset.coverUrl) return null;
+  return (
+    <TileButton
+      label={`${asset.name}: döndür`}
+      title="Sağa döndür"
+      onClick={onTurn}
+      className="absolute bottom-1 left-1 bg-black/70 text-ink transition-opacity group-hover:opacity-100 focus-visible:opacity-100 md:pointer-fine:opacity-0"
+    >
+      <RotateCwSquare size={15} strokeWidth={1.75} aria-hidden />
+    </TileButton>
   );
 }
 

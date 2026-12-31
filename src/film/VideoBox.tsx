@@ -29,7 +29,7 @@ interface VideoBoxProps {
 export function VideoBox({ player, video, current, shots, assets, ratio, isBusy, onRender, children }: VideoBoxProps) {
   const update = current?.video && isRunning(current.video) ? current.video : null;
   const failed = current?.video?.status === 'failed' ? current.video : null;
-  const isOutdated = current !== null && video !== null && video.id !== current.video?.id && current.isByHand;
+  const isOutdated = current !== null && video !== null && video.id !== current.video?.id;
   const isUpright = (video ? video.width / video.height : ratio) < 1;
   const shape = video ? video.width / video.height : ratio;
   return (
@@ -74,7 +74,11 @@ export function VideoBox({ player, video, current, shots, assets, ratio, isBusy,
         )}
         {isOutdated && !update && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-raised py-2 pr-2 pl-3.5 text-sm">
-            <p className="min-w-0">Timeline’da elle yaptığınız değişiklikler bu videoda yok</p>
+            <p className="min-w-0">
+              {current.isByHand
+                ? 'Timeline’da elle yaptığınız değişiklikler bu videoda yok'
+                : 'Döndürdüğünüz çekimler bu videoda eski yönünde duruyor'}
+            </p>
             <Button disabled={isBusy} onClick={onRender} className="bg-lifted!">
               Videoyu güncelle
             </Button>

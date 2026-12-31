@@ -13,6 +13,7 @@ import {
   addAsset,
   addAssetAt,
   addTitle,
+  adoptTurn,
   detachAudio,
   duplicateClip,
   findSnap,
@@ -87,6 +88,21 @@ describe('adding media', () => {
     const aspectFor = (width: number, height: number) =>
       addAsset(createDocument('Test'), VIDEO, { [VIDEO]: { ...media[VIDEO], width, height } }, { at: 0 })!.document.settings.aspect;
     expect([aspectFor(1440, 1080), aspectFor(640, 480), aspectFor(3000, 2000), aspectFor(1920, 1200), aspectFor(1200, 1100)]).toEqual(['4:3', '4:3', '16:9', '16:9', '1:1']);
+  });
+
+  it('follows the first picture when that is turned', () => {
+    const tall = { ...media, phoneclip001: { ...media[VIDEO], width: 1080, height: 1920 } };
+    const first = addAsset(createDocument('Test'), 'phoneclip001', tall, { at: 0 })!.document;
+    const { document } = addAsset(first, SHORT_VIDEO, tall, { at: 0 })!;
+    expect(document.settings.aspect).toBe('9:16');
+    expect(adoptTurn(document, 'phoneclip001', media[VIDEO])).toEqual({ ...document, settings: { ...document.settings, aspect: '16:9' } });
+    // Nothing changes for any other file, or once somebody chose the format.
+    expect(adoptTurn(document, SHORT_VIDEO, media[VIDEO])).toBe(document);
+    expect(adoptTurn(document, 'phoneclip001', tall.phoneclip001)).toBe(document);
+    const chosen = updateSettings(document, { aspect: '9:16' });
+    expect(adoptTurn(chosen, 'phoneclip001', media[VIDEO])).toBe(chosen);
+    const empty = createDocument('Test');
+    expect(adoptTurn(empty, VIDEO, media[VIDEO])).toBe(empty);
   });
 
   it('respects a format the user chose before adding media', () => {

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
+import type { QuarterTurns } from '../core/asset.ts';
 import { clamp } from '../core/time.ts';
 import { writeJson } from '../server/files.ts';
 import { mapLimited } from '../server/parallel.ts';
@@ -81,6 +82,8 @@ export interface Observation {
   cast: string[];
   /** A photo has a single one. */
   moments: Moment[];
+  /** How the picture was turned. Missing when it was as it was recorded. */
+  turn?: QuarterTurns;
 }
 
 export interface WatchOptions extends FrameOptions {
@@ -122,7 +125,8 @@ export async function watchFootage(footage: readonly Footage[], options: WatchOp
   const total = parts.reduce((sum, part) => sum + part.seconds.length, 0) + photos.length;
   let done = 0;
   const count = (pictures: number) => onProgress(total === 0 ? 1 : (done += pictures) / total);
-  const finish = async (item: Footage, observation: Observation) => {
+  const finish = async (item: Footage, notes: Observation) => {
+    const observation = item.turn === 0 ? notes : { ...notes, turn: item.turn };
     item.observation = observation;
     await writeJson(path.join(item.directory, 'observation.json'), observation);
     onWatched(item, observation);

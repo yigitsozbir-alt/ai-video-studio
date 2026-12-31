@@ -25,7 +25,7 @@ export function analysisText(step: EditStep | null): string {
 function stepText({ stage, step, shots }: EditMoment): string {
   switch (stage) {
     case 'preparing':
-      return 'Çekimler hazırlanıyor';
+      return step === 'orienting' ? 'Çekimlerin yönü denetleniyor' : 'Çekimler hazırlanıyor';
     case 'analysing':
       return analysisText(step);
     case 'watching':

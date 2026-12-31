@@ -46,6 +46,15 @@ export function Feed({ events, assets }: { events: readonly EditEvent[]; assets:
 
 function Entry({ event, version, assets }: { event: EditEvent; version: number; assets: readonly Asset[] }) {
   switch (event.kind) {
+    case 'turned': {
+      const [first] = event.assetIds;
+      const name = event.assetIds.length === 1 ? assets.find(({ id }) => id === first)?.name : undefined;
+      return (
+        <p className="break-words text-soft">
+          {name ? `“${name}”` : `${event.assetIds.length} çekim`} yanlış yönde duruyordu, doğrultuldu
+        </p>
+      );
+    }
     case 'watched': {
       const asset = assets.find(({ id }) => id === event.assetId);
       return (

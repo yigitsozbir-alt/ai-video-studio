@@ -29,9 +29,10 @@ export type EditStatus = 'queued' | 'working' | 'done' | 'failed';
 export const EDIT_STAGES = ['preparing', 'analysing', 'watching', 'directing', 'rendering'] as const;
 export type EditStage = (typeof EDIT_STAGES)[number];
 
-/** What is being done within a stage. `waiting`: other work on the server comes first. */
+/** What is being done within a stage. `waiting`: other work on the server comes first. `orienting`: finding out which way is up. */
 export type EditStep =
   | 'waiting'
+  | 'orienting'
   | 'measuring'
   | 'fetching'
   | 'listening'
@@ -55,6 +56,8 @@ export interface EditMoment {
 
 /** Something that happens on the way, for the person who is waiting. */
 export type EditNews =
+  /** Footage that was recorded on its side, and is the right way up now. */
+  | { kind: 'turned'; assetIds: string[] }
   | { kind: 'watched'; assetId: string; name: string; summary: string }
   /** What the director is doing, in its own words. */
   | { kind: 'note'; text: string }

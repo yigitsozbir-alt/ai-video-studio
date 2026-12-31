@@ -9,6 +9,7 @@ import {
   DEFAULT_LAYOUT,
   DEFAULT_TEXT_STYLE,
   documentDuration,
+  isMediaClip,
   isPlayingClip,
   isVisualClip,
   laneOf,
@@ -184,6 +185,14 @@ function adoptFormat(document: ProjectDocument, info: MediaInfo, media: MediaMap
   return info.kind === 'video' && info.fps > 0
     ? changeFrameRate(withAspect, closestFrameRate(info.fps), media)
     : withAspect;
+}
+
+/** The picture that decided the format decides it again once it is turned, unless the user chose one. */
+export function adoptTurn(document: ProjectDocument, assetId: string, { width, height }: MediaInfo): ProjectDocument {
+  const first = mainTrack(document).clips.find(isMediaClip);
+  if (!document.settings.autoFormat || first?.assetId !== assetId || width === 0 || height === 0) return document;
+  const aspect = closestAspect(width, height);
+  return aspect === document.settings.aspect ? document : { ...document, settings: { ...document.settings, aspect } };
 }
 
 export interface AddResult {

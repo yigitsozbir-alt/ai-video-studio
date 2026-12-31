@@ -13,7 +13,7 @@ import { commit, createHistory, redo, rewrite, undo, type History } from '@/core
 import { createId } from '@/core/ids';
 import type { StoredProject } from '@/core/project';
 import { clamp } from '@/core/time';
-import { addAsset, addAssetAt, addCaptionLines, addTitle, removeAssetClips, type Target } from '@/core/timeline';
+import { addAsset, addAssetAt, addCaptionLines, addTitle, adoptTurn, removeAssetClips, type Target } from '@/core/timeline';
 import { locateClip } from '@/core/tracks';
 import type { ClipSource } from '@/remotion/props';
 import { Autosave, type SaveStatus } from './autosave';
@@ -72,8 +72,9 @@ function derive(assets: Asset[]): Pick<EditorState, 'assets' | 'media' | 'source
     assets,
     media: Object.fromEntries(assets.map((asset) => [asset.id, asset.media ?? undefined])),
     sources: Object.fromEntries(
+      // A file that is being turned goes on playing as it was.
       assets
-        .filter((asset) => asset.status === 'ready' && asset.media)
+        .filter(({ media }) => media !== null)
         .map((asset): [string, ClipSource] => [
           asset.id,
           { picture: asset.pictureUrl, audio: asset.audioUrl, media: asset.media!, speech: asset.speech },
@@ -461,6 +462,15 @@ export class Editor {
     }
   }
 
+  /** Turns a picture everywhere it is used. The timeline shows it as soon as the files are ready. */
+  async turnAsset(asset: Asset): Promise<void> {
+    try {
+      await this.#library.turn(asset);
+    } catch (error) {
+      this.notify(messageOf(error));
+    }
+  }
+
   /** The asset that is being dragged out of the media panel, if any. */
   get draggedAssetId(): string | null {
     return this.#draggedAssetId;
@@ -487,8 +497,13 @@ export class Editor {
   #setAssets(assets: Asset[]): void {
     this.store.setState((state) => {
       const derived = derive(assets);
+      const turned = assets.filter(({ id, media }) => media && state.media[id] && state.media[id].width !== media.width);
+      const adopt = (document: ProjectDocument) => turned.reduce((next, { id, media }) => adoptTurn(next, id, media!), document);
       return {
         assets,
+        // Undo does not turn a file back, so it does not bring back the old format either.
+        history: turned.length > 0 ? rewrite(state.history, adopt) : state.history,
+        draft: state.draft && adopt(state.draft),
         media: isSameJson(derived.media, state.media) ? state.media : derived.media,
         sources: isSameJson(derived.sources, state.sources) ? state.sources : derived.sources,
       };

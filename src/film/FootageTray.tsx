@@ -4,7 +4,7 @@ import { useStore } from 'zustand';
 import { ACCEPT_ALL, pickFiles } from '@/client/files';
 import type { Library } from '@/client/library';
 import type { Asset } from '@/core/asset';
-import { AssetCaption, AssetPicture, TileButton, UploadTile } from '@/footage/tiles';
+import { AssetCaption, AssetPicture, TileButton, TurnButton, UploadTile } from '@/footage/tiles';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { Dialog, DialogActions } from '@/ui/Dialog';
@@ -63,6 +63,7 @@ export function FootageTray({ production, onFiles, onOpenDrive }: FootageActions
               >
                 <Trash2 size={14} strokeWidth={1.75} aria-hidden />
               </TileButton>
+              <TurnButton asset={asset} onTurn={() => void production.turnAsset(asset)} />
             </AssetPicture>
             <AssetCaption asset={asset} onRetry={() => void production.retryAsset(asset.id)} />
           </li>

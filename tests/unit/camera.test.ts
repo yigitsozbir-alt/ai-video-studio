@@ -183,7 +183,7 @@ describe('camera moves', () => {
 
 const footage = (source: Source, subjects: Array<{ start: number; end: number; subject: string }> = []): Footage => ({
   ...source,
-  ...{ directory: '', recordedAt: null, file: { kind: source.kind as 'video', file: '', duration: source.media.duration, width: source.media.width, height: source.media.height } },
+  ...{ directory: '', recordedAt: null, turn: 0, file: { kind: source.kind as 'video', file: '', duration: source.media.duration, width: source.media.width, height: source.media.height } },
   observation: {
     ...{ version: 2, summary: '', cast: [] },
     moments: subjects.map(({ start, end, subject }) => ({

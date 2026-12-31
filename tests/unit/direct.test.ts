@@ -18,7 +18,7 @@ type Call = readonly [tool: string, input: Record<string, unknown>];
 type Say = Call[] | { cut: Call[] } | string;
 
 const brief: Brief = { request: 'Kısa bir film yap.', aspect: null, seconds: null, captions: null, music: null };
-const footageOf = (source: Source): Footage => ({ ...source, directory: '', file: null, recordedAt: null, observation: null });
+const footageOf = (source: Source): Footage => ({ ...source, directory: '', file: null, recordedAt: null, turn: 0, observation: null });
 const footage = [footageOf(video('V1')), footageOf(video('V2'))];
 const SCORE = {
   ...{ title: 'Deneme', tempo: 120, meter: '4/4' },

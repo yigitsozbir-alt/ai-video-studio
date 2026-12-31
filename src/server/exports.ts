@@ -16,7 +16,7 @@ import { singleton } from './singleton.ts';
 import { runInProcess } from './worker-process.ts';
 
 type StoredExport = Omit<ExportJob, 'stage' | 'progress' | 'url'> & {
-  /** Fingerprint of the timeline. Missing in the records of older versions. */
+  /** What the timeline looked like. Missing in the records of older versions. */
   timeline?: string;
 };
 
@@ -47,11 +47,20 @@ export async function listExports(projectId: string): Promise<ExportJob[]> {
 
 /** What was rendered from exactly this timeline: a finished video, or else the newest attempt. */
 export async function exportOf(projectId: string, document: ProjectDocument): Promise<ExportJob | null> {
-  const timeline = fingerprintOf(document);
+  const timeline = lookOf(document, await listStoredAssets(projectId));
   const same = (await storedExports(projectId)).filter((job) => job.timeline === timeline);
   const job = same.find(({ status }) => status === 'done') ?? same[0];
   return job ? toJob(projectId, job) : null;
 }
+
+/** The same for timelines that look and sound the same. Turning a file changes every timeline that plays it. */
+function lookOf(document: ProjectDocument, assets: readonly StoredAsset[]): string {
+  const used = usedIn(document);
+  const turned = assets.filter(({ id, turn }) => turn && used.has(id)).map(({ id, turn }) => `${id} ${turn}`);
+  return [fingerprintOf(document), ...turned.toSorted()].join(', ');
+}
+
+const usedIn = (document: ProjectDocument): Set<string | null> => new Set(document.tracks.flatMap((track) => track.clips.map(assetOf)));
 
 async function storedExports(projectId: string): Promise<StoredExport[]> {
   const ids = await listDirectory(paths.exports(projectId));
@@ -98,7 +107,7 @@ export async function createExport(
     fps,
     duration: frames / fps,
     size: null,
-    timeline: fingerprintOf(document),
+    timeline: lookOf(document, assets),
   };
   const directory = paths.export(projectId, job.id);
   const files = await collectSources(projectId, assets, path.join(directory, 'source'));
@@ -117,7 +126,7 @@ export async function createExport(
 
 async function requireAssets(projectId: string, document: ProjectDocument): Promise<StoredAsset[]> {
   const stored = new Map((await listStoredAssets(projectId)).map((asset) => [asset.id, asset]));
-  const used = new Set(document.tracks.flatMap((track) => track.clips.map(assetOf)));
+  const used = usedIn(document);
   used.delete(null);
   return Array.from(used as Set<string>, (id) => {
     const asset = stored.get(id);

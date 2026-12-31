@@ -4,7 +4,7 @@ import { ACCEPT_ALL, pickFiles } from '@/client/files';
 import type { Asset } from '@/core/asset';
 import { usesAsset } from '@/core/timeline';
 import { DriveDialog } from '@/drive/DriveDialog';
-import { AssetCaption, AssetPicture, TileButton, UploadTile } from '@/footage/tiles';
+import { AssetCaption, AssetPicture, TileButton, TurnButton, UploadTile } from '@/footage/tiles';
 import { Button, IconButton } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { Dialog, DialogActions } from '@/ui/Dialog';
@@ -185,6 +185,7 @@ function AssetTile({
         >
           <Trash2 size={14} strokeWidth={1.75} aria-hidden />
         </TileButton>
+        <TurnButton asset={asset} onTurn={() => void editor.turnAsset(asset)} />
       </AssetPicture>
       <AssetCaption asset={asset} onRetry={() => void editor.retryAsset(asset.id)} />
     </li>

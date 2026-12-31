@@ -36,7 +36,7 @@ function bitsOf(id: number, frame: number): number[] {
   return Array.from({ length: BITS }, (_, index) => (code >> (BITS - 1 - index)) & 1);
 }
 
-async function barcodePng(id: number, frame: number, width: number, height: number): Promise<Buffer> {
+export async function barcodePng(id: number, frame: number, width: number, height: number): Promise<Buffer> {
   const pixels = Buffer.from(bitsOf(id, frame).map((bit) => (bit ? 235 : 20)));
   return sharp(pixels, { raw: { width: BITS, height: 1, channels: 1 } })
     .resize(width, height, { kernel: 'nearest', fit: 'fill' })

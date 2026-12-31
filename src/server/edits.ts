@@ -1,7 +1,7 @@
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { isPending } from '../core/asset.ts';
+import { isPending, type QuarterTurns } from '../core/asset.ts';
 import { assetOf, documentDuration, documentSchema, type ProjectDocument } from '../core/document.ts';
 import {
   shotsOf,
@@ -12,6 +12,7 @@ import {
   type EditJob,
   type EditList,
   type EditMoment,
+  type EditNews,
   type EditStage,
   type EditStatus,
   type EditUpdate,
@@ -21,19 +22,22 @@ import type { ExportJob } from '../core/export.ts';
 import { createId } from '../core/ids.ts';
 import { UNNAMED, type ProjectSummary, type StoredProject } from '../core/project.ts';
 import { removeAssetClips } from '../core/timeline.ts';
-import { labelAll, toRecord } from '../director/footage.ts';
+import { Claude, ClaudeError } from '../director/claude.ts';
+import { fileOf, labelAll, toRecord } from '../director/footage.ts';
+import { findTurns } from '../director/orient.ts';
 import { FILM_FILE, type DirectJob, type DirectReport, type Film } from '../worker/messages.ts';
 import { analysisFinished, retryAnalysis } from './analysis.ts';
-import { listStoredAssets, type StoredAsset } from './asset-store.ts';
-import { addSounds, listAssets } from './assets.ts';
+import { listStoredAssets, updateAsset, type StoredAsset } from './asset-store.ts';
+import { addSounds, coverOf, listAssets, turnAsset } from './assets.ts';
 import { claudeProblem } from './claude.ts';
 import { config } from './config.ts';
 import { HttpError } from './errors.ts';
 import { createExport, deleteExport, exportOf, getExport, knownCause, listExports } from './exports.ts';
+import { toolchains } from './ffmpeg.ts';
 import { listDirectory, readJson, writeJson } from './files.ts';
 import { withLock } from './lock.ts';
 import { paths } from './paths.ts';
-import { coverUrl, fingerprintOf, getProject, listProjects, replaceDocument } from './projects.ts';
+import { fingerprintOf, getProject, listProjects, replaceDocument } from './projects.ts';
 import { JobQueue } from './queue.ts';
 import { singleton } from './singleton.ts';
 import { runInProcess } from './worker-process.ts';
@@ -91,11 +95,10 @@ export function refuseWhileEditing(projectId: string): void {
 
 export async function projectSummaries(): Promise<ProjectSummary[]> {
   return Promise.all(
-    (await listProjects()).map(async (project) => ({
-      ...project,
-      coverUrl: project.coverUrl ?? coverUrl(project.id, await firstFootage(project.id)),
-      isEditing: isEditing(project.id),
-    })),
+    (await listProjects()).map(async ({ picture, ...project }) => {
+      const cover = picture ?? (await firstFootage(project.id));
+      return { ...project, coverUrl: cover && (await coverOf(project.id, cover)), isEditing: isEditing(project.id) };
+    }),
   );
 }
 
@@ -133,6 +136,10 @@ class Running {
 
   warn(text: string): void {
     if (!this.edit.warnings.includes(text)) this.note({ warnings: [...this.edit.warnings, text] });
+  }
+
+  tell(news: EditNews): void {
+    this.note({ events: [...this.edit.events, { at: now(), ...news }].slice(-MOST_EVENTS) });
   }
 
   at(stage: EditStage, change: Partial<EditMoment> = {}): void {
@@ -343,6 +350,7 @@ async function makeVideo(projectId: string, running: Running, signal: AbortSigna
   if (!(await readJson<Film>(file))) {
     running.note({ events: [], warnings: [] });
     const footage = await footageReady(projectId, running, signal);
+    await footageUpright(projectId, footage, running, signal);
     await footageAnalysed(projectId, running, signal);
     await makeFilm(projectId, footage, running, signal);
   }
@@ -354,16 +362,21 @@ async function makeVideo(projectId: string, running: Running, signal: AbortSigna
   await renderVideo(projectId, running, document, signal);
 }
 
-/** Waits for files that are still on their way or being prepared. Returns the ids of those that can be used. */
-async function footageReady(projectId: string, running: Running, signal: AbortSignal): Promise<Set<string>> {
+/** Waits for files that are still on their way or being prepared. */
+async function filesPrepared(projectId: string, running: Running, signal: AbortSignal): Promise<void> {
   for (;;) {
     // Listing them also starts work again that a restart interrupted.
     const footage = (await listAssets(projectId)).filter(({ made, status }) => !made && status !== 'failed');
-    if (!footage.some(isPending)) break;
+    if (!footage.some(isPending)) return;
     const parts = footage.map(({ status, progress }) => (status === 'ready' ? 1 : status === 'processing' ? 0.5 + progress / 2 : progress / 2));
     running.at('preparing', { fraction: parts.reduce((sum, part) => sum + part, 0) / parts.length });
     await sleep(POLL, undefined, { signal });
   }
+}
+
+/** Returns the ids of the files that can be used. */
+async function footageReady(projectId: string, running: Running, signal: AbortSignal): Promise<Set<string>> {
+  await filesPrepared(projectId, running, signal);
   const footage = (await listAssets(projectId)).filter(({ made }) => !made);
   for (const { name, status, error } of footage) {
     if (status === 'failed') running.warn(`“${name}” kullanılamadı. ${error ?? ''}`.trim());
@@ -373,6 +386,55 @@ async function footageReady(projectId: string, running: Running, signal: AbortSi
     throw new HttpError(409, 'no_footage', 'Kurgulanabilecek bir video ya da fotoğraf kalmadı.');
   }
   return new Set(usable.map(({ id }) => id));
+}
+
+/** Turns footage that was recorded on its side, once and before anybody looks at it more closely. */
+async function footageUpright(projectId: string, usable: ReadonlySet<string>, running: Running, signal: AbortSignal): Promise<void> {
+  // Whoever put a file on a timeline knows how it lies.
+  const known = await playedAnywhere(projectId);
+  const assets = (await listStoredAssets(projectId)).filter(({ id, isOriented }) => usable.has(id) && !isOriented && !known.has(id));
+  const labels = labelAll(assets);
+  const recordings = assets.flatMap((asset) => {
+    const file = fileOf(toRecord(asset, labels[asset.id]!, paths.asset(projectId, asset.id)));
+    return file ? [{ id: asset.id, label: labels[asset.id]!, file }] : [];
+  });
+  if (recordings.length === 0) return;
+  running.at('preparing', { step: 'orienting' });
+
+  const [tools] = await toolchains();
+  if (!tools) throw new Error('No usable FFmpeg was found');
+  const claude = new Claude({ model: config.claudeModel, signal });
+  let turns: Map<string, QuarterTurns>;
+  try {
+    turns = await findTurns(recordings, { claude, tools, signal, parallel: config.claudeConcurrency });
+  } catch (error) {
+    if (error instanceof ClaudeError) throw new HttpError(502, 'claude_failed', error.message, { detail: error.details });
+    throw error;
+  } finally {
+    running.note({ cost: sumOf(running.edit.cost, claude.cost.total) });
+  }
+  for (const { id } of recordings) {
+    const turn = turns.get(id);
+    if (turn) await turnAsset(projectId, id, turn);
+    else await updateAsset(projectId, id, { isOriented: true });
+  }
+  if (turns.size === 0) return;
+  await filesPrepared(projectId, running, signal);
+  for (const { id, status } of await listStoredAssets(projectId)) {
+    if (!turns.has(id) || status !== 'failed') continue;
+    // Its files from before are still there, and better than nothing.
+    await turnAsset(projectId, id, 0);
+    turns.delete(id);
+  }
+  if (turns.size > 0) running.tell({ kind: 'turned', assetIds: [...turns.keys()] });
+}
+
+/** Files that play on the timeline, in a film of the AI or on a timeline that was put aside. */
+async function playedAnywhere(projectId: string): Promise<Set<string | null>> {
+  const ids = await listDirectory(paths.edits(projectId));
+  const films = await Promise.all(ids.map((id) => readJson<Film>(filmFile(projectId, id))));
+  const timelines = [await getProject(projectId), ...(await keptTimelines(projectId)), ...films.filter((film) => film !== null)];
+  return new Set(timelines.flatMap(({ document }) => document.tracks.flatMap(({ clips }) => clips.map(assetOf))));
 }
 
 async function footageAnalysed(projectId: string, running: Running, signal: AbortSignal): Promise<void> {
@@ -437,9 +499,9 @@ async function direct(job: DirectJob, running: Running, signal: AbortSignal): Pr
   const problems: EditError[] = [];
   const onReport = (report: DirectReport) => {
     if (report.type === 'moment') running.moment = report.moment;
-    else if (report.type === 'news') running.note({ events: [...running.edit.events, { at: now(), ...report.news }].slice(-MOST_EVENTS) });
+    else if (report.type === 'news') running.tell(report.news);
     else if (report.type === 'warning') running.warn(report.text);
-    else if (report.type === 'cost') running.note({ cost: spent ? sumOf(spent, report.cost) : report.cost });
+    else if (report.type === 'cost') running.note({ cost: sumOf(spent, report.cost) });
     else problems.push(report.error);
   };
   try {
@@ -451,8 +513,9 @@ async function direct(job: DirectJob, running: Running, signal: AbortSignal): Pr
   }
 }
 
-/** What earlier attempts have cost counts as well. */
-function sumOf(a: Cost, b: Cost): Cost {
+/** What was spent before counts as well. */
+function sumOf(a: Cost | null, b: Cost): Cost {
+  if (!a) return b;
   const dollars = a.dollars === null || b.dollars === null ? null : a.dollars + b.dollars;
   return { requests: a.requests + b.requests, input: a.input + b.input, output: a.output + b.output, dollars };
 }

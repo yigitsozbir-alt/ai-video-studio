@@ -13,7 +13,7 @@ import * as restoreRoute from '../../src/app/api/projects/[projectId]/restore/ro
 import * as projectRoute from '../../src/app/api/projects/[projectId]/route.ts';
 import * as projectsRoute from '../../src/app/api/projects/route.ts';
 import { documentDuration } from '../../src/core/document.ts';
-import { stampOf, type EditEvent, type EditJob, type EditList, type EditUpdate } from '../../src/core/edit.ts';
+import type { EditJob } from '../../src/core/edit.ts';
 import type { ExportJob } from '../../src/core/export.ts';
 import { UNNAMED, type ProjectSummary, type StoredProject } from '../../src/core/project.ts';
 import { trimClip } from '../../src/core/timeline.ts';
@@ -24,7 +24,9 @@ import { exportsIdle } from '../../src/server/exports.ts';
 import { resumeWork } from '../../src/server/startup.ts';
 import { call, createProject, expectFailure, listMedia, upload } from '../support/api.ts';
 import { installedHeadlessShell } from '../support/browser.ts';
-import { Failure, FakeClaude, REFUSAL, type Call, type Turn } from '../support/claude.ts';
+import { Failure, FakeClaude, REFUSAL } from '../support/claude.ts';
+import { ask, BRIEF, editIn, finished, getEdit, getProject, listEdits, projectWith, start, videoOf } from '../support/edits.ts';
+import { compose, FINISH, simple, submit } from '../support/film.ts';
 import { makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel } from '../support/media.ts';
 
 /** From a wish to an MP4, with everything real except for the model. */
@@ -53,89 +55,6 @@ afterAll(async () => {
 });
 beforeEach(() => claude.forget());
 
-/* ------------------------------------------------------------------ */
-/* Talking to the app                                                  */
-/* ------------------------------------------------------------------ */
-
-const BRIEF = { request: 'Kısa ve sakin bir film olsun.', aspect: null, seconds: null, captions: null, music: null };
-
-const ask = (projectId: string, change: Partial<typeof BRIEF> & { isChange?: boolean } = {}) =>
-  call(editsRoute.POST, 'POST', { projectId }, { body: { ...BRIEF, isChange: false, ...change } });
-
-const editIn = async (response: Response) => ((await response.json()) as { edit: EditJob }).edit;
-
-async function start(...[projectId, change]: Parameters<typeof ask>): Promise<EditJob> {
-  const response = await ask(projectId, change);
-  expect(response.status).toBe(202);
-  return editIn(response);
-}
-
-async function followEdit(projectId: string, editId: string, known?: string): Promise<EditUpdate> {
-  const query = known === undefined ? '' : `?${new URLSearchParams({ known })}`;
-  return ((await (await call(editRoute.GET, 'GET', { projectId, editId }, { query })).json()) as { edit: EditUpdate }).edit;
-}
-const getEdit = (projectId: string, editId: string) => followEdit(projectId, editId) as Promise<EditJob>;
-const listEdits = async (projectId: string) => (await (await call(editsRoute.GET, 'GET', { projectId })).json()) as EditList;
-const getProject = async (projectId: string) =>
-  ((await (await call(projectRoute.GET, 'GET', { projectId })).json()) as { project: StoredProject }).project;
-
-/** Watches an edit the way the page does. */
-async function finished(projectId: string, { id: editId }: Pick<EditJob, 'id'>): Promise<EditJob & { stages: string[] }> {
-  const stages: string[] = [];
-  let events: EditEvent[] = [];
-  for (;;) {
-    const update = await followEdit(projectId, editId, stampOf(events));
-    if (update.events) expect(stampOf(update.events)).not.toBe(stampOf(events));
-    events = update.events ?? events;
-    const edit = { ...update, events };
-    const stage = edit.moment?.stage;
-    if (stage && edit.status === 'working' && stages.at(-1) !== stage) stages.push(stage);
-    if (edit.status === 'done' || edit.status === 'failed') return { ...edit, stages };
-    // Often enough to ask for the next thing the moment that this one is over.
-    await sleep(5);
-  }
-}
-
-async function videoOf(projectId: string, { id, video }: EditJob): Promise<string> {
-  const response = await call(exportFileRoute.GET, 'GET', { projectId, jobId: video!.id });
-  expect(response.status).toBe(200);
-  const file = path.join(root, `${id}.mp4`);
-  await writeFile(file, Buffer.from(await response.arrayBuffer()));
-  return file;
-}
-
-async function projectWith(videos: Record<string, Buffer>, name: string = UNNAMED): Promise<string> {
-  const { id } = await createProject(name);
-  for (const [file, content] of Object.entries(videos)) await upload(id, content, file);
-  return id;
-}
-
-/* ------------------------------------------------------------------ */
-/* What the model does                                                 */
-/* ------------------------------------------------------------------ */
-
-const SCORE = {
-  ...{ title: 'Sakin', tempo: 120, meter: '4/4' },
-  parts: [{ name: 'theme', instrument: 'flute' }],
-  sections: [{ name: 'all', bars: 2, play: [{ part: 'theme', notes: 'A4' }] }],
-};
-const PLAN = {
-  ...{ title: 'Çubukların dansı', story: 'Çubuklar gelir ve gider.', format: { aspect: '16:9', fps: 30 }, language: 'tr' },
-  shots: [
-    { id: 's1', source: 'V1', in: 0.5, out: 1.5, volume: 0.5, why: 'Açılış.' },
-    { id: 's2', source: 'V2', in: 1, beats: 2, volume: 0, why: 'Vuruşa oturur.' },
-    { id: 's3', source: 'V1', in: 2, out: 3, volume: 0, why: 'Kapanış.' },
-  ],
-  music: [{ id: 'music', source: 'M1', volume: 0.7 }],
-  sounds: [{ id: 'bell', source: 'ding', start: { shot: 's2' } }],
-};
-const FINISH: Call = { tool: 'finish', input: { summary: 'Çubuklar dans eder.', decisions: ['Kısa tuttum, çünkü çekim az.'] } };
-const submit = (plan: object = PLAN): Call => ({ tool: 'submit_plan', input: { note: 'Kurguyu kuruyorum.', plan } });
-
-const SIMPLE_PLAN = { ...PLAN, title: 'Yalın', shots: [{ id: 's1', source: 'V1', in: 0, out: 1, why: 'Tek çekim.' }], music: [], sounds: [] };
-/** The shortest way to a film. */
-const simple = ({ number }: Turn): Call[] => (number === 1 ? [submit(SIMPLE_PLAN)] : [FINISH]);
-
 describe('a film', () => {
   let projectId: string;
   let first: EditJob;
@@ -148,7 +67,7 @@ describe('a film', () => {
         if (number === 1) {
           return [
             { tool: 'look_at_footage', input: { note: 'Çekimlere yakından bakıyorum.', views: [{ source: 'V1', from: 0, to: 3, pictures: 4 }] } },
-            { tool: 'compose_music', input: { note: 'Sakin bir müzik yazıyorum.', score: SCORE } },
+            compose,
           ];
         }
         if (number === 2) return [submit()];
@@ -210,7 +129,7 @@ describe('a film', () => {
   it('comes as an MP4 with the pictures, the music and the sounds of the plan', async () => {
     const edit = await getEdit(projectId, first.id);
     expect(edit.video).toMatchObject({ status: 'done', width: 1920, height: 1080, fps: 30, name: 'Çubukların dansı' });
-    const file = await videoOf(projectId, edit);
+    const file = await videoOf(projectId, edit, root);
     const range = (id: number, from: number, count: number) => Array.from({ length: count }, (_, index) => `${id}:${from + index}`);
     expect(await readFrames(file)).toEqual([...range(1, 15, 30), ...range(2, 30, 30), ...range(1, 60, 30)]);
     const sound = await readSound(file);
@@ -271,7 +190,7 @@ describe('a film', () => {
     expect(kept).toEqual([{ id: expect.any(String) as string, at: expect.any(String) as string, editId: first.id, seconds: 3 }]);
     // The same piece of music goes on playing. It is not added once more.
     expect((await listMedia(projectId)).filter(({ made }) => made)).toHaveLength(2);
-    expect(await readFrames(await videoOf(projectId, second))).toHaveLength(66);
+    expect(await readFrames(await videoOf(projectId, second, root))).toHaveLength(66);
   });
 
   it('gives way to an earlier version and comes back', async () => {
@@ -361,7 +280,8 @@ describe('when something is wrong', () => {
       ...{ status: 'failed', moment: { stage: 'directing' }, result: null, video: null },
       error: { message: 'Claude hesabının bakiyesi yetmiyor ya da ödemesinde bir sorun var.', detail: 'Your credit balance is too low.' },
     });
-    expect(failed.cost).toMatchObject({ requests: 1 });
+    // It asked which way is up, what can be seen, and the director.
+    expect(failed.cost).toMatchObject({ requests: 2 });
 
     // Now the film is made, but it cannot be drawn.
     const browser = process.env.RENDER_BROWSER_EXECUTABLE;
@@ -385,9 +305,9 @@ describe('when something is wrong', () => {
     const done = await again();
     expect(done).toMatchObject({ status: 'done', error: null, result: { title: 'Yalın' }, video: { status: 'done', name: 'Tatil' } });
     expect(claude.requests).toBe(0);
-    // One look at the video, two answers of the director and a review.
-    expect(done.cost).toMatchObject({ requests: 4 });
-    expect(await readFrames(await videoOf(projectId, done))).toHaveLength(30);
+    // The direction of the video, a look at it, two answers of the director and a review.
+    expect(done.cost).toMatchObject({ requests: 5 });
+    expect(await readFrames(await videoOf(projectId, done, root))).toHaveLength(30);
   });
 
   it('makes the film without what cannot be used', async () => {

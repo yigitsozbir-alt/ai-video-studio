@@ -1,5 +1,5 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import { isPending, type Asset } from '@/core/asset';
+import { addTurns, isPending, type Asset } from '@/core/asset';
 import type { ImportItem, ImportResult } from '@/core/drive';
 import { isSameJson } from '@/core/equal';
 import { api } from './api';
@@ -99,8 +99,16 @@ export class Library {
   }
 
   async retry(assetId: string): Promise<void> {
-    const asset = await api.retryMedia(this.projectId, assetId);
-    this.#change((assets) => assets.map((other) => (other.id === assetId ? asset : other)));
+    this.#replace(await api.retryMedia(this.projectId, assetId));
+  }
+
+  /** Turns a picture by a quarter, clockwise. */
+  async turn({ id, turn }: Asset): Promise<void> {
+    this.#replace(await api.turnMedia(this.projectId, id, addTurns(turn, 1)));
+  }
+
+  #replace(asset: Asset): void {
+    this.#change((assets) => assets.map((other) => (other.id === asset.id ? asset : other)));
     this.refresh();
   }
 

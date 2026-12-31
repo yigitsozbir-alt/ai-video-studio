@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import sharp, { type Metadata } from 'sharp';
-import type { MediaInfo, ThumbnailStrip } from '../core/asset.ts';
+import sharp, { type Metadata, type Sharp } from 'sharp';
+import type { MediaInfo, QuarterTurns, ThumbnailStrip } from '../core/asset.ts';
 import { clamp } from '../core/time.ts';
 import { HttpError } from './errors.ts';
 import { ffmpeg, probe, toolchains, type ProbeResult, type ProbeStream, type Toolchain } from './ffmpeg.ts';
@@ -21,7 +21,8 @@ import { openHeic } from './heic.ts';
  *   peaks.bin                   waveform, one byte per peak
  *
  * The export draws from the original file. Only sources that Chromium and
- * Remotion cannot decode reliably also get a high-quality render copy.
+ * Remotion cannot decode reliably also get a high-quality render copy, and so do
+ * those that somebody turned.
  */
 
 export interface PreparedMedia {
@@ -33,9 +34,13 @@ export interface PreparedMedia {
   peaksPerSecond: number | null;
   /** When the camera recorded it, as 2026-07-12T14:03:20. */
   recordedAt?: string | null;
+  /** How the picture was turned. Missing when it is as it was recorded. */
+  turn?: QuarterTurns;
 }
 
 interface PrepareOptions {
+  /** Added to how the camera says that it was held. */
+  turn?: QuarterTurns;
   signal?: AbortSignal;
   onProgress?: (fraction: number) => void;
 }
@@ -56,10 +61,10 @@ const unreadable = () =>
 export async function prepareMedia(
   input: string,
   directory: string,
-  { signal, onProgress = () => {} }: PrepareOptions = {},
+  { turn = 0, signal, onProgress = () => {} }: PrepareOptions = {},
 ): Promise<PreparedMedia> {
   const image = await readImage(input, signal);
-  if (image) return prepareImage(image, directory);
+  if (image) return prepareImage(image, directory, turn);
 
   const available = await toolchains();
   if (available.length === 0) {
@@ -69,7 +74,7 @@ export async function prepareMedia(
   let failure: unknown;
   for (const tools of available) {
     try {
-      return await prepareWith(tools, input, directory, { signal, onProgress });
+      return await prepareWith(tools, input, directory, { turn, signal, onProgress });
     } catch (error) {
       if (signal?.aborted) throw error;
       failure = error;
@@ -108,12 +113,11 @@ async function readImage(input: string, signal: AbortSignal | undefined): Promis
   return { input: opened, metadata: { ...(await sharp(opened).metadata()), exif: metadata.exif } };
 }
 
-async function prepareImage({ input, metadata }: Photo, directory: string): Promise<PreparedMedia> {
-  const { width, height } = metadata.autoOrient;
+async function prepareImage({ input, metadata }: Photo, directory: string, turn: QuarterTurns): Promise<PreparedMedia> {
+  const { width, height } = turned(metadata.autoOrient, turn);
+  const upright = () => sharp(input).autoOrient().rotate(turn * 90);
   const fitted = (longSide: number) =>
-    sharp(input)
-      .autoOrient()
-      .resize({ width: longSide, height: longSide, fit: 'inside', withoutEnlargement: true });
+    upright().resize({ width: longSide, height: longSide, fit: 'inside', withoutEnlargement: true });
   const strip = { count: 1, columns: 1, ...stripCell(width, height) };
   let isTransparent = false;
   try {
@@ -122,9 +126,8 @@ async function prepareImage({ input, metadata }: Photo, directory: string): Prom
     await Promise.all([
       fitted(3840).webp({ quality: 92 }).toFile(path.join(directory, 'render.webp')),
       fitted(1600).webp({ quality: 85 }).toFile(path.join(directory, 'preview.webp')),
-      makeCover(input, directory),
-      sharp(input)
-        .autoOrient()
+      makeCover(upright(), directory),
+      upright()
         .resize(strip.width, strip.height, { fit: 'cover' })
         .flatten({ background: '#1c1c1f' })
         .jpeg({ quality: 80 })
@@ -142,7 +145,13 @@ async function prepareImage({ input, metadata }: Photo, directory: string): Prom
     strip,
     peaksPerSecond: null,
     recordedAt: earliestDate(metadata.exif?.toString('latin1') ?? ''),
+    ...(turn !== 0 && { turn }),
   };
+}
+
+/** A quarter turn swaps the sides. */
+function turned({ width, height }: { width: number; height: number }, turn: QuarterTurns): { width: number; height: number } {
+  return turn % 2 === 1 ? { width: height, height: width } : { width, height };
 }
 
 /** Cameras write several dates into a photo. The first one is when it was taken. */
@@ -166,7 +175,7 @@ async function prepareWith(
   tools: Toolchain,
   input: string,
   directory: string,
-  { signal, onProgress }: Required<Pick<PrepareOptions, 'onProgress'>> & Pick<PrepareOptions, 'signal'>,
+  { turn, signal, onProgress }: Required<Pick<PrepareOptions, 'turn' | 'onProgress'>> & Pick<PrepareOptions, 'signal'>,
 ): Promise<PreparedMedia> {
   const file = (name: string) => path.join(directory, name);
   const source = await probe(tools, input, signal);
@@ -175,7 +184,7 @@ async function prepareWith(
   const audio = source.streams.find((stream) => stream.codec_type === 'audio');
   if (!video && !audio) throw unreadable();
 
-  const picture = video ? describePicture(source, video) : null;
+  const picture = video ? describePicture(source, video, turn) : null;
   const outputs: string[] = [];
   if (video && picture) {
     outputs.push(...videoOutput(video, picture, 'preview', file('preview.mp4')));
@@ -197,6 +206,9 @@ async function prepareWith(
     signal,
     onProgress: (seconds) => onProgress(expected > 0 ? clamp(seconds / expected, 0, 1) * 0.92 : 0),
   });
+  if (video && picture && picture.copyRotation !== null) {
+    await copyPicture(tools, input, video, picture.copyRotation, file('render.mp4'), signal);
+  }
 
   // Measure the result rather than trusting the header of the upload.
   const result = await probe(tools, file(video ? 'preview.mp4' : 'audio.m4a'), signal);
@@ -211,7 +223,7 @@ async function prepareWith(
       signal,
       inputOptions: ['-ss', String(at)],
     });
-    await makeCover(still, directory);
+    await makeCover(sharp(still), directory);
     await rm(still, { force: true });
   }
   const strip = picture ? await makeStrip(tools, directory, picture, duration, signal) : null;
@@ -229,12 +241,13 @@ async function prepareWith(
       fps: picture?.fps ?? 0,
     },
     picture: video ? 'preview.mp4' : null,
-    renderPicture: picture ? (picture.needsRenderCopy ? 'render.mp4' : 'original') : null,
+    renderPicture: picture ? (picture.needsRenderCopy || picture.copyRotation !== null ? 'render.mp4' : 'original') : null,
     hasAudioFile: audio !== undefined,
     strip,
     peaksPerSecond: audio ? PEAKS_PER_SECOND : null,
     // iPhones also write down the local time.
     recordedAt: plausibleDate(source.format.tags?.['com.apple.quicktime.creationdate'] ?? source.format.tags?.creation_time),
+    ...(picture && turn !== 0 && { turn }),
   };
 }
 
@@ -244,7 +257,10 @@ interface Picture {
   height: number;
   fps: number;
   hdrTransfer: string | null;
+  turn: QuarterTurns;
   needsRenderCopy: boolean;
+  /** Degrees to write into a copy of a turned video that is otherwise fine. Null when it needs none. */
+  copyRotation: number | null;
 }
 
 function parseRatio(text: string | undefined, separator: string): number {
@@ -262,13 +278,14 @@ export function nominalFrameRate(stream: Pick<ProbeStream, 'avg_frame_rate' | 'r
   return [24, 25, 30, 50, 60].find((rate) => average <= rate * 1.02) ?? MAX_FPS;
 }
 
-function describePicture(source: ProbeResult, video: ProbeStream): Picture {
+function describePicture(source: ProbeResult, video: ProbeStream, turn: QuarterTurns): Picture {
   const pixelAspect = parseRatio(video.sample_aspect_ratio, ':') || 1;
   const storedWidth = Math.round((video.width ?? 0) * pixelAspect);
   const storedHeight = video.height ?? 0;
   if (storedWidth < 2 || storedHeight < 2) throw unreadable();
-  const rotation = video.side_data_list?.find((data) => data.rotation !== undefined)?.rotation ?? 0;
+  const { rotation = 0, displaymatrix } = video.side_data_list?.find((data) => data.rotation !== undefined) ?? {};
   const sideways = Math.abs(rotation) % 180 === 90;
+  const shown = sideways ? { width: storedHeight, height: storedWidth } : { width: storedWidth, height: storedHeight };
 
   const hdrTransfer =
     video.color_transfer === 'smpte2084' || video.color_transfer === 'arib-std-b67' ? video.color_transfer : null;
@@ -277,15 +294,39 @@ function describePicture(source: ProbeResult, video: ProbeStream): Picture {
     /\b(mov|matroska)\b/.test(container) &&
     ['h264', 'hevc', 'vp8', 'vp9', 'av1'].includes(video.codec_name ?? '') &&
     pixelAspect === 1;
+  // HDR is converted once here, so the preview and the export share the same colours.
+  const isFine = isReliable && hdrTransfer === null;
+  // How to turn the picture is only a note in these files. Changing it costs no quality.
+  const canCopy = isFine && /\bmov\b/.test(container) && Math.abs(rotation) % 90 === 0 && !isMirrored(displaymatrix);
 
   return {
-    width: sideways ? storedHeight : storedWidth,
-    height: sideways ? storedWidth : storedHeight,
+    ...turned(shown, turn),
     fps: nominalFrameRate(video),
     hdrTransfer,
-    // HDR is converted once here, so the preview and the export share the same colours.
-    needsRenderCopy: !isReliable || hdrTransfer !== null,
+    turn,
+    needsRenderCopy: !isFine || (turn !== 0 && !canCopy),
+    // FFmpeg counts the other way round.
+    copyRotation: canCopy && turn !== 0 ? rotation - turn * 90 : null,
   };
+}
+
+/** Whether a video is shown as in a mirror. Some apps do that with selfies. */
+function isMirrored(matrix: string | undefined): boolean {
+  const [a = 1, b = 0, , c = 0, d = 1] = (matrix?.match(/-?\d+(?![\d:])/g) ?? []).map(Number);
+  return a * d - b * c < 0;
+}
+
+/** Writes the picture into another file as it is, with a new note about how it is to be turned. */
+async function copyPicture(
+  tools: Toolchain,
+  input: string,
+  video: ProbeStream,
+  rotation: number,
+  output: string,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const outputs = ['-map', `0:${video.index}`, '-c', 'copy', '-map_metadata', '-1', '-movflags', '+faststart', '-f', 'mp4', output];
+  await ffmpeg(tools, input, outputs, { signal, inputOptions: [`-display_rotation:${video.index}`, String(rotation)] });
 }
 
 /** Scales the short side down to `limit`. H.264 needs even dimensions. */
@@ -306,11 +347,15 @@ function toneMap(transfer: string): string[] {
   ];
 }
 
+const TURNS: Record<QuarterTurns, string[]> = { 0: [], 1: ['transpose=clock'], 2: ['hflip', 'vflip'], 3: ['transpose=cclock'] };
+
 function videoOutput(stream: ProbeStream, picture: Picture, purpose: 'preview' | 'render', file: string): string[] {
   const limit =
     purpose === 'preview' ? PREVIEW_SHORT_SIDE : picture.hdrTransfer ? HDR_RENDER_SHORT_SIDE : RENDER_SHORT_SIDE;
   const size = fitShortSide(picture.width, picture.height, limit);
   const filters = [
+    // These come after the turn that the file itself asks for.
+    ...TURNS[picture.turn],
     `scale=${size.width}:${size.height}:flags=bicubic`,
     ...(picture.hdrTransfer ? toneMap(picture.hdrTransfer) : []),
     'format=yuv420p',
@@ -334,9 +379,8 @@ function stripCell(width: number, height: number): { width: number; height: numb
   return { width: clamp(Math.round((STRIP_HEIGHT * width) / height), 24, 320), height: STRIP_HEIGHT };
 }
 
-async function makeCover(picture: string | Buffer, directory: string): Promise<void> {
-  await sharp(picture)
-    .autoOrient()
+async function makeCover(picture: Sharp, directory: string): Promise<void> {
+  await picture
     .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true })
     .flatten({ background: '#1c1c1f' })
     .jpeg({ quality: 80 })

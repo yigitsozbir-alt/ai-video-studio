@@ -1,5 +1,5 @@
 import type { Transcriber } from '../core/analysis.ts';
-import type { AssetKind, MediaInfo } from '../core/asset.ts';
+import type { AssetKind, MediaInfo, QuarterTurns } from '../core/asset.ts';
 import type { ProjectDocument } from '../core/document.ts';
 import type { Brief, Cost, EditError, EditMoment, EditNews, EditResult, Effort } from '../core/edit.ts';
 import type { ExportStage } from '../core/export.ts';
@@ -42,6 +42,8 @@ export interface AnalysisSource {
   kind: AssetKind;
   directory: string;
   media: MediaInfo;
+  /** How its picture is turned. */
+  turn: QuarterTurns;
   hasPicture: boolean;
   hasSound: boolean;
   /** Parts that are missing. */

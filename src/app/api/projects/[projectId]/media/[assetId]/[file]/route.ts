@@ -6,6 +6,7 @@ type Context = RouteContext<'/api/projects/[projectId]/media/[assetId]/[file]'>;
 
 export const GET = route(async (request, { params }: Context) => {
   const { projectId, assetId, file: name } = await params;
-  const { file, contentType } = publicFile(projectId, assetId, name);
-  return fileResponse(request, file, { contentType, immutable: true });
+  const turn = Number(new URL(request.url).searchParams.get('turn') ?? 0);
+  const { file, ...options } = await publicFile(projectId, assetId, name, turn);
+  return fileResponse(request, file, options);
 });

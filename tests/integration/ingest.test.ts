@@ -2,6 +2,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { QuarterTurns } from '../../src/core/asset.ts';
 import { nominalFrameRate, PeakCollector, prepareMedia } from '../../src/server/ingest.ts';
 import { writeHeic } from '../support/heic.ts';
 import { decodeBarcode, ffmpegBundled, makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';
@@ -13,11 +14,11 @@ beforeAll(async () => {
 });
 afterAll(() => remove());
 
-async function prepare(input: string) {
-  const directory = `${input}.out`;
+async function prepare(input: string, turn: QuarterTurns = 0) {
+  const directory = `${input}.out${turn}`;
   await mkdir(directory);
   const steps: number[] = [];
-  const prepared = await prepareMedia(input, directory, { onProgress: (fraction) => steps.push(fraction) });
+  const prepared = await prepareMedia(input, directory, { turn, onProgress: (fraction) => steps.push(fraction) });
   return { prepared, steps, out: (name: string) => path.join(directory, name) };
 }
 
@@ -158,6 +159,120 @@ describe('difficult sources', () => {
     const { prepared, out } = await prepare(input);
     expect(prepared.renderPicture).toBe('original');
     expect(await readFrames(out('preview.mp4'))).toEqual(numbered(8, 10));
+  });
+});
+
+describe('a picture that is turned', () => {
+  const TURNS = [1, 2, 3] as const;
+  /** What a video holds, whatever is written around it. */
+  const contentOf = (file: string) =>
+    ffmpegBundled(['-i', file, '-map', '0:v', '-c', 'copy', '-bsf:v', 'h264_mp4toannexb', '-f', 'h264', 'pipe:1']);
+
+  type Colour = 'red' | 'green' | 'blue' | 'white' | 'black';
+  const LEVELS: Record<Colour, number[]> = { red: [255, 0, 0], green: [0, 255, 0], blue: [0, 0, 255], white: [255, 255, 255], black: [0, 0, 0] };
+  /** Red and green above, blue and white below. */
+  const fourColours = async (): Promise<Buffer> =>
+    sharp(Buffer.from((['red', 'green', 'blue', 'white'] as const).flatMap((colour) => LEVELS[colour])), { raw: { width: 2, height: 2, channels: 3 } })
+      .resize(400, 200, { kernel: 'nearest', fit: 'fill' })
+      .png()
+      .toBuffer();
+  /** The colours in the corners, clockwise from the upper left one. */
+  async function cornersOf(picture: Buffer): Promise<string[]> {
+    const { data, info } = await sharp(picture).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const [left, right, top, bottom] = [info.width * 0.25, info.width * 0.75, info.height * 0.25, info.height * 0.75].map(Math.round) as [number, number, number, number];
+    return [[left, top], [right, top], [right, bottom], [left, bottom]].map(([x, y]) => {
+      const at = (y! * info.width + x!) * 3;
+      const seen = [...data.subarray(at, at + 3)].map((value) => (value > 127 ? 255 : 0)).join();
+      return Object.entries(LEVELS).find(([, levels]) => levels.join() === seen)?.[0] ?? seen;
+    });
+  }
+  const turnedBy = (corners: string[], turn: number) => [...corners.slice(4 - turn), ...corners.slice(0, 4 - turn)];
+
+  it.each(TURNS)('is turned by %d quarters without losing quality', async (turn) => {
+    const input = await makeVideo(path.join(root, `turned-${turn}.mp4`), { id: 10, frames: 45, sound: tone(440) });
+    const { prepared, out } = await prepare(input, turn);
+    const size = turn === 2 ? { width: 640, height: 360 } : { width: 360, height: 640 };
+    expect(prepared).toMatchObject({ turn, renderPicture: 'render.mp4', media: { ...size, duration: 1.5, hasAudio: true } });
+    for (const name of ['preview.mp4', 'render.mp4']) {
+      expect(await readFrames(out(name), { rotate: 360 - turn * 90 })).toEqual(numbered(10, 45));
+    }
+    expect((await contentOf(out('render.mp4'))).equals(await contentOf(input))).toBe(true);
+    expect(toneLevel(await readSound(out('audio.m4a')), 440, 0.2, 1.1)).toBeCloseTo(0.5, 1);
+
+    const cover = await sharp(await readFile(out('cover.jpg'))).rotate(360 - turn * 90).png().toBuffer();
+    expect(await decodeBarcode(cover)).toBe('10:0');
+    const strip = await sharp(out('strip.jpg')).metadata();
+    expect([strip.width, strip.height]).toEqual([2 * (turn === 2 ? 160 : 51), 90]);
+  });
+
+  it('is turned further when the camera has turned it already', async () => {
+    const flat = await makeVideo(path.join(root, 'held.mp4'), { id: 11, frames: 5 });
+    const input = path.join(root, 'held-upright.mp4');
+    await ffmpegBundled(['-display_rotation', '-90', '-i', flat, '-c', 'copy', input]);
+    for (const turn of TURNS) {
+      const { prepared, out } = await prepare(input, turn);
+      expect(prepared.media).toMatchObject(turn === 2 ? { width: 360, height: 640 } : { width: 640, height: 360 });
+      for (const name of ['preview.mp4', 'render.mp4']) {
+        expect(await readFrames(out(name), { rotate: (630 - turn * 90) % 360 })).toEqual(numbered(11, 5));
+      }
+    }
+  });
+
+  it('stays a mirror image', async () => {
+    const flat = path.join(root, 'selfie-flat.mp4');
+    const encode = ['-c:v', 'libx264', '-pix_fmt', 'yuv420p'];
+    await ffmpegBundled(['-f', 'image2pipe', '-framerate', '30', '-c:v', 'png', '-i', 'pipe:0', ...encode, flat], Array(5).fill(await fourColours()));
+    const input = path.join(root, 'selfie.mp4');
+    await ffmpegBundled(['-display_rotation', '90', '-display_hflip', '-i', flat, '-c', 'copy', input]);
+    const seen = await cornersOf(await firstFrame((await prepare(input)).out('preview.mp4')));
+    expect(seen).toEqual(['white', 'green', 'red', 'blue']);
+    for (const turn of TURNS) {
+      const { out } = await prepare(input, turn);
+      for (const name of ['preview.mp4', 'render.mp4']) {
+        expect(await cornersOf(await firstFrame(out(name))), `${name}, ${turn}`).toEqual(turnedBy(seen, turn));
+      }
+    }
+  });
+
+  it('is copied from HEVC as well', async () => {
+    const encode = ['-c:v', 'libx265', '-preset', 'ultrafast', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', '-x265-params', 'log-level=error'];
+    const input = await makeVideo(path.join(root, 'turned-hevc.mov'), { id: 13, frames: 5, encode });
+    const { out } = await prepare(input, 3);
+    expect(await readFrames(out('render.mp4'), { rotate: 90 })).toEqual(numbered(13, 5));
+    expect((await readFile(out('render.mp4'))).includes('hvc1')).toBe(true);
+  });
+
+  it('is drawn anew when the file has no place for the turn', async () => {
+    // MP4 does not know VP8.
+    const encode = ['-c:v', 'libvpx', '-b:v', '2M', '-deadline', 'realtime', '-cpu-used', '8', '-pix_fmt', 'yuv420p'];
+    const input = await makeVideo(path.join(root, 'turned.webm'), { id: 14, frames: 10, encode });
+    expect((await prepare(input)).prepared.renderPicture).toBe('original');
+    const { prepared, out } = await prepare(input, 1);
+    expect(prepared.renderPicture).toBe('render.mp4');
+    expect(await readFrames(out('render.mp4'), { rotate: 270 })).toEqual(numbered(14, 10));
+  });
+
+  it('turns photos on top of what the camera says', async () => {
+    const photo = path.join(root, 'held.png');
+    // The camera was turned, and wrote that down.
+    await sharp(await sharp(await fourColours()).rotate(270).png().toBuffer()).withMetadata({ orientation: 6 }).png().toFile(photo);
+    for (const turn of [0, ...TURNS] as const) {
+      const { prepared, out } = await prepare(photo, turn);
+      const [width, height] = turn % 2 === 1 ? [200, 400] : [400, 200];
+      expect(prepared).toMatchObject({ media: { width, height }, renderPicture: 'render.webp' });
+      expect(prepared.turn).toBe(turn || undefined);
+      for (const name of ['render.webp', 'preview.webp', 'cover.jpg', 'strip.jpg']) {
+        expect(await cornersOf(await readFile(out(name))), `${name}, ${turn}`).toEqual(turnedBy(['red', 'green', 'white', 'blue'], turn));
+      }
+    }
+  });
+
+  it('means nothing for sound', async () => {
+    const input = path.join(root, 'turned.wav');
+    await writeFile(input, wav(1, tone(440)));
+    const { prepared } = await prepare(input, 1);
+    expect(prepared).toMatchObject({ picture: null, renderPicture: null, media: { kind: 'audio' } });
+    expect(prepared.turn).toBeUndefined();
   });
 });
 
