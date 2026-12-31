@@ -1,11 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdir, rm, stat } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { SIGN_IN_ERRORS, type GoogleStatus, type SignInError } from '../../core/drive.ts';
 import { localPath } from '../../core/local-path.ts';
 import { config } from '../config.ts';
 import { HttpError } from '../errors.ts';
-import { listDirectory, readJson, writeJson } from '../files.ts';
+import { listDirectory, readJson, remove, writeJson } from '../files.ts';
 import { withLock } from '../lock.ts';
 import { paths } from '../paths.ts';
 import { driveGet, readFailure, unreachable, type DriveCredential } from './api.ts';
@@ -178,12 +178,12 @@ export async function finishSignIn(request: Request): Promise<Response> {
  */
 async function forgetPrevious(request: Request): Promise<void> {
   const session = sessionOf(request);
-  if (session !== null) await rm(accountFile(session), { force: true });
+  if (session !== null) await remove(accountFile(session));
   // Browsers forget their cookie silently, which leaves tokens nobody can use.
   const oldest = Date.now() - SESSION_SECONDS * 1000;
   for (const name of await listDirectory(paths.googleAccounts())) {
     const file = path.join(paths.googleAccounts(), name);
-    if ((await stat(file)).mtimeMs < oldest) await rm(file, { force: true });
+    if ((await stat(file)).mtimeMs < oldest) await remove(file);
   }
 }
 
@@ -271,7 +271,7 @@ function accessToken(session: string, refused: string | null): Promise<string> {
     try {
       tokens = await requestTokens({ grant_type: 'refresh_token', refresh_token: account.refreshToken });
     } catch (error) {
-      if (error instanceof HttpError && error.code === 'google_reconnect') await rm(accountFile(session), { force: true });
+      if (error instanceof HttpError && error.code === 'google_reconnect') await remove(accountFile(session));
       throw error instanceof HttpError && error.code === 'google_unreachable' ? unreachable() : error;
     }
     await storeAccount(session, {
@@ -318,7 +318,7 @@ export async function disconnect(request: Request): Promise<string> {
   if (session !== null) {
     await withLock(`google:${session}`, async () => {
       const account = await readAccount(session);
-      await rm(accountFile(session), { force: true });
+      await remove(accountFile(session));
       if (account) await revoke(account.refreshToken);
     });
   }

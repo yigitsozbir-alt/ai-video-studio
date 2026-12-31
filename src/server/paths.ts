@@ -7,8 +7,9 @@ import { HttpError } from './errors.ts';
  * Everything on disk, by project:
  *
  *   data/projects/<project>/project.json
- *   data/projects/<project>/media/<asset>/asset.json, original, preview.mp4, ...
+ *   data/projects/<project>/media/<asset>/asset.json, original
  *                                         analysis.json, listening.json, observation.json, ...
+ *                                         prepared-<id>/preview.mp4, audio.m4a, ...
  *   data/projects/<project>/exports/<job>/job.json, video.mp4, parts.json
  *   data/projects/<project>/parts/<name>.mp4   drawn pieces of a video that is not finished
  *   data/projects/<project>/edits/<edit>/edit.json, film.json, sounds/

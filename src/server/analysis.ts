@@ -1,8 +1,9 @@
+import { access } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ANALYSIS_VERSION } from '../core/analysis.ts';
 import type { SpeechRange } from '../core/sound.ts';
 import type { AnalysisJob, AnalysisReport, AnalysisSource, AnalysisStage } from '../worker/messages.ts';
-import { listStoredAssets, updateAsset, type StoredAsset } from './asset-store.ts';
+import { listStoredAssets, mediaFile, updateAsset, type StoredAsset } from './asset-store.ts';
 import { config } from './config.ts';
 import { paths } from './paths.ts';
 import { JobQueue } from './queue.ts';
@@ -45,10 +46,17 @@ function toSource(projectId: string, asset: StoredAsset): AnalysisSource | null 
     directory: paths.asset(projectId, id),
     media: prepared.media,
     turn: prepared.turn ?? 0,
-    hasPicture: prepared.picture !== null,
-    hasSound: prepared.hasAudioFile,
+    picture: prepared.picture && mediaFile(projectId, asset, prepared.picture),
+    sound: prepared.hasAudioFile ? mediaFile(projectId, asset, 'audio.m4a') : null,
   };
 }
+
+/** Whether the files of a source were replaced since, because somebody turned its picture. */
+const isGone = ({ picture, sound }: AnalysisSource): Promise<boolean> =>
+  access((picture ?? sound)!).then(
+    () => false,
+    () => true,
+  );
 
 /** Analyses whatever has not been analysed yet. Costs nothing when everything has. */
 export function requestAnalysis(projectId: string): void {
@@ -76,13 +84,17 @@ async function runBatch(projectId: string, job: AnalysisJob, crashes: number, si
   const toMeasure = new Set(sources.filter(({ measure }) => measure).map(({ id }) => id));
   const toHear = new Set(sources.filter(({ listen }) => listen).map(({ id }) => id));
   const writes: Array<Promise<unknown>> = [];
-  const turns = new Map(sources.map(({ id, turn }) => [id, turn]));
+  const byId = new Map(sources.map((source) => [source.id, source]));
+  const write = async (id: string, problem: string | null, change: Partial<StoredAsset>) => {
+    // A file that was not there any more has no problem. The new one is analysed next.
+    if (problem === null || !(await isGone(byId.get(id)!))) await updateAsset(projectId, id, change);
+  };
   const measured = (id: string, problem: string | null) => {
-    if (toMeasure.delete(id)) writes.push(updateAsset(projectId, id, { measured: { version, problem, turn: turns.get(id)! } }));
+    if (toMeasure.delete(id)) writes.push(write(id, problem, { measured: { version, problem, turn: byId.get(id)!.turn } }));
   };
   const heard = (id: string, problem: string | null, speech?: SpeechRange[]) => {
     if (!toHear.delete(id) || transcriber === null) return;
-    writes.push(updateAsset(projectId, id, { heard: { version, problem, model: transcriber }, ...(speech && { speech }) }));
+    writes.push(write(id, problem, { heard: { version, problem, model: transcriber }, ...(speech && { speech }) }));
   };
 
   let busyWith: string | null = null;

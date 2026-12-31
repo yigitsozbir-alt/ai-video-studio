@@ -1,5 +1,6 @@
-import { readFile, rm, writeFile } from 'node:fs/promises';
-import sharp from 'sharp';
+import { readFile, writeFile } from 'node:fs/promises';
+import { remove } from '../../src/server/files.ts';
+import { sharp } from '../../src/server/sharp.ts';
 import { ffmpegBundled } from './media.ts';
 
 /**
@@ -61,7 +62,7 @@ async function encode(file: string, png: Buffer): Promise<Coded> {
     [png],
   );
   const written = await readFile(movie);
-  await rm(movie);
+  await remove(movie);
   const contentOf = (type: string) => {
     const at = written.indexOf(type, 0, 'latin1') - 4;
     return written.subarray(at + 8, at + written.readUInt32BE(at));

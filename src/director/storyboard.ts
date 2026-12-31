@@ -1,7 +1,7 @@
-import sharp from 'sharp';
 import { ASPECT_RATIOS, isVisualClip, type Clip, type ProjectDocument } from '../core/document.ts';
 import { handlesOf } from '../core/source-time.ts';
 import { transitionWindow } from '../core/transition.ts';
+import { sharp } from '../server/sharp.ts';
 import { mediaOf, type Compiled } from './compile.ts';
 import { formatFor, groupCells, type Sheet, type SheetSize } from './frames.ts';
 import { drawSheet, type RawPicture } from './sheet.ts';

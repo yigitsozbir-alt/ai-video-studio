@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import sharp from 'sharp';
+import { sharp } from '../../src/server/sharp.ts';
 
 /**
  * Stands where Claude's API would be. It is as strict about its requests as the

@@ -1,5 +1,6 @@
 import { copyFile, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { createId } from '../core/ids.ts';
 import { hasErrorCode } from './errors.ts';
 
@@ -21,7 +22,7 @@ async function through(file: string, write: (temporary: string) => Promise<void>
     await write(temporary);
     await putInPlace(temporary, file);
   } catch (error) {
-    await rm(temporary, { force: true });
+    await remove(temporary);
     throw error;
   }
 }
@@ -33,8 +34,29 @@ async function through(file: string, write: (temporary: string) => Promise<void>
  */
 export async function putInPlace(from: string, to: string): Promise<void> {
   await settle(from);
-  await rename(from, to);
+  await patiently(() => rename(from, to));
   await settleNames(path.dirname(to));
+}
+
+/** Deletes a file, or a folder with everything in it. There may be nothing. */
+export const remove = (entry: string): Promise<void> => patiently(() => rm(entry, { recursive: true, force: true }));
+
+/** Milliseconds. A virus scanner takes a while for a file of a gigabyte. */
+const PATIENCE = 30_000;
+/** How Windows says that somebody has the file open, or one in the folder. Elsewhere the same codes mean something else. */
+const IN_USE = process.platform === 'win32' ? ['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY'] : [];
+
+/** Windows neither replaces nor deletes what somebody is reading. That is mostly over in a moment. */
+async function patiently<T>(work: () => Promise<T>): Promise<T> {
+  const end = Date.now() + PATIENCE;
+  for (;;) {
+    try {
+      return await work();
+    } catch (error) {
+      if (!IN_USE.some((code) => hasErrorCode(error, code)) || Date.now() > end) throw error;
+    }
+    await sleep(20);
+  }
 }
 
 /** Waits until the disk has a file, or a folder with everything in it. */
@@ -69,7 +91,7 @@ async function sync(entry: string, flags: string): Promise<void> {
 /** Null when the file does not exist. */
 export async function readJson<T>(file: string): Promise<T | null> {
   try {
-    return JSON.parse(await readFile(file, 'utf8')) as T;
+    return JSON.parse(await patiently(() => readFile(file, 'utf8'))) as T;
   } catch (error) {
     if (hasErrorCode(error, 'ENOENT')) return null;
     throw error;

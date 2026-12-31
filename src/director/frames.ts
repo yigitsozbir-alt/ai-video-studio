@@ -1,7 +1,7 @@
-import sharp from 'sharp';
 import { decode } from '../analysis/stream.ts';
 import type { Toolchain } from '../server/ffmpeg.ts';
 import { mapLimited } from '../server/parallel.ts';
+import { sharp } from '../server/sharp.ts';
 import { drawSheet, type RawPicture } from './sheet.ts';
 
 /** Pictures of the footage, from the light copies that were made for the preview. */

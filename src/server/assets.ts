@@ -1,13 +1,13 @@
-import { link, mkdir, rm, stat } from 'node:fs/promises';
+import { link, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { addTurns, isPending, type Asset, type AssetKind, type AssetStatus, type MadeSound, type QuarterTurns } from '../core/asset.ts';
 import { createId } from '../core/ids.ts';
 import { analysisIdle, cancelAnalysis, needsAnalysis, requestAnalysis } from './analysis.ts';
-import { assetFile, listStoredAssets, readAsset, updateAsset, type DriveOrigin, type StoredAsset } from './asset-store.ts';
+import { assetFile, listStoredAssets, mediaFile, readAsset, updateAsset, type DriveOrigin, type StoredAsset } from './asset-store.ts';
 import { config } from './config.ts';
 import { hasErrorCode, HttpError } from './errors.ts';
-import { copyInPlace, listDirectory, putInPlace, readJson, writeJson } from './files.ts';
+import { copyInPlace, listDirectory, putInPlace, readJson, remove, writeJson } from './files.ts';
 import { accountCredential } from './google/account.ts';
 import { linkCredential } from './google/api.ts';
 import { transferDriveFile } from './google/download.ts';
@@ -25,6 +25,9 @@ const progress = singleton('media-progress', () => new Map<string, number>());
 
 /** Restarts of the server after which a file is given up, in case it is the reason for them. */
 const MOST_ATTEMPTS = 3;
+
+/** Every preparation gets a folder of its own, because browsers may still be playing what is in the one before. */
+const FOLDER = 'prepared-';
 
 const jobKey = (projectId: string, assetId: string) => `${projectId}/${assetId}`;
 
@@ -48,11 +51,11 @@ interface PublicFile {
 /** `turn` is how the picture is turned according to the address. */
 export async function publicFile(projectId: string, assetId: string, name: string, turn: number): Promise<PublicFile> {
   const contentType = Object.hasOwn(PUBLIC_FILES, name) ? PUBLIC_FILES[name] : undefined;
-  if (!contentType) throw new HttpError(404, 'not_found', 'Dosya bulunamadı.');
-  // Files are only replaced while the picture is being turned.
   const asset = await readJson<StoredAsset>(assetFile(projectId, assetId));
-  const immutable = asset?.status === 'ready' && (asset.prepared?.turn ?? 0) === turn;
-  return { file: path.join(paths.asset(projectId, assetId), name), contentType, immutable };
+  if (!contentType || !asset) throw new HttpError(404, 'not_found', 'Dosya bulunamadı.');
+  // An address from before somebody turned the picture gives what there is now.
+  const immutable = (asset.prepared?.turn ?? 0) === turn;
+  return { file: mediaFile(projectId, asset, name), contentType, immutable };
 }
 
 function toAsset(projectId: string, stored: StoredAsset): Asset {
@@ -218,9 +221,10 @@ function enqueuePreparation(projectId: string, assetId: string): void {
     }
     await updateAsset(projectId, assetId, { attempts: attempts + 1 });
     const fresh = path.join(directory, 'preparing');
+    const folder = `${FOLDER}${createId()}`;
     let result: Partial<StoredAsset>;
     try {
-      await rm(fresh, { recursive: true, force: true });
+      await remove(fresh);
       await mkdir(fresh);
       const prepared = await prepareMedia(path.join(directory, 'original'), fresh, {
         turn: asset.turn,
@@ -228,8 +232,8 @@ function enqueuePreparation(projectId: string, assetId: string): void {
         onProgress: (fraction) => progress.set(key, fraction),
       });
       signal.throwIfAborted();
-      await replaceFiles(directory, fresh);
-      result = { status: 'ready', kind: prepared.media.kind, prepared };
+      await putInPlace(fresh, path.join(directory, folder));
+      result = { status: 'ready', kind: prepared.media.kind, prepared: { ...prepared, folder } };
     } catch (error) {
       if (signal.aborted) return;
       if (!(error instanceof HttpError)) console.error(`Preparing ${key} failed`, error);
@@ -237,19 +241,22 @@ function enqueuePreparation(projectId: string, assetId: string): void {
       result = { status: 'failed', error: message };
     } finally {
       progress.delete(key);
-      await rm(fresh, { recursive: true, force: true });
+      await remove(fresh);
     }
     await updateAsset(projectId, assetId, { ...result, attempts: 0 });
-    if (result.status === 'ready') requestAnalysis(projectId);
+    if (result.status !== 'ready') return;
+    requestAnalysis(projectId);
+    await removeOutdated(directory, folder);
   });
 }
 
-/** Moves the new files in. Copies of the project share the old ones, so nothing is ever written into those. */
-async function replaceFiles(directory: string, fresh: string): Promise<void> {
-  const names = await listDirectory(fresh);
-  for (const name of names) await putInPlace(path.join(fresh, name), path.join(directory, name));
-  // A picture that is turned back is exported from the original again.
-  if (!names.includes('render.mp4')) await rm(path.join(directory, 'render.mp4'), { force: true });
+/** Deletes what earlier preparations made. */
+async function removeOutdated(directory: string, current: string): Promise<void> {
+  for (const name of await listDirectory(directory)) {
+    if (!name.startsWith(FOLDER) || name === current) continue;
+    // Windows keeps what a program is still reading. That goes the next time, so nobody has to wait for it.
+    await rm(path.join(directory, name), { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 /** Turns the picture of a file, for good and everywhere it is used. The file itself stays as it is. */
@@ -286,7 +293,7 @@ export async function deleteAsset(projectId: string, assetId: string): Promise<v
   await readAsset(projectId, assetId);
   await stopWork(projectId, assetId);
   await cancelAnalysis(projectId);
-  await rm(paths.asset(projectId, assetId), { recursive: true, force: true });
+  await remove(paths.asset(projectId, assetId));
   requestAnalysis(projectId);
 }
 
@@ -315,26 +322,32 @@ export async function preparationIdle(): Promise<void> {
  * extra space and stay valid when either project is deleted.
  */
 export async function copyAssets(fromProjectId: string, toProjectId: string): Promise<void> {
-  for (const asset of await listStoredAssets(fromProjectId)) {
-    const source = paths.asset(fromProjectId, asset.id);
-    const target = paths.asset(toProjectId, asset.id);
-    await mkdir(target, { recursive: true });
+  for (const { id } of await listStoredAssets(fromProjectId)) {
+    // Copying others may have taken a while, and somebody may have turned or deleted this one since.
+    const asset = await readJson<StoredAsset>(assetFile(fromProjectId, id));
+    if (!asset) continue;
+    const [source, target] = [paths.asset(fromProjectId, id), paths.asset(toProjectId, id)];
     // Files still being written must not be shared, so the copy makes its own.
-    const files = (await listDirectory(source)).filter((name) => !name.endsWith('.tmp'));
-    const names = asset.status === 'ready' ? files : files.filter((name) => name === 'original');
-    for (const name of names) {
-      const from = path.join(source, name);
-      // asset.json is written last, so a half-copied asset is never listed.
-      if (name === 'asset.json' || !(await stat(from)).isFile()) continue;
-      const to = path.join(target, name);
-      try {
-        await link(from, to);
-      } catch (error) {
-        if (hasErrorCode(error, 'EEXIST')) continue;
-        // File systems without hard links need a real copy.
-        await copyInPlace(from, to);
-      }
+    const prepared = asset.status === 'ready' ? asset.prepared : null;
+    if (prepared?.folder) await shareFiles(path.join(source, prepared.folder), path.join(target, prepared.folder));
+    await shareFiles(source, target, (name) => (prepared ? name !== 'asset.json' && !name.endsWith('.tmp') : name === 'original'));
+    // This is written last, so a half-copied asset is never listed.
+    await writeJson(assetFile(toProjectId, id), { ...asset, prepared });
+  }
+}
+
+/** Gives another folder the files of this one, without those in folders inside. */
+async function shareFiles(source: string, target: string, isWanted: (name: string) => boolean = () => true): Promise<void> {
+  await mkdir(target, { recursive: true });
+  for (const entry of await readdir(source, { withFileTypes: true })) {
+    if (!entry.isFile() || !isWanted(entry.name)) continue;
+    const [from, to] = [path.join(source, entry.name), path.join(target, entry.name)];
+    try {
+      await link(from, to);
+    } catch (error) {
+      if (hasErrorCode(error, 'EEXIST')) continue;
+      // File systems without hard links need a real copy.
+      await copyInPlace(from, to);
     }
-    await writeJson(path.join(target, 'asset.json'), asset.status === 'ready' ? asset : { ...asset, prepared: null });
   }
 }

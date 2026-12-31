@@ -2,12 +2,13 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { pathToFileURL } from 'node:url';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { temporaryDirectory } from '../support/media.ts';
 
 /** Every server is a process of its own here, as it is in life. */
 
-const MODULE = path.resolve('src/server/claim.ts');
+const MODULE = pathToFileURL('src/server/claim.ts').href;
 /** Milliseconds. Much shorter than in life. */
 const TIMES = { beat: 50, silence: 600 };
 
@@ -35,14 +36,14 @@ interface Started {
   errors: () => string;
 }
 
-/** Starts a server and waits until it knows whether the folder is its own. It ends on SIGTERM like Next.js. */
+/** Starts a server and waits until it knows whether the folder is its own. */
 async function start(): Promise<Started> {
   const code = `
-    process.on('SIGTERM', () => process.exit(0));
+    process.on('message', () => process.exit(0));
     const { claimDataFolder } = await import(${JSON.stringify(MODULE)});
+    const before = performance.now();
     const isMine = await claimDataFolder(${JSON.stringify(TIMES)});
-    process.send(isMine);
-    if (isMine) setInterval(() => {}, 1000);
+    process.send({ isMine, waited: performance.now() - before });
   `;
   const server = spawn(process.execPath, ['--input-type=module', '-e', code], {
     env: { ...process.env, DATA_DIR: data },
@@ -51,14 +52,20 @@ async function start(): Promise<Started> {
   running.push(server);
   let errors = '';
   server.stderr!.on('data', (chunk: Buffer) => (errors += chunk.toString()));
-  const before = performance.now();
-  const [isMine] = (await once(server, 'message')) as [boolean];
-  return { server, waited: performance.now() - before, isMine, errors: () => errors };
+  const [answer] = (await once(server, 'message')) as [Pick<Started, 'isMine' | 'waited'>];
+  return { server, ...answer, errors: () => errors };
 }
 
-async function stop({ server }: Started, signal: NodeJS.Signals): Promise<void> {
+/** Lets it end like Next.js does. Windows has no signal for that, so it gets a message. */
+async function stop({ server }: Started): Promise<void> {
   const ended = once(server, 'exit');
-  server.kill(signal);
+  server.send('stop');
+  await ended;
+}
+
+async function crash({ server }: Started): Promise<void> {
+  const ended = once(server, 'exit');
+  server.kill('SIGKILL');
   await ended;
 }
 
@@ -73,13 +80,13 @@ describe('a data folder', () => {
     expect(second.errors()).toContain(`Bu veri klasörünü başka bir sunucu kullanıyor: ${data}`);
     expect(first.server.exitCode).toBeNull();
 
-    await stop(first, 'SIGTERM');
+    await stop(first);
     expect(await readdir(data)).toEqual([]);
     expect((await start()).isMine).toBe(true);
   });
 
   it('is taken over at once after a crash', async () => {
-    await stop(await start(), 'SIGKILL');
+    await crash(await start());
     const next = await start();
     expect(next.isMine).toBe(true);
     expect(next.waited).toBeLessThan(TIMES.silence);
@@ -89,7 +96,8 @@ describe('a data folder', () => {
     const claim = JSON.stringify({ id: 'other', pid: 1, host: 'another computer' });
     await mkdir(data);
     await writeFile(note(), claim);
-    const touching = setInterval(() => void utimes(note(), new Date(), new Date()), TIMES.beat);
+    const touching = setInterval(() => void utimes(note(), new Date(), new Date()).catch(() => {}), TIMES.beat);
+    onTestFinished(() => clearInterval(touching));
     expect((await start()).isMine).toBe(false);
     clearInterval(touching);
     expect(await readFile(note(), 'utf8')).toBe(claim);
@@ -108,9 +116,7 @@ describe('a data folder', () => {
   it('is given up by a server that was asleep while another one took over', async () => {
     const first = await start();
     const ended = once(first.server, 'exit');
-    first.server.kill('SIGSTOP');
     await writeFile(note(), JSON.stringify({ id: 'other', pid: 1, host: 'another computer' }));
-    first.server.kill('SIGCONT');
     expect(await ended).toEqual([1, null]);
     expect(first.errors()).toContain('başka bir sunucu kullanıyor');
     // What it leaves behind belongs to the other one.

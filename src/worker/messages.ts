@@ -49,8 +49,9 @@ export interface AnalysisSource {
   media: MediaInfo;
   /** How its picture is turned. */
   turn: QuarterTurns;
-  hasPicture: boolean;
-  hasSound: boolean;
+  /** Files to look at and to listen to. */
+  picture: string | null;
+  sound: string | null;
   /** Parts that are missing. */
   measure: boolean;
   listen: boolean;

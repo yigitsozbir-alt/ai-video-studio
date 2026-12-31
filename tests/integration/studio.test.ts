@@ -1,7 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
-import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { MediaInfo } from '../../src/core/asset.ts';
 import {
@@ -26,6 +25,7 @@ import {
 import { gradeColor, gradeStage, toneOf, type Rgb } from '../../src/core/grade.ts';
 import { sceneOf } from '../../src/core/scene.ts';
 import { createClip, createTitle } from '../../src/core/timeline.ts';
+import { sharp } from '../../src/server/sharp.ts';
 import { openStudio, type Studio } from '../../src/worker/studio.ts';
 import { installedHeadlessShell, openBrowsers } from '../support/browser.ts';
 import { askLocal } from '../support/local.ts';

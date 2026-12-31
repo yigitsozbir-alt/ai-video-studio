@@ -1,8 +1,7 @@
-import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { ExportStage } from '../core/export.ts';
 import { toolchains } from '../server/ffmpeg.ts';
-import { writeJson } from '../server/files.ts';
+import { remove, writeJson } from '../server/files.ts';
 import { hostJob } from './host.ts';
 import type { RenderJob, RenderReport } from './messages.ts';
 import { joinVideo, mixSound } from './mixdown.ts';
@@ -55,6 +54,6 @@ async function render(job: RenderJob, cancelled: AbortSignal, report: Report): P
     const made: NamedPart[] = parts.map(({ name, from, until }) => ({ name, from, until }));
     await writeJson(path.join(path.dirname(job.output), PARTS_FILE), made);
   } finally {
-    await rm(sound, { force: true });
+    await remove(sound);
   }
 }

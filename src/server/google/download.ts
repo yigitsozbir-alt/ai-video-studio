@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { open, rm, statfs, type FileHandle } from 'node:fs/promises';
+import { open, statfs, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { DriveReference } from '../../core/drive.ts';
 import { hasErrorCode, HttpError } from '../errors.ts';
-import { putInPlace } from '../files.ts';
+import { putInPlace, remove } from '../files.ts';
 import { backoff, driveGet, unreachable, type DriveCredential } from './api.ts';
 import { getFile, importProblem, type DriveFile } from './drive.ts';
 
@@ -43,7 +43,7 @@ export async function transferDriveFile(
       await putInPlace(partial, target);
       return { size };
     }
-    await rm(partial, { force: true });
+    await remove(partial);
   }
   throw new HttpError(409, 'drive_file_changed', 'Dosya aktarılırken değişti. Yeniden deneyin.');
 }

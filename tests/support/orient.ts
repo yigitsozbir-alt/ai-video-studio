@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import { sharp } from '../../src/server/sharp.ts';
 import { namesIn, type Question } from './claude.ts';
 import { decodeBarcode } from './media.ts';
 

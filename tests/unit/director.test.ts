@@ -1,6 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { WorkloadIdentityError } from '@anthropic-ai/sdk/lib/credentials/types';
-import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { captionCues } from '../../src/core/captions.ts';
 import { changedItems, changePlan } from '../../src/director/changes.ts';
@@ -17,6 +16,7 @@ import { drawSheet, type RawPicture } from '../../src/director/sheet.ts';
 import type { Source } from '../../src/director/source.ts';
 import { cutFrames, drawStory, onScreen, regularFrames, storyFrames } from '../../src/director/storyboard.ts';
 import { drawSoundEffect, isSoundEffect, SOUND_EFFECTS, soundEffectSource } from '../../src/music/sound-effects.ts';
+import { sharp } from '../../src/server/sharp.ts';
 import { line, mapOf, music, photo, planOf, video } from '../support/director.ts';
 
 const moment = (start: number, end: number, change: Partial<Moment> = {}): Moment => ({

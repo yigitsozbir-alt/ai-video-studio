@@ -1,11 +1,12 @@
 import type { ChildProcess } from 'node:child_process';
-import { open, rm, writeFile } from 'node:fs/promises';
+import { open, writeFile } from 'node:fs/promises';
 import type { Readable, Writable } from 'node:stream';
 import type { MediaInfo } from '../core/asset.ts';
 import { documentDuration, type ProjectDocument } from '../core/document.ts';
 import { soundLevel, soundPieces, speechIntervals, type Interval, type SoundPiece, type SpeechRange } from '../core/sound.ts';
 import { sourceFrameAt } from '../core/source-time.ts';
 import { startFfmpeg, type Toolchain } from '../server/ffmpeg.ts';
+import { remove } from '../server/files.ts';
 import { Limiter, LoudnessMeter, SAMPLE_RATE } from './loudness.ts';
 
 /**
@@ -299,7 +300,7 @@ export async function joinVideo(
     if (reason) throw new Error(reason);
   } finally {
     signal.removeEventListener('abort', abort);
-    await rm(list, { force: true });
+    await remove(list);
   }
 }
 

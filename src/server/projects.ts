@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { assetOf, createDocument, documentDuration, documentSchema, type ProjectDocument } from '../core/document.ts';
 import { createId } from '../core/ids.ts';
 import type { ProjectSummary, StoredProject, TimelineSave } from '../core/project.ts';
 import { HttpError } from './errors.ts';
-import { listDirectory, readJson, writeJson } from './files.ts';
+import { listDirectory, readJson, remove, writeJson } from './files.ts';
 import { withLock } from './lock.ts';
 import { paths } from './paths.ts';
 
@@ -122,6 +122,6 @@ export function renameProject(projectId: string, name: string): Promise<StoredPr
 export async function deleteProject(projectId: string): Promise<void> {
   await withLock(projectLock(projectId), async () => {
     await getProject(projectId);
-    await rm(paths.project(projectId), { recursive: true, force: true });
+    await remove(paths.project(projectId));
   });
 }

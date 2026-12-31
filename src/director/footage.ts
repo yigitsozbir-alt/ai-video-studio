@@ -1,14 +1,16 @@
 import path from 'node:path';
 import type { Analysis, Listening } from '../core/analysis.ts';
 import type { AssetKind, MadeSound, MediaInfo, QuarterTurns } from '../core/asset.ts';
-import type { StoredAsset } from '../server/asset-store.ts';
+import { mediaFile, type StoredAsset } from '../server/asset-store.ts';
 import { readJson } from '../server/files.ts';
+import { paths } from '../server/paths.ts';
 import type { FootageFile } from './frames.ts';
 import type { Observation } from './observe.ts';
 import type { Source } from './source.ts';
 
 /** Footage with everything that is known about it, and the files to look at. */
 export interface Footage extends Source {
+  /** Where everything is written down that is known about it. */
   directory: string;
   /** Null for sound. */
   file: FootageFile | null;
@@ -27,21 +29,27 @@ export interface FootageRecord {
   kind: AssetKind;
   media: MediaInfo;
   directory: string;
-  picture: 'preview.mp4' | 'preview.webp' | null;
+  /** The light copy that was made for the preview. */
+  picture: string | null;
   recordedAt: string | null;
   turn: QuarterTurns;
 }
 
-export function toRecord({ id, name, kind, prepared }: StoredAsset, label: string, directory: string): FootageRecord {
+export function toRecord(projectId: string, asset: StoredAsset, label: string): FootageRecord {
+  const { id, name, kind, prepared } = asset;
   const { media, picture, recordedAt = null, turn = 0 } = prepared!;
-  return { id, label, name, kind, media, picture, recordedAt, turn, directory };
+  return {
+    ...{ id, label, name, kind, media, recordedAt, turn },
+    directory: paths.asset(projectId, id),
+    picture: picture && mediaFile(projectId, asset, picture),
+  };
 }
 
 /** Where to look at it. Null for sound. */
-export function fileOf({ kind, media, picture, directory }: FootageRecord): FootageFile | null {
+export function fileOf({ kind, media, picture }: FootageRecord): FootageFile | null {
   if (kind === 'audio' || !picture) return null;
   const { width, height, duration } = media;
-  return { kind, file: path.join(directory, picture), duration, width, height };
+  return { kind, file: picture, duration, width, height };
 }
 
 export async function loadFootage(record: FootageRecord): Promise<Footage> {

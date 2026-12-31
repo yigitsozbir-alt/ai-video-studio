@@ -1,6 +1,5 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as coverRoute from '../../src/app/api/projects/[projectId]/exports/[jobId]/cover/route.ts';
 import * as exportFileRoute from '../../src/app/api/projects/[projectId]/exports/[jobId]/file/route.ts';
@@ -23,6 +22,7 @@ import { partsOf, type Part } from '../../src/core/scene.ts';
 import { createClip } from '../../src/core/timeline.ts';
 import { preparationIdle } from '../../src/server/assets.ts';
 import { exportsIdle } from '../../src/server/exports.ts';
+import { sharp } from '../../src/server/sharp.ts';
 import { call, createProject, expectFailure, listMedia, upload } from '../support/api.ts';
 import { installedHeadlessShell } from '../support/browser.ts';
 import { ffmpegBundled, makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';

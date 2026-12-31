@@ -1,4 +1,4 @@
-import { mkdir, open, rm, stat, statfs } from 'node:fs/promises';
+import { mkdir, open, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import type { Asset } from '../core/asset.ts';
 import { createId } from '../core/ids.ts';
@@ -6,7 +6,7 @@ import { formatBytes } from '../core/size.ts';
 import { addAsset } from './assets.ts';
 import { config } from './config.ts';
 import { hasErrorCode, HttpError } from './errors.ts';
-import { listDirectory, readJson, writeJson } from './files.ts';
+import { listDirectory, readJson, remove, writeJson } from './files.ts';
 import { withLock } from './lock.ts';
 import { paths } from './paths.ts';
 import { getProject } from './projects.ts';
@@ -131,7 +131,7 @@ export function appendToUpload(
 
 export function cancelUpload(uploadId: string): Promise<void> {
   return withLock(`upload:${uploadId}`, async () => {
-    await rm(paths.upload(uploadId), { recursive: true, force: true });
+    await remove(paths.upload(uploadId));
   });
 }
 

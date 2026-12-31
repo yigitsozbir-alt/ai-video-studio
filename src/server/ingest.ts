@@ -1,12 +1,13 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import sharp, { type Metadata, type Sharp } from 'sharp';
+import type { Metadata, Sharp } from 'sharp';
 import type { MediaInfo, QuarterTurns, ThumbnailStrip } from '../core/asset.ts';
 import { clamp } from '../core/time.ts';
 import { HttpError } from './errors.ts';
-import { ffmpeg, probe, toolchains, type ProbeResult, type ProbeStream, type Toolchain } from './ffmpeg.ts';
-import { listDirectory } from './files.ts';
+import { ffmpeg, numberedFiles, probe, toolchains, type ProbeResult, type ProbeStream, type Toolchain } from './ffmpeg.ts';
+import { listDirectory, remove } from './files.ts';
 import { openHeic } from './heic.ts';
+import { sharp } from './sharp.ts';
 
 /**
  * Turns an upload into files the editor can rely on.
@@ -236,7 +237,7 @@ async function prepareWith(
       inputOptions: ['-ss', String(at)],
     });
     await makeCover(sharp(still), directory);
-    await rm(still, { force: true });
+    await remove(still);
   }
   const strip = picture ? await makeStrip(tools, directory, picture, duration, signal) : null;
   onProgress(0.96);
@@ -410,7 +411,7 @@ async function makeStrip(
   const cell = stripCell(picture.width, picture.height);
   const wanted = clamp(Math.round(duration), 1, MAX_STRIP_CELLS);
   const frames = path.join(directory, 'strip-frames');
-  await rm(frames, { recursive: true, force: true });
+  await remove(frames);
   await mkdir(frames);
   try {
     await ffmpeg(
@@ -419,7 +420,7 @@ async function makeStrip(
       [
         ...['-an', '-vf', `scale=${cell.width}:${cell.height}`, '-r', String(wanted / duration), '-fps_mode', 'cfr'],
         ...['-frames:v', String(wanted), '-q:v', '4', '-f', 'image2'],
-        path.join(frames, '%04d.jpg'),
+        numberedFiles(frames, '%04d.jpg'),
       ],
       // The preview has a keyframe every second, so the rest need not be decoded.
       { signal, inputOptions: ['-skip_frame', 'nokey'] },
@@ -446,7 +447,7 @@ async function makeStrip(
       .toFile(path.join(directory, 'strip.jpg'));
     return { count: names.length, columns, ...cell };
   } finally {
-    await rm(frames, { recursive: true, force: true });
+    await remove(frames);
   }
 }
 

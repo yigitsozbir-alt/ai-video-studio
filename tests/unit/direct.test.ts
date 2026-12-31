@@ -1,4 +1,3 @@
-import sharp from 'sharp';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Brief } from '../../src/core/edit.ts';
 import type { Claude, Content, Message } from '../../src/director/claude.ts';
@@ -10,6 +9,7 @@ import type { Review } from '../../src/director/review.ts';
 import type { Source } from '../../src/director/source.ts';
 import type { Composition } from '../../src/music/compose.ts';
 import type { Score } from '../../src/music/score.ts';
+import { sharp } from '../../src/server/sharp.ts';
 import { music, planOf, video } from '../support/director.ts';
 
 /** The conversation with the model, with somebody in its place who follows a script. */

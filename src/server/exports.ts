@@ -1,4 +1,4 @@
-import { access, copyFile, link, mkdir, rm, stat } from 'node:fs/promises';
+import { access, copyFile, link, mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { coverFrames } from '../core/cover.ts';
 import { assetOf, documentDuration, type ProjectDocument } from '../core/document.ts';
@@ -6,11 +6,11 @@ import type { ExportJob, ExportQuality, ExportResolution, ExportStage } from '..
 import { createId } from '../core/ids.ts';
 import { outputSize } from '../remotion/props.ts';
 import type { RenderJob, RenderReport } from '../worker/messages.ts';
-import { listStoredAssets, type StoredAsset } from './asset-store.ts';
+import { listStoredAssets, mediaFile, type StoredAsset } from './asset-store.ts';
 import { config } from './config.ts';
 import { makeFilmCover } from './cover.ts';
 import { HttpError } from './errors.ts';
-import { listDirectory, putInPlace, readJson, writeJson } from './files.ts';
+import { listDirectory, putInPlace, readJson, remove, writeJson } from './files.ts';
 import { withLock } from './lock.ts';
 import { paths } from './paths.ts';
 import { fingerprintOf, getProject } from './projects.ts';
@@ -88,7 +88,7 @@ async function storedExports(projectId: string): Promise<StoredExport[]> {
 
 async function finish(projectId: string, job: StoredExport, change: Partial<StoredExport>): Promise<StoredExport> {
   const next = { ...job, ...change };
-  await rm(path.join(paths.export(projectId, job.id), 'source'), { recursive: true, force: true });
+  await remove(path.join(paths.export(projectId, job.id), 'source'));
   await writeJson(jobFile(projectId, job.id), next);
   return next;
 }
@@ -153,11 +153,12 @@ async function requireAssets(projectId: string, document: ProjectDocument): Prom
 async function collectSources(projectId: string, assets: StoredAsset[], target: string): Promise<RenderJob['files']> {
   await mkdir(target, { recursive: true });
   const files: RenderJob['files'] = {};
-  for (const { id, prepared, speech, turn = 0 } of assets) {
+  for (const asset of assets) {
+    const { id, prepared, speech, turn = 0 } = asset;
     if (!prepared) continue;
     const take = async (name: string | null | undefined): Promise<string | null> => {
       if (!name) return null;
-      const from = path.join(paths.asset(projectId, id), name);
+      const from = mediaFile(projectId, asset, name);
       const to = path.join(target, `${id}-${name}`);
       await link(from, to).catch(() => copyFile(from, to));
       return to;
@@ -192,12 +193,12 @@ function enqueue(projectId: string, queued: StoredExport, render: Omit<RenderJob
       await putInPlace(render.output, video);
       await finish(projectId, job, { status: 'done', size: (await stat(video)).size });
       // All of them are in the video now.
-      await rm(paths.parts(projectId), { recursive: true, force: true });
+      await remove(paths.parts(projectId));
     } catch (error) {
       // Cancelled means deleted: whoever asked for it removes the folder.
       if (signal.aborted) return;
       console.error(`Export ${key} failed:`, error);
-      await rm(render.output, { force: true });
+      await remove(render.output);
       await finish(projectId, job, { status: 'failed', error: explain(error) });
     } finally {
       progress.delete(key);
@@ -223,7 +224,7 @@ const explain = (error: unknown): string =>
 export async function deleteExport(projectId: string, jobId: string): Promise<void> {
   await requireExport(projectId, jobId);
   await queue.cancel(jobKey(projectId, jobId));
-  await rm(paths.export(projectId, jobId), { recursive: true, force: true });
+  await remove(paths.export(projectId, jobId));
 }
 
 async function requireExport(projectId: string, jobId: string): Promise<StoredExport> {

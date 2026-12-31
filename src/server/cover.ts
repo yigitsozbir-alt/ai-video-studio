@@ -1,8 +1,8 @@
-import sharp from 'sharp';
 import { readFrame } from '../director/frames.ts';
 import { toolchains } from './ffmpeg.ts';
 import { writeInPlace } from './files.ts';
 import { mapLimited } from './parallel.ts';
+import { sharp } from './sharp.ts';
 
 /** A picture is good enough when it shows nearly as much as the best one. */
 const ENOUGH = 0.92;

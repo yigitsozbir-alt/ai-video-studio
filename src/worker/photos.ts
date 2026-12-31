@@ -1,8 +1,8 @@
-import sharp from 'sharp';
 import { neededSize, type Size } from '../core/framing.ts';
 import type { Scene } from '../core/scene.ts';
 import { outputSize } from '../remotion/props.ts';
 import { mapLimited } from '../server/parallel.ts';
+import { sharp } from '../server/sharp.ts';
 import type { PictureFiles } from './studio.ts';
 
 /**

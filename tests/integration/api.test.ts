@@ -325,6 +325,8 @@ describe('media', () => {
     expect(await listMedia(projectId)).toMatchObject([{ status: 'processing' }]);
     await preparationIdle();
     expect(await listMedia(projectId)).toMatchObject([{ status: 'ready' }]);
+    // What was made before takes no space any more.
+    expect((await readdir(path.dirname(file))).filter((name) => name.startsWith('prepar'))).toHaveLength(1);
   });
 
   it('is given up when the server never survives it, until somebody asks again', async () => {

@@ -1,7 +1,7 @@
-import sharp from 'sharp';
 import { z } from 'zod';
 import type { QuarterTurns } from '../core/asset.ts';
 import { mapLimited } from '../server/parallel.ts';
+import { sharp } from '../server/sharp.ts';
 import { Refusal, type Claude, type Content } from './claude.ts';
 import { readFrame, type FootageFile, type FrameOptions } from './frames.ts';
 import { pictureOf } from './observe.ts';

@@ -6,7 +6,6 @@ import { analysisProgress, needsAnalysis, requestAnalysis, retryAnalysis } from 
 import { listStoredAssets, type StoredAsset } from './asset-store.ts';
 import { config } from './config.ts';
 import { HttpError } from './errors.ts';
-import { paths } from './paths.ts';
 import { getProject } from './projects.ts';
 
 /**
@@ -43,8 +42,6 @@ export async function writeCaptions(projectId: string, document: ProjectDocument
   }
 
   const labels = labelAll(assets);
-  const footage = await Promise.all(
-    assets.map((asset) => loadFootage(toRecord(asset, labels[asset.id]!, paths.asset(projectId, asset.id)))),
-  );
+  const footage = await Promise.all(assets.map((asset) => loadFootage(toRecord(projectId, asset, labels[asset.id]!))));
   return missingLines(document, new Map(footage.map((source) => [source.label, source])));
 }

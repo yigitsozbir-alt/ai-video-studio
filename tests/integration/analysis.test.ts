@@ -1,7 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import sharp from 'sharp';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import * as assetRoute from '../../src/app/api/projects/[projectId]/media/[assetId]/route.ts';
 import * as copyRoute from '../../src/app/api/projects/[projectId]/copy/route.ts';
 import { hasModel } from '../../src/analysis/models.ts';
@@ -11,8 +10,14 @@ import { analysisFinished, analysisProgress, retryAnalysis } from '../../src/ser
 import { listStoredAssets } from '../../src/server/asset-store.ts';
 import { preparationIdle } from '../../src/server/assets.ts';
 import { paths } from '../../src/server/paths.ts';
+import { sharp } from '../../src/server/sharp.ts';
+import type * as WorkerProcess from '../../src/server/worker-process.ts';
+import { runInProcess } from '../../src/server/worker-process.ts';
 import { call, createProject, listMedia, upload } from '../support/api.ts';
 import { ffmpegBundled, makeVideo, temporaryDirectory, tone, wav } from '../support/media.ts';
+
+const WORKER_PROCESS = '../../src/server/worker-process.ts';
+vi.mock('../../src/server/worker-process.ts', { spy: true });
 
 let root: string;
 let remove: () => Promise<void>;
@@ -109,6 +114,32 @@ describe('measuring', () => {
   });
 });
 
+describe('a video that somebody turns and turns back before its analysis has begun', () => {
+  it('is analysed all the same, and nothing is wrong with it', async () => {
+    const project = await createProject('Dönen');
+    const file = await makeVideo(path.join(root, 'turning.mp4'), { id: 6, frames: 30, sound: tone(440) });
+    const { runInProcess: run } = await vi.importActual<typeof WorkerProcess>(WORKER_PROCESS);
+    const jobs: unknown[] = [];
+    vi.mocked(runInProcess).mockImplementation(async (name, job, options) => {
+      jobs.push(job);
+      if (jobs.length === 1) {
+        // The process looks for the files that it was told, and they are gone by then.
+        for (const turn of [1, 0]) {
+          await call(assetRoute.PATCH, 'PATCH', { projectId: project.id, assetId: id }, { body: { turn } });
+          await vi.waitFor(async () => expect(await listMedia(project.id)).toMatchObject([{ turn, status: 'ready' }]), 20_000);
+        }
+      }
+      return run(name, job, options);
+    });
+    onTestFinished(() => void vi.mocked(runInProcess).mockReset());
+    const { id } = await upload(project.id, await readFile(file), 'turning.mp4');
+    await preparationIdle();
+    expect(jobs).toHaveLength(2);
+    expect(await listStoredAssets(project.id)).toMatchObject([{ turn: 0, measured: { problem: null, turn: 0 } }]);
+    expect((await read<Analysis>(project.id, id, 'analysis.json')).picture).not.toBeNull();
+  });
+});
+
 describe('listening', () => {
   const finished = (projectId: string) => {
     const stages = new Set<string>();
@@ -167,14 +198,15 @@ describe('listening', () => {
   });
 });
 
-/** Folder with the real models, which are too large to fetch for every test run. */
+/** Folder with the real models, which are too large to fetch for every test run. Whoever names one wants the test to run. */
 const realModels = path.resolve(process.env.TEST_MODEL_DIR ?? 'data/models');
 const transcriber = (['turbo', 'small', 'base'] as const).map(async (name) => ((await hasModel(realModels, `whisper-${name}`)) ? name : null));
 const available = (await Promise.all(transcriber)).find((name) => name !== null);
 const isReady = available !== undefined && (await hasModel(realModels, 'words')) && (await hasModel(realModels, 'events'));
 
-describe.runIf(isReady)('real speech recognition', () => {
+describe.runIf(isReady || process.env.TEST_MODEL_DIR)('real speech recognition', () => {
   it('writes down what is said and when', async () => {
+    expect(isReady, `there are models in ${realModels}`).toBe(true);
     vi.stubEnv('MODEL_DIR', realModels);
     vi.stubEnv('SPEECH_MODEL', available!);
     const project = await createProject('Konuşma');

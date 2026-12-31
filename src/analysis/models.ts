@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, open, rm, stat, statfs } from 'node:fs/promises';
+import { mkdir, open, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -8,7 +8,7 @@ import tar from 'tar-stream';
 import unbzip2 from 'unbzip2-stream';
 import type { Transcriber } from '../core/analysis.ts';
 import { createId } from '../core/ids.ts';
-import { putInPlace } from '../server/files.ts';
+import { putInPlace, remove } from '../server/files.ts';
 
 /**
  * Open models that run on this machine. They are too large for the repository,
@@ -144,9 +144,9 @@ async function fetchModel(
     await unpack(partial, unpacked, source.files, signal);
     await putInPlace(unpacked, path.join(directory, name));
   } finally {
-    await rm(unpacked, { recursive: true, force: true });
+    await remove(unpacked);
   }
-  await rm(partial, { force: true });
+  await remove(partial);
 }
 
 /** Goes on where an earlier download stopped. */
@@ -161,7 +161,7 @@ async function download(source: ModelSource, partial: string, signal: AbortSigna
       await pipeline(createReadStream(partial), hash, { signal });
       if (hash.digest('hex') === source.sha256) return;
       problem = new Error(`${url} does not match its checksum`);
-      await rm(partial, { force: true });
+      await remove(partial);
     } catch (error) {
       signal.throwIfAborted();
       problem = error;

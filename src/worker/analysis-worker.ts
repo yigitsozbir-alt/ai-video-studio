@@ -1,4 +1,3 @@
-import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { ModelError, fetchModels } from '../analysis/models.ts';
 import { measureMusic } from '../analysis/music.ts';
@@ -11,7 +10,7 @@ import type { ReadOptions } from '../analysis/stream.ts';
 import { ANALYSIS_VERSION, type Analysis, type Listening, type SoundMeasures, type Transcriber } from '../core/analysis.ts';
 import { speechRanges } from '../core/sound.ts';
 import { toolchains } from '../server/ffmpeg.ts';
-import { readJson, writeJson } from '../server/files.ts';
+import { readJson, remove, writeJson } from '../server/files.ts';
 import { mapLimited } from '../server/parallel.ts';
 import { hostJob } from './host.ts';
 import type { AnalysisJob, AnalysisReport, AnalysisSource } from './messages.ts';
@@ -54,26 +53,23 @@ function progressOf(sources: AnalysisSource[], onProgress: (fraction: number) =>
 
 const soundCopy = (source: AnalysisSource) => path.join(source.directory, 'sound.tmp');
 
-async function openSound(source: AnalysisSource, options: ReadOptions): Promise<SoundFile> {
-  return SoundFile.extract(path.join(source.directory, 'audio.m4a'), soundCopy(source), options);
-}
+const openSound = (source: AnalysisSource, options: ReadOptions): Promise<SoundFile> =>
+  SoundFile.extract(source.sound!, soundCopy(source), options);
 
 async function measure(source: AnalysisSource, options: ReadOptions, onProgress: (fraction: number) => void): Promise<void> {
-  const { directory, media, hasPicture, hasSound, kind } = source;
+  const { directory, media, picture, kind } = source;
   const analysis: Analysis = { version: ANALYSIS_VERSION, picture: null, sound: null, music: null };
-  if (hasSound) {
+  if (source.sound) {
     const sound = await openSound(source, options);
     try {
       analysis.sound = await measureSound(sound);
       if (kind === 'audio') analysis.music = await measureMusic(sound);
     } finally {
       await sound.close();
-      await rm(soundCopy(source), { force: true });
+      await remove(soundCopy(source));
     }
   }
-  if (hasPicture && kind === 'video') {
-    analysis.picture = await measurePicture(path.join(directory, 'preview.mp4'), media, options, onProgress);
-  }
+  if (picture && kind === 'video') analysis.picture = await measurePicture(picture, media, options, onProgress);
   await writeJson(path.join(directory, 'analysis.json'), analysis);
 }
 
@@ -89,13 +85,13 @@ async function listenToAll(
 ): Promise<void> {
   const { signal } = options;
   const wanted = all.filter(({ listen }) => listen);
-  const audible = wanted.filter(({ hasSound }) => hasSound);
+  const audible = wanted.filter(({ sound }) => sound !== null);
   const save = async (source: AnalysisSource, result: Omit<Listening, 'version' | 'model'>) => {
     const listening: Listening = { version: ANALYSIS_VERSION, model: transcriber, ...result };
     await writeJson(path.join(source.directory, 'listening.json'), listening);
     report({ type: 'heard', id: source.id, problem: null, speech: speechRanges(result.lines) });
   };
-  for (const source of wanted) if (!source.hasSound) await save(source, { events: [], language: null, lines: [] });
+  for (const source of wanted) if (!source.sound) await save(source, { events: [], language: null, lines: [] });
   if (audible.length === 0) return;
 
   const fetching = (fraction: number) => report({ type: 'progress', stage: 'fetching', fraction, id: null });
@@ -153,7 +149,7 @@ async function listenToAll(
     }
   } finally {
     await Promise.all(open.map((sound) => sound.close()));
-    await Promise.all(audible.map((source) => rm(soundCopy(source), { force: true })));
+    await Promise.all(audible.map((source) => remove(soundCopy(source))));
   }
 }
 

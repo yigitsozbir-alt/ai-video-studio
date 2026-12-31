@@ -20,7 +20,8 @@ export interface StoredAsset {
   error: string | null;
   size: number;
   createdAt: string;
-  prepared: PreparedMedia | null;
+  /** What was made of the file, and the folder with it. Older projects have that next to the file itself. */
+  prepared: (PreparedMedia & { folder?: string }) | null;
   /** Times its preparation was started since it last came to an end. */
   attempts?: number;
   /** Set for sounds that the AI made for a film. Everything about them is known, so they are never analysed. */
@@ -51,6 +52,11 @@ export interface DriveOrigin extends DriveReference {
 }
 
 export const assetFile = (projectId: string, assetId: string) => path.join(paths.asset(projectId, assetId), 'asset.json');
+
+/** Where a file of an asset is. `original` is what somebody added, everything else was made of it. */
+export function mediaFile(projectId: string, { id, prepared }: StoredAsset, name: string): string {
+  return path.join(paths.asset(projectId, id), name === 'original' ? '' : (prepared?.folder ?? ''), name);
+}
 
 export async function readAsset(projectId: string, assetId: string): Promise<StoredAsset> {
   const asset = await readJson<StoredAsset>(assetFile(projectId, assetId));

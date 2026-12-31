@@ -1,12 +1,12 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MediaInfo } from '../../src/core/asset.ts';
 import { createDocument, createTrack, DEFAULT_LAYOUT, NEUTRAL_LOOK, type ImageClip, type ProjectDocument } from '../../src/core/document.ts';
 import { sceneOf } from '../../src/core/scene.ts';
 import { createClip } from '../../src/core/timeline.ts';
 import { toolchains } from '../../src/server/ffmpeg.ts';
+import { sharp } from '../../src/server/sharp.ts';
 import { drawParts } from '../../src/worker/parts.ts';
 import { reducePhotos } from '../../src/worker/photos.ts';
 import type { PictureFiles } from '../../src/worker/studio.ts';

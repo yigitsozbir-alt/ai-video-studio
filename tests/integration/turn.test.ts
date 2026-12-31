@@ -1,6 +1,7 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import * as copyRoute from '../../src/app/api/projects/[projectId]/copy/route.ts';
 import * as exportsRoute from '../../src/app/api/projects/[projectId]/exports/route.ts';
 import * as fileRoute from '../../src/app/api/projects/[projectId]/media/[assetId]/[file]/route.ts';
@@ -8,12 +9,13 @@ import * as assetRoute from '../../src/app/api/projects/[projectId]/media/[asset
 import * as projectRoute from '../../src/app/api/projects/[projectId]/route.ts';
 import type { Asset, QuarterTurns } from '../../src/core/asset.ts';
 import type { ProjectDocument } from '../../src/core/document.ts';
-import type { ExportJob } from '../../src/core/export.ts';
+import { isRunning, type ExportJob } from '../../src/core/export.ts';
 import type { StoredProject } from '../../src/core/project.ts';
 import { addAsset } from '../../src/core/timeline.ts';
 import { preparationIdle } from '../../src/server/assets.ts';
 import { editsIdle } from '../../src/server/edits.ts';
 import { exportsIdle } from '../../src/server/exports.ts';
+import { startFfmpeg, toolchains } from '../../src/server/ffmpeg.ts';
 import { call, createProject, expectFailure, listMedia, upload } from '../support/api.ts';
 import { installedHeadlessShell } from '../support/browser.ts';
 import { Failure, FakeClaude, REFUSAL } from '../support/claude.ts';
@@ -84,6 +86,12 @@ async function download(address: string): Promise<string> {
   return target;
 }
 
+async function startExport(projectId: string, document: ProjectDocument): Promise<ExportJob> {
+  const response = await call(exportsRoute.POST, 'POST', { projectId }, { body: { document, resolution: 720, quality: 'standard' } });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { export: ExportJob }).export;
+}
+
 /** Whether a browser keeps what it gets there without ever asking again. */
 const isKept = async (address: string) => (await open(address)).headers.get('cache-control')!.includes('immutable');
 
@@ -119,9 +127,6 @@ describe('a file that somebody turns', () => {
     for (const [index, response] of answers.entries()) {
       expect(await response.json()).toMatchObject({ asset: { turn: index + 1, missingTurn: index + 1, status: 'processing', media: { width: 360 } } });
     }
-    // Until then it can be watched as it was, but nobody should keep that.
-    const [before] = await listMedia(projectId);
-    expect(await isKept(before!.pictureUrl!)).toBe(before!.status === 'ready');
     await preparationIdle();
     const [asset] = await listMedia(projectId);
     expect(asset).toMatchObject({ turn: 3, missingTurn: 0, status: 'ready', media: { width: 640, height: 360 } });
@@ -132,6 +137,43 @@ describe('a file that somebody turns', () => {
     expect(await (await turn(projectId, id, 3)).json()).toMatchObject({ asset: { turn: 3, missingTurn: 0, status: 'ready' } });
     await preparationIdle();
     expect(await readFrames(await download((await listMedia(projectId))[0]!.pictureUrl!))).toEqual(bars(1, 45));
+  });
+
+  it('disturbs nobody who is still watching it', async () => {
+    const projectId = await projectWith({ 'lying.mp4': sideways });
+    await preparationIdle();
+    const [before] = (await listMedia(projectId)) as [Asset];
+    const folders = async () => (await readdir(folderOf(projectId, before.id))).filter((name) => name.startsWith('prepar'));
+    const [old] = await folders();
+    const file = path.join(folderOf(projectId, before.id), old!, 'preview.mp4');
+    const whole = await readFile(file);
+
+    // A browser that has begun to load it, and an FFmpeg. Windows never replaces or deletes what that has open.
+    const loading = (await open(before.pictureUrl!)).body!.getReader();
+    const first = await loading.read();
+    const [tools] = await toolchains();
+    const { child, failure } = startFfmpeg(tools!, ['-stream_loop', '-1', '-i', file, '-c', 'copy', '-f', 'mpegts', 'pipe:1']);
+    onTestFinished(async () => {
+      child.kill('SIGKILL');
+      await failure;
+    });
+    await once(child.stdout!, 'data');
+    child.stdout!.pause();
+
+    const started = performance.now();
+    const asset = await turned(projectId, before.id, 3);
+    expect(performance.now() - started).toBeLessThan(20_000);
+    expect(await readFrames(await download(asset.pictureUrl!))).toEqual(bars(1, 45));
+    expect(await isKept(asset.pictureUrl!)).toBe(true);
+    const chunks = [first.value!];
+    for (let part = await loading.read(); !part.done; part = await loading.read()) chunks.push(part.value);
+    expect(Buffer.concat(chunks).equals(whole)).toBe(true);
+
+    // What nobody needs any more goes, at the latest with the next turn.
+    child.kill('SIGKILL');
+    await failure;
+    await turned(projectId, before.id, 2);
+    expect(await folders()).toHaveLength(1);
   });
 
   it('is of one piece when two people turn it at once', async () => {
@@ -174,10 +216,9 @@ describe('a file that somebody turns', () => {
     expect((await measured()).turn ?? 0).toBe(0);
 
     const render = async (document: ProjectDocument) => {
-      const body = { document, resolution: 720, quality: 'standard' };
-      const { export: job } = (await (await call(exportsRoute.POST, 'POST', { projectId }, { body })).json()) as { export: ExportJob };
+      const { id: jobId } = await startExport(projectId, document);
       await exportsIdle();
-      return job.id;
+      return jobId;
     };
     const mediaNow = async () => ({ [id]: (await listMedia(projectId))[0]!.media! });
     const { document } = addAsset(empty, id, await mediaNow(), { at: 0 })!;
@@ -200,6 +241,26 @@ describe('a file that somebody turns', () => {
 
     await turned(projectId, id, 0);
     expect((await listEdits(projectId)).current.video).toMatchObject({ id: first });
+  });
+
+  it('is in a video the way it was when that was begun', async () => {
+    const { id: projectId, document: empty } = await createProject();
+    const { id } = await upload(projectId, sideways);
+    await preparationIdle();
+    const [{ media }] = (await listMedia(projectId)) as [Asset];
+    const { document } = addAsset(empty, id, { [id]: media! }, { at: 0 })!;
+    let job = await startExport(projectId, document);
+    let turns = 0;
+    while (isRunning(job)) {
+      turns += 1;
+      await turned(projectId, id, turns % 2 === 0 ? 1 : 3);
+      const response = await call(exportsRoute.GET, 'GET', { projectId });
+      job = ((await response.json()) as { exports: ExportJob[] }).exports[0]!;
+    }
+    expect(turns).toBeGreaterThan(0);
+    expect(job).toMatchObject({ status: 'done', error: null });
+    const file = await videoOf(projectId, { id: 'meanwhile', video: job } as never, root);
+    expect(await readFrames(file, { rotate: -90 })).toEqual(bars(1, 45));
   });
 
   it('has to have a picture', async () => {

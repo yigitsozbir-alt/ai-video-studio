@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import { sharp } from '../server/sharp.ts';
 
 /**
  * Contact sheets: many small pictures on one, each with a label above it. The

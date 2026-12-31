@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import sharp, { type Region } from 'sharp';
-import { toolchains } from '../../src/server/ffmpeg.ts';
+import type { Region } from 'sharp';
+import { numberedFiles, toolchains } from '../../src/server/ffmpeg.ts';
+import { remove } from '../../src/server/files.ts';
+import { sharp } from '../../src/server/sharp.ts';
 
 /**
  * Test media whose content can be read back. Every video frame carries the clip
@@ -103,7 +105,7 @@ export async function makeVideo(
     ],
     pictures,
   );
-  await rm(soundFile, { force: true });
+  await remove(soundFile);
   return file;
 }
 
@@ -111,7 +113,7 @@ export async function makeVideo(
 export async function readFrames(file: string, options: { rotate?: number; crop?: Region } = {}): Promise<string[]> {
   const directory = await mkdtemp(`${file}-frames-`);
   try {
-    await ffmpegBundled(['-i', file, '-an', '-fps_mode', 'passthrough', '-f', 'image2', path.join(directory, '%05d.png')]);
+    await ffmpegBundled(['-i', file, '-an', '-fps_mode', 'passthrough', '-f', 'image2', numberedFiles(directory, '%05d.png')]);
     const names = (await readdir(directory)).toSorted();
     return await Promise.all(
       names.map(async (name) => {
@@ -122,7 +124,7 @@ export async function readFrames(file: string, options: { rotate?: number; crop?
       }),
     );
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await remove(directory);
   }
 }
 
@@ -165,10 +167,13 @@ export function toneLevel({ rate, data }: Samples, frequency: number, from: numb
   return (2 * Math.hypot(real, imaginary)) / Math.max(1, slice.length);
 }
 
-/** A folder inside the repository's ignored .tmp, removed by the returned function. */
+/**
+ * A folder inside the repository's ignored .tmp, removed by the returned function.
+ * Its name is as difficult as those that people give to their folders.
+ */
 export async function temporaryDirectory(name: string): Promise<{ directory: string; remove: () => Promise<void> }> {
   const root = path.resolve('.tmp');
   await mkdir(root, { recursive: true });
-  const directory = await mkdtemp(path.join(root, `${name}-`));
-  return { directory, remove: () => rm(directory, { recursive: true, force: true }) };
+  const directory = await mkdtemp(path.join(root, `${name}, Işıl'ın çekimleri %20 & #1-`));
+  return { directory, remove: () => remove(directory) };
 }

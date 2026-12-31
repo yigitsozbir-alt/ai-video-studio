@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { putInPlace } from '../server/files.ts';
+import { putInPlace, remove } from '../server/files.ts';
 
 /**
  * The export runs the composition in a browser of its own, from a bundle made
@@ -55,7 +55,7 @@ export async function ensureBundle(onProgress: (percent: number) => void = () =>
       if (!(await exists(path.join(target, 'index.html')))) throw error;
     }
   } finally {
-    await rm(temporary, { recursive: true, force: true });
+    await remove(temporary);
   }
   await removeOldBundles(target);
   return target;
@@ -66,6 +66,6 @@ async function removeOldBundles(current: string): Promise<void> {
   const oldest = Date.now() - 60 * 60 * 1000;
   for (const name of await readdir(bundles)) {
     const folder = path.join(bundles, name);
-    if (folder !== current && (await stat(folder)).mtimeMs < oldest) await rm(folder, { recursive: true, force: true });
+    if (folder !== current && (await stat(folder)).mtimeMs < oldest) await remove(folder);
   }
 }

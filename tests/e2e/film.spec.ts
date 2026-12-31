@@ -55,13 +55,15 @@ test('makes a film from two videos and a wish, and changes it with words @phone'
     const cover = await page.request.get((await video.getAttribute('poster'))!);
     expect(cover.headers()['content-type']).toBe('image/webp');
     await expect.poll(() => video.evaluate((one: HTMLVideoElement) => [one.videoWidth, Math.round(one.duration * 10)])).toEqual([1920, 30]);
-    await video.evaluate((one: HTMLVideoElement) => (one.currentTime = 1.51));
+    // The controls would cover a part of the picture.
+    await video.evaluate((one: HTMLVideoElement) => Object.assign(one, { controls: false, currentTime: 1.51 }));
     await expect.poll(() => readPicture(video)).toBe('2:45');
   });
 
   await test.step('and is a real MP4', async () => {
     const { file, name } = await download(app, page.getByRole('link', { name: 'İndir' }));
-    expect(name).toBe('Çubukların dansı.mp4');
+    // Safari on a Mac writes a letter and its dots apart.
+    expect(name.normalize()).toBe('Çubukların dansı.mp4');
     expect(await readFrames(file)).toEqual([...range(1, 15, 30), ...range(2, 30, 30), ...range(1, 60, 30)]);
     const sound = await readSound(file);
     expect(toneLevel(sound, 440, 1.2, 1.8)).toBeGreaterThan(0.02);

@@ -1,4 +1,4 @@
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isPending, type QuarterTurns } from '../core/asset.ts';
@@ -35,7 +35,7 @@ import { config } from './config.ts';
 import { HttpError } from './errors.ts';
 import { createExport, deleteExport, exportOf, getExport, knownCause, listExports } from './exports.ts';
 import { toolchains } from './ffmpeg.ts';
-import { listDirectory, readJson, writeJson } from './files.ts';
+import { listDirectory, readJson, remove, writeJson } from './files.ts';
 import { withLock } from './lock.ts';
 import { paths } from './paths.ts';
 import { fingerprintOf, getProject, listProjects, replaceDocument } from './projects.ts';
@@ -285,7 +285,7 @@ export async function deleteEdit(projectId: string, editId: string): Promise<voi
   await queue.cancel(editKey(projectId, editId));
   const edit = await readJson<StoredEdit>(editFile(projectId, editId));
   if (edit?.exportId) await deleteVideo(projectId, edit.exportId);
-  await rm(paths.edit(projectId, editId), { recursive: true, force: true });
+  await remove(paths.edit(projectId, editId));
 }
 
 /** Somebody may have deleted it before. */
@@ -319,7 +319,7 @@ async function enqueue(projectId: string, stored: StoredEdit): Promise<void> {
       await makeVideo(projectId, running, signal);
       await running.end({ status: 'done' });
       // The project has its own copies of whatever plays in the film.
-      await rm(path.join(paths.edit(projectId, stored.id), 'sounds'), { recursive: true, force: true });
+      await remove(path.join(paths.edit(projectId, stored.id), 'sounds'));
     } catch (error) {
       // Cancelled means deleted: whoever asked for it removes the folder.
       if (signal.aborted) return;
@@ -396,7 +396,7 @@ async function footageUpright(projectId: string, usable: ReadonlySet<string>, ru
   const assets = (await listStoredAssets(projectId)).filter(({ id, isOriented }) => usable.has(id) && !isOriented && !known.has(id));
   const labels = labelAll(assets);
   const recordings = assets.flatMap((asset) => {
-    const file = fileOf(toRecord(asset, labels[asset.id]!, paths.asset(projectId, asset.id)));
+    const file = fileOf(toRecord(projectId, asset, labels[asset.id]!));
     return file ? [{ id: asset.id, label: labels[asset.id]!, file }] : [];
   });
   if (recordings.length === 0) return;
@@ -467,7 +467,7 @@ async function makeFilm(projectId: string, usable: ReadonlySet<string>, running:
   const requests = before ? [...before.edit.requests, before.edit.brief.request] : [];
   await running.change({ requests });
 
-  const recordOf = (asset: StoredAsset) => toRecord(asset, labels[asset.id]!, paths.asset(projectId, asset.id));
+  const recordOf = (asset: StoredAsset) => toRecord(projectId, asset, labels[asset.id]!);
   const job: DirectJob = {
     directory: paths.edit(projectId, edit.id),
     ...{ brief: edit.brief, language: LANGUAGE, footage: footage.map(recordOf), music: music.map(recordOf) },

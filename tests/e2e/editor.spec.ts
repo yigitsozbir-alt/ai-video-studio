@@ -263,7 +263,7 @@ test('plays in time and stops at the end @phone', async ({ page }) => {
   await goTo(page, 0);
   await press(button(page, 'Oynat'));
   await expect(button(page, 'Duraklat')).toBeVisible();
-  await expect.poll(() => page.getByTestId('timecode').textContent()).toMatch(/^00:01/);
+  await expect.poll(() => page.getByTestId('timecode').textContent(), { intervals: [100] }).toMatch(/^00:01/);
   await expect(button(page, 'Oynat')).toBeVisible();
   await expect.poll(() => readPicture(previewOf(page))).toBe('2:59');
 });

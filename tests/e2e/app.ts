@@ -4,10 +4,10 @@ import { createServer, type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test as base, type Download, type Locator, type Page } from '@playwright/test';
-import sharp from 'sharp';
 import type { Asset } from '../../src/core/asset.ts';
 import { isMediaClip, type ProjectDocument } from '../../src/core/document.ts';
 import type { StoredProject } from '../../src/core/project.ts';
+import { sharp } from '../../src/server/sharp.ts';
 import { installedHeadlessShell } from '../support/browser.ts';
 import { FakeClaude } from '../support/claude.ts';
 import { FakeGoogle } from '../support/google.ts';
@@ -50,6 +50,11 @@ export class App {
     const app = new App(`http://localhost:${await freePort()}`, claude, google, env, directory, remove);
     await app.startServer();
     return app;
+  }
+
+  /** What the server has written so far. */
+  get output(): string {
+    return this.#output;
   }
 
   async stop(): Promise<void> {
@@ -144,6 +149,8 @@ const EXPECTED = [
   // Safari, about requests that end because the page is left, and about what only other browsers know.
   /^Fetch API cannot load .* due to access control checks/,
   /^Viewport argument key "interactive-widget" not recognized/,
+  // Safari on a Mac, about the buttons of its own player.
+  /^Button failed to load, iconName = /,
 ];
 
 interface Fixtures {
@@ -162,8 +169,9 @@ export const test = base.extend<Fixtures, { app: App }>({
   ],
   baseURL: async ({ app }, provide) => provide(app.url),
   problems: [
-    async ({ page }, provide) => {
+    async ({ page, app }, provide, testInfo) => {
       const problems: string[] = [];
+      const { length } = app.output;
       const note = (problem: string) => {
         if (!EXPECTED.some((one) => one.test(problem))) problems.push(problem);
       };
@@ -172,6 +180,8 @@ export const test = base.extend<Fixtures, { app: App }>({
         if (message.type() === 'error') note(message.text());
       });
       await provide(problems);
+      // Nobody can look at the logs of another computer.
+      if (testInfo.status !== testInfo.expectedStatus) console.info(`The app said:\n${app.output.slice(length)}`);
       expect(problems).toEqual([]);
     },
     { auto: true },

@@ -354,8 +354,11 @@ describe('a connected Google account', () => {
     expect(stored).not.toMatch(/refresh-|access-|deneme@/);
     expect(cookie).not.toMatch(/refresh-|access-/);
     expect(cookie).not.toContain(name!.replace('.json', ''));
-    expect((await stat(directory)).mode & 0o077).toBe(0);
-    expect((await stat(path.join(process.env.DATA_DIR!, 'secret.key'))).mode & 0o077).toBe(0);
+    // Windows has other permissions, which come from the folder around them.
+    if (process.platform !== 'win32') {
+      expect((await stat(directory)).mode & 0o077).toBe(0);
+      expect((await stat(path.join(process.env.DATA_DIR!, 'secret.key'))).mode & 0o077).toBe(0);
+    }
 
     // Another key cannot read it, so the account simply counts as not connected.
     vi.stubEnv('TOKEN_SECRET', 'başka bir anahtar');

@@ -216,6 +216,9 @@ interface FfmpegOptions {
   onOutput?: (chunk: Buffer) => void;
 }
 
+/** What to call pictures that FFmpeg numbers. It would read a percent sign in the name of a folder as a number, too. */
+export const numberedFiles = (directory: string, pattern: string): string => path.join(directory.replaceAll('%', '%%'), pattern);
+
 export async function ffmpeg(
   tools: Toolchain,
   input: string,

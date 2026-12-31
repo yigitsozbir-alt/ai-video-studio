@@ -1,11 +1,11 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { QuarterTurns } from '../../src/core/asset.ts';
-import { ffmpeg, toolchains } from '../../src/server/ffmpeg.ts';
+import { ffmpeg, numberedFiles, toolchains } from '../../src/server/ffmpeg.ts';
 import { nominalFrameRate, PeakCollector, prepareMedia } from '../../src/server/ingest.ts';
+import { sharp } from '../../src/server/sharp.ts';
 import { writeHeic } from '../support/heic.ts';
 import { decodeBarcode, ffmpegBundled, makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';
 
@@ -85,11 +85,12 @@ describe('difficult sources', () => {
     const source = await makeVideo(path.join(root, 'steady.mp4'), { id: 4, frames: 60 });
     const pictures = path.join(root, 'vfr-pictures');
     await mkdir(pictures);
-    await ffmpegBundled(['-i', source, '-f', 'image2', '-start_number', '0', path.join(pictures, '%d.png')]);
-    const lines = kept.map((frame, index) => `file '${frame}.png'\nduration ${((kept[index + 1] ?? 60) - frame) / 30}`);
+    await ffmpegBundled(['-i', source, '-f', 'image2', '-start_number', '0', numberedFiles(pictures, '%d.png')]);
+    const nameOf = (frame: number) => path.join(pictures, `${frame}.png`).replaceAll("'", String.raw`'\''`);
+    const lines = kept.map((frame, index) => `file '${nameOf(frame)}'\nduration ${((kept[index + 1] ?? 60) - frame) / 30}`);
     await writeFile(path.join(pictures, 'list.txt'), `ffconcat version 1.0\n${lines.join('\n')}\n`);
     const input = path.join(root, 'vfr.mp4');
-    await ffmpegBundled(['-f', 'concat', '-i', path.join(pictures, 'list.txt'), '-fps_mode', 'vfr', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', input]);
+    await ffmpegBundled(['-f', 'concat', '-safe', '0', '-i', path.join(pictures, 'list.txt'), '-fps_mode', 'vfr', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', input]);
 
     const { prepared, out } = await prepare(input);
     const frames = await readFrames(out('preview.mp4'));
@@ -461,7 +462,8 @@ describe('refused files', () => {
   it('rejects a small file that would fill the disk', async () => {
     const endless = path.join(root, 'endless gaps.mp4');
     // Six pictures, each more than five hours after the one before.
-    await ffmpegBundled(['-f', 'lavfi', '-i', 'nullsrc=s=64x64:r=1/20000', '-frames:v', '6', '-c:v', 'libx264', '-bf', '0', endless]);
+    const encode = ['-c:v', 'libx264', '-bf', '0', '-pix_fmt', 'yuv420p'];
+    await makeVideo(endless, { id: 1, frames: 6, fps: 1 / 20_000, width: 64, height: 64, encode });
     expect((await stat(endless)).size).toBeLessThan(5000);
     await expect(prepare(endless)).rejects.toMatchObject({ status: 422, code: 'media_too_long' });
   });
