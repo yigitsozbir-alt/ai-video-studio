@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { simple } from '../support/film.ts';
 import { ffmpegBundled, readFrames, tone } from '../support/media.ts';
 import { button, choose, download, expect, press, previewOf, projectOf, range, readPicture, test } from './app.ts';
@@ -44,6 +45,11 @@ test('is turned on the timeline, whose format follows', async ({ page, app }) =>
   await expect.poll(ratio).toBeCloseTo(9 / 16, 1);
   await expect.poll(() => readPicture(preview, { rotate: 270 })).toBe('3:0');
 
+  // The server is slower than the finger here, and every press counts.
+  await page.route(/\/media\/[^/]+$/, async (route) => {
+    if (route.request().method() === 'PATCH') await sleep(300);
+    await route.continue();
+  });
   for (let quarters = 0; quarters < 3; quarters += 1) await press(button(page, `${NAME}: döndür`));
   await expect.poll(ratio).toBeCloseTo(16 / 9, 1);
   await expect.poll(() => readPicture(preview)).toBe('3:0');

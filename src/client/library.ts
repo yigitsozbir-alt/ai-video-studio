@@ -34,6 +34,8 @@ export class Library {
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** Changes with every local change to the assets, to recognise outdated answers. */
   #version = 0;
+  /** Resolves when the last picture that somebody turned is noted by the server. */
+  #turned: Promise<unknown> = Promise.resolve();
 
   constructor(projectId: string, assets: Asset[] = []) {
     this.projectId = projectId;
@@ -102,9 +104,14 @@ export class Library {
     this.#replace(await api.retryMedia(this.projectId, assetId));
   }
 
-  /** Turns a picture by a quarter, clockwise. */
-  async turn({ id, turn }: Asset): Promise<void> {
-    this.#replace(await api.turnMedia(this.projectId, id, addTurns(turn, 1)));
+  /** Turns a picture by a quarter, clockwise. Whoever presses again before the server has answered turns it further. */
+  turn({ id }: Asset): Promise<void> {
+    const work = this.#turned.then(async () => {
+      const asset = this.store.getState().assets.find((other) => other.id === id);
+      if (asset) this.#replace(await api.turnMedia(this.projectId, id, addTurns(asset.turn, 1)));
+    });
+    this.#turned = work.catch(() => {});
+    return work;
   }
 
   #replace(asset: Asset): void {
