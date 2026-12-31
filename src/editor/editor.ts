@@ -504,6 +504,8 @@ export class Editor {
       const next = rewrite(history, (document) => removeAssetClips(document, assetId));
       return { history: next, draft: null, selectedId: existing(next.present, selectedId) };
     });
+    // The server should not keep a timeline with clips of a file that is gone.
+    await this.#autosave.flush();
   }
 
   #setAssets(assets: Asset[]): void {

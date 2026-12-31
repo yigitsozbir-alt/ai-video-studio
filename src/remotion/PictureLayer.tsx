@@ -230,7 +230,7 @@ function Picture({ clip, src, position, effects, resolution, style }: PicturePro
   return (
     <Video
       src={src}
-      trimBefore={position}
+      trimBefore={canDecode() ? position : position + 0.01}
       playbackRate={clip.speed}
       muted
       objectFit="fill"
@@ -240,6 +240,13 @@ function Picture({ clip, src, position, effects, resolution, style }: PicturePro
     />
   );
 }
+
+/**
+ * A page without a secure address may not decode videos itself, and plays them
+ * with a video element. That one cuts times off after a millionth of a second
+ * and would show the frame before, if it were not asked for a little more.
+ */
+const canDecode = (): boolean => typeof VideoDecoder !== 'undefined';
 
 let webGl2: boolean | undefined;
 

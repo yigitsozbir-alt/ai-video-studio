@@ -40,7 +40,7 @@ export interface GestureState {
 type Gesture =
   | { type: 'pending'; clip: Clip; x: number; y: number; timer: ReturnType<typeof setTimeout> | null }
   | { type: 'move'; clip: Clip; grabFrames: number; grabTop: number; height: number; rows: Row[] }
-  | { type: 'trim'; clipId: string; edge: Edge; offset: number; targets: number[] }
+  | { type: 'trim'; clipId: string; edge: Edge; offset: number; targets: number[]; slop: number; hasMoved: boolean }
   | { type: 'scrub'; targets: number[] }
   | { type: 'pan'; x: number; scrollLeft: number }
   | { type: 'drop'; clip: Clip; assetId: string | null; rows: Row[] };
@@ -194,6 +194,11 @@ export class TimelineGestures {
     return this.#editor.store.getState().isSnapping ? SNAP_PIXELS / this.#view.scale : 0;
   }
 
+  /** How far the pointer is from where it was pressed. */
+  get #distance(): number {
+    return Math.hypot(this.#pointer.x - this.#origin.x, this.#pointer.y - this.#origin.y);
+  }
+
   /* ---------------------------------------------------------------- */
   /* Pointer                                                           */
   /* ---------------------------------------------------------------- */
@@ -211,7 +216,7 @@ export class TimelineGestures {
 
     if (located && edge) {
       event.preventDefault();
-      this.#startTrim(located.clip, edge);
+      this.#startTrim(located.clip, edge, isTouch ? TOUCH_SLOP : 0);
       this.#scroller.setPointerCapture(event.pointerId);
     } else if (located) {
       const { pointerId } = event;
@@ -242,10 +247,9 @@ export class TimelineGestures {
     if (!event.isPrimary || !this.#gesture) return;
     this.#pointer = { x: event.clientX, y: event.clientY };
     if (this.#gesture.type === 'pending') {
-      const distance = Math.hypot(event.clientX - this.#gesture.x, event.clientY - this.#gesture.y);
       if (this.#gesture.timer !== null) {
-        if (distance > TOUCH_SLOP) this.#stop();
-      } else if (distance > DRAG_DISTANCE) {
+        if (this.#distance > TOUCH_SLOP) this.#stop();
+      } else if (this.#distance > DRAG_DISTANCE) {
         this.#startMove();
         this.#scroller.setPointerCapture(event.pointerId);
         this.#update();
@@ -270,9 +274,18 @@ export class TimelineGestures {
     if (gesture.type === 'trim') {
       this.#editor.commitPreview();
       this.#editor.playback.peek(null);
+      if (!gesture.hasMoved) this.#selectBelow(gesture.clipId);
     }
     this.#onEnd?.();
   };
+
+  /** For fingers the handles lie above the clips beside, which can be tapped all the same. */
+  #selectBelow(clipId: string): void {
+    const { x, y } = this.#pointer;
+    const clips = document.elementsFromPoint(x, y).map((element) => element.closest<HTMLElement>('[data-clip]')?.dataset.clip);
+    const below = clips.find((id) => id && id !== clipId);
+    if (below) this.#editor.select(below);
+  }
 
   readonly #onClick = (event: MouseEvent): void => {
     if (this.#ignoreClick) {
@@ -310,7 +323,8 @@ export class TimelineGestures {
     this.#update();
   }
 
-  #startTrim(clip: Clip, edge: Edge): void {
+  /** The edge follows once the pointer is further than `slop` from where it was pressed. A finger never stays quite still. */
+  #startTrim(clip: Clip, edge: Edge, slop: number): void {
     // A text that is still being written counts as finished.
     this.#editor.commitPreview();
     const { document, media, playback } = this.#editor;
@@ -319,7 +333,8 @@ export class TimelineGestures {
     playback.pause();
     const edgeFrame = edge === 'start' ? clip.start : clipEnd(clip);
     const targets = [0, playback.frame, edgeFrame, ...fixedEdges(document, clip, edge, media)];
-    this.#gesture = { type: 'trim', clipId: clip.id, edge, offset: this.#frameAt(this.#pointer.x) - edgeFrame, targets };
+    const offset = this.#frameAt(this.#pointer.x) - edgeFrame;
+    this.#gesture = { type: 'trim', clipId: clip.id, edge, offset, targets, slop, hasMoved: false };
     this.store.setState({ trimmedId: clip.id });
     this.#hold();
   }
@@ -342,8 +357,7 @@ export class TimelineGestures {
     this.#animation = requestAnimationFrame(this.#tick);
     const gesture = this.#gesture;
     if (!gesture || gesture.type === 'pan' || gesture.type === 'pending') return;
-    const hasMoved = Math.hypot(this.#pointer.x - this.#origin.x, this.#pointer.y - this.#origin.y) > DRAG_DISTANCE;
-    if (!hasMoved && gesture.type !== 'drop') return;
+    if (this.#distance <= DRAG_DISTANCE && gesture.type !== 'drop') return;
     const { left, right, top, bottom } = this.#scroller.getBoundingClientRect();
     const byX = edgeScroll(this.#pointer.x, left + this.#view.headerWidth, right);
     const byY =
@@ -372,7 +386,9 @@ export class TimelineGestures {
         return;
       }
       case 'trim':
-        return this.#updateTrim(gesture);
+        gesture.hasMoved ||= this.#distance > gesture.slop;
+        if (gesture.hasMoved) this.#updateTrim(gesture);
+        return;
       case 'move': {
         const start = this.#frameAt(this.#pointer.x) - gesture.grabFrames;
         const landing = this.#land(gesture.clip, start, gesture.rows);

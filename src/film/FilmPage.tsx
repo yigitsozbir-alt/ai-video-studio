@@ -105,6 +105,7 @@ function Body({ production, isDropping, onFiles, onOpenDrive }: BodyProps) {
   // What somebody chose to see counts until there is something new.
   const [choice, setChoice] = useState<{ id: string; newest: string | undefined } | null>(null);
   const chosen = choice?.newest === edits[0]?.id ? edits.find(({ id }) => id === choice?.id) : undefined;
+  const [isFootageOpen, setFootageOpen] = useState(false);
 
   const running = edits.find(isOpen);
   const base = edits.find(({ id }) => id === current.editId);
@@ -112,8 +113,9 @@ function Body({ production, isDropping, onFiles, onOpenDrive }: BodyProps) {
   const shown = view !== null && view !== 'timeline' ? view.edit : null;
   const isCurrent = shown !== null && shown.id === base?.id;
 
+  const footageCount = footage.length + uploads.length;
   const tray =
-    footage.length + uploads.length === 0 ? (
+    footageCount === 0 ? (
       <EmptyTray onFiles={onFiles} onOpenDrive={() => onOpenDrive()} />
     ) : (
       <FootageTray production={production} onFiles={onFiles} onOpenDrive={() => onOpenDrive()} />
@@ -142,7 +144,7 @@ function Body({ production, isDropping, onFiles, onOpenDrive }: BodyProps) {
               onSubmit={() => void production.start(false)}
               onDriveLinks={(links, isReady) => onOpenDrive(links, isReady ? { isChange: false } : null)}
             >
-              {footage.length > 0 && (
+              {footageCount > 0 && (
                 <Link
                   href={`/projects/${production.projectId}/edit`}
                   className="mt-3 self-center text-sm text-faint underline decoration-faint/50 underline-offset-4 transition-colors hover:text-ink"
@@ -229,7 +231,13 @@ function Body({ production, isDropping, onFiles, onOpenDrive }: BodyProps) {
         )}
         {!running && (
           <div className="border-b border-line">
-            <Disclosure title="Çekimler" count={footage.length + uploads.length} isOpen={uploads.length > 0}>
+            <Disclosure
+              title="Çekimler"
+              count={footageCount}
+              // Files on their way show it as well, but do not fold away what somebody opened.
+              isOpen={isFootageOpen || uploads.length > 0}
+              onToggle={setFootageOpen}
+            >
               {tray}
             </Disclosure>
           </div>
