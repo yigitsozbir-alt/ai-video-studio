@@ -13,5 +13,5 @@ export default defineConfig([
       'no-console': ['error', { allow: ['warn', 'error', 'info'] }],
     },
   },
-  globalIgnores(['.next/**', '.remotion/**', 'data/**', 'test-results/**', 'playwright-report/**', '.tmp/**', 'next-env.d.ts']),
+  globalIgnores(['.next/**', '.remotion/**', 'data/**', 'test-results/**', 'playwright-report/**', '.tmp/**', 'web/dist/**', 'next-env.d.ts']),
 ]);

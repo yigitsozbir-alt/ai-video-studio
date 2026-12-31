@@ -11,6 +11,8 @@
     "dev": "next dev",
     "build": "next build && node --env-file-if-exists=.env scripts/prepare-export.ts",
     "start": "next start",
+    "dev:web": "vite web",
+    "build:web": "vite build web",
     "models": "node --env-file-if-exists=.env scripts/fetch-models.ts",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",

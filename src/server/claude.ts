@@ -1,6 +1,7 @@
 import type { EditError } from '../core/edit.ts';
 import { Claude, ClaudeError } from '../director/claude.ts';
 import { config } from './config.ts';
+import { HttpError } from './errors.ts';
 import { singleton } from './singleton.ts';
 
 /** Milliseconds for which an answer is good enough. After a problem somebody may just have fixed it. */
@@ -26,4 +27,10 @@ export async function claudeProblem(): Promise<EditError | null> {
   }
   Object.assign(last, { key, problem, until: Date.now() + (problem ? FRESH.problem : FRESH.fine) });
   return problem;
+}
+
+/** Is called when somebody has just asked for a film. */
+export async function requireClaude(): Promise<void> {
+  const problem = await claudeProblem();
+  if (problem) throw new HttpError(503, 'claude_unavailable', problem.message, { detail: problem.detail });
 }

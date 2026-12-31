@@ -31,7 +31,7 @@ import { FILM_FILE, type DirectJob, type DirectReport, type Film } from '../work
 import { analysisFinished, retryAnalysis } from './analysis.ts';
 import { listStoredAssets, readAsset, updateAsset, type StoredAsset } from './asset-store.ts';
 import { addSounds, coverOf, listAssets, turnAsset } from './assets.ts';
-import { claudeProblem } from './claude.ts';
+import { requireClaude } from './claude.ts';
 import { config } from './config.ts';
 import { HttpError } from './errors.ts';
 import { createExport, deleteExport, exportOf, getExport, knownCause, listExports } from './exports.ts';
@@ -258,11 +258,6 @@ export async function createEdit(projectId: string, { brief, isChange }: { brief
     await enqueue(projectId, edit);
     return toEdit(projectId, edit, []);
   });
-}
-
-async function requireClaude(): Promise<void> {
-  const problem = await claudeProblem();
-  if (problem) throw new HttpError(503, 'claude_unavailable', problem.message, { detail: problem.detail });
 }
 
 /** Goes on where the work stopped: a film that exists already is only rendered again. */
