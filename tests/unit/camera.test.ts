@@ -238,13 +238,20 @@ describe('looking for the subject', () => {
   });
 
   it('turns pixels into parts of the picture, and refuses nonsense', () => {
-    const look = { footage: footage(video('V1')), second: 3 };
-    expect(sightingOf({ left: 64, top: 36, right: 192, bottom: 180, x: 180, y: 60 }, look)).toMatchObject({
+    const alone = { left: 0, top: 0, width: 640, height: 360 };
+    const box = { left: 64, top: 36, right: 192, bottom: 180, x: 180, y: 60 };
+    const sighting = {
       ...{ second: 3, x: expect.closeTo(0.2), y: expect.closeTo(0.3), width: expect.closeTo(0.2), height: expect.closeTo(0.4) },
       main: { x: expect.closeTo(0.281, 2), y: expect.closeTo(1 / 6, 2) },
-    });
-    expect(sightingOf({ left: 200, top: 36, right: 100, bottom: 180, x: 0, y: 0 }, look)).toBeNull();
+    };
+    expect(sightingOf(box, 3, alone)).toMatchObject(sighting);
+    expect(sightingOf({ left: 200, top: 36, right: 100, bottom: 180, x: 0, y: 0 }, 3, alone)).toBeNull();
     // A point outside of the box is taken to its edge.
-    expect(sightingOf({ left: 0, top: 0, right: 64, bottom: 36, x: 640, y: 360 }, look)!.main).toEqual({ x: 0.1, y: 0.1 });
+    expect(sightingOf({ left: 0, top: 0, right: 64, bottom: 36, x: 640, y: 360 }, 3, alone)!.main).toEqual({ x: 0.1, y: 0.1 });
+    // On a sheet the pixels count from its corner, and the box of another picture is not taken for this one.
+    const onSheet = { left: 932, top: 308, width: 640, height: 360 };
+    const moved = { left: box.left + 932, right: box.right + 932, x: box.x + 932, top: box.top + 308, bottom: box.bottom + 308, y: box.y + 308 };
+    expect(sightingOf(moved, 3, onSheet)).toMatchObject(sighting);
+    expect(sightingOf(box, 3, onSheet)).toBeNull();
   });
 });

@@ -7,7 +7,8 @@ import { mapLimited } from '../server/parallel.ts';
 import { Refusal, type Claude, type Content } from './claude.ts';
 import { describeLines, describeSounds, hearingNote, pictureTimeline, uprightShare } from './facts.ts';
 import type { Footage } from './footage.ts';
-import { readFrame, sheetsOf, type FrameOptions, type WantedFrame } from './frames.ts';
+import { inQuestions, readFrame, sheetsOf, type FrameOptions, type WantedFrame } from './frames.ts';
+import { LIMITS } from './limits.ts';
 import { toJpeg } from './pictures.ts';
 import { photoPrompt, watchingPrompt } from './prompts.ts';
 import { chooseSeconds } from './sampling.ts';
@@ -38,7 +39,7 @@ const momentFields = {
   problems: z.string(),
 };
 
-const watchedSchema = z.object({
+const notesSchema = z.object({
   summary: z.string(),
   cast: z.array(z.string()).describe('People, animals and things that matter, each in the few words you use for them in the moments.'),
   moments: z
@@ -53,6 +54,11 @@ const watchedSchema = z.object({
       }),
     )
     .describe('In the order they happen, without gaps.'),
+});
+type Notes = z.infer<typeof notesSchema>;
+
+const videosSchema = z.object({
+  videos: z.array(z.object({ label: z.string(), ...notesSchema.shape })).describe('One for every video.'),
 });
 
 const photosSchema = z.object({
@@ -101,10 +107,6 @@ export interface WatchOptions extends FrameOptions {
   onProgress: (fraction: number) => void;
 }
 
-/** Pictures in one request. Longer videos are watched in parts. */
-const MOST_FRAMES = 72;
-const PHOTOS_AT_ONCE = 8;
-
 const isWatched = ({ kind, observation }: Footage) => kind === 'audio' || observation?.version === OBSERVATION_VERSION;
 
 /** Fills in `observation` of everything with a picture. */
@@ -121,9 +123,6 @@ export async function watchFootage(footage: readonly Footage[], options: WatchOp
   );
 
   const parts = videos.flatMap((video) => partsOf(video, seconds.get(video.assetId)!));
-  const groups = Array.from({ length: Math.ceil(photos.length / PHOTOS_AT_ONCE) }, (_, index) =>
-    photos.slice(index * PHOTOS_AT_ONCE, (index + 1) * PHOTOS_AT_ONCE),
-  );
   const total = parts.reduce((sum, part) => sum + part.seconds.length, 0) + photos.length;
   let done = 0;
   const count = (pictures: number) => onProgress(total === 0 ? 1 : (done += pictures) / total);
@@ -135,37 +134,53 @@ export async function watchFootage(footage: readonly Footage[], options: WatchOp
   };
 
   const refused = new Set<Footage>();
-  const notes = new Map<Part, z.infer<typeof watchedSchema>>();
-  await mapLimited([...parts, ...groups], parallel, async (work) => {
-    if (Array.isArray(work)) {
-      for (const [index, observation] of (await lookAtPhotos(work, options)).entries()) {
-        if (observation) await finish(work[index]!, observation);
-        else onRefused(work[index]!);
+  const notes = new Map<Part, Notes>();
+  const watch = async (group: Part[]) => {
+    const wanted = group.filter(({ video }) => !refused.has(video));
+    const watched = await notesAbout(wanted, (some) => watchParts(some, options));
+    count(group.reduce((sum, part) => sum + part.seconds.length, 0));
+    for (const [index, part] of wanted.entries()) {
+      const { video } = part;
+      const found = watched[index];
+      if (!found) {
+        if (!refused.has(video)) onRefused(video);
+        refused.add(video);
+        continue;
       }
-      count(work.length);
-      return;
+      notes.set(part, found);
+      const siblings = parts.filter((other) => other.video === video);
+      if (siblings.every((other) => notes.has(other))) await finish(video, joinNotes(siblings.map((other) => ({ part: other, notes: notes.get(other)! }))));
     }
-    const watched = refused.has(work.video) ? null : await unlessRefused(watchPart(work, options));
-    count(work.seconds.length);
-    if (!watched) {
-      if (!refused.has(work.video)) onRefused(work.video);
-      refused.add(work.video);
-      return;
+  };
+  const look = async (group: Footage[]) => {
+    for (const [index, observation] of (await notesAbout(group, (some) => describePhotos(some, options))).entries()) {
+      if (observation) await finish(group[index]!, observation);
+      else onRefused(group[index]!);
     }
-    notes.set(work, watched);
-    const siblings = parts.filter(({ video }) => video === work.video);
-    if (siblings.every((part) => notes.has(part))) await finish(work.video, joinNotes(siblings.map((part) => ({ part, notes: notes.get(part)! }))));
-  });
+    count(group.length);
+  };
+  const questions = [
+    ...inQuestions(parts, { most: LIMITS.videos, size: 'small', picturesOf: (part) => part.seconds.map(() => part.video.media) }).map((group) => () => watch(group)),
+    ...inQuestions(photos, { most: LIMITS.photos, size: 'large', picturesOf: ({ media }) => [media] }).map((group) => () => look(group)),
+  ];
+  await mapLimited(questions, parallel, (ask) => ask());
 }
 
-/** One piece of footage that Claude does not want to see must not stop the whole film. */
-async function unlessRefused<Result>(answer: Promise<Result>): Promise<Result | null> {
-  try {
-    return await answer;
-  } catch (error) {
+/**
+ * One piece of footage that Claude does not want to see must not stop the whole
+ * film. It is enough for a refusal of all that were shown with it, so each of
+ * them gets its own chance, and so does one that the answer left out.
+ */
+async function notesAbout<Item, Found>(items: Item[], ask: (items: Item[]) => Promise<Array<Found | null>>): Promise<Array<Found | null>> {
+  if (items.length === 0) return [];
+  const answer = await ask(items).catch((error: unknown) => {
     if (error instanceof Refusal) return null;
     throw error;
-  }
+  });
+  if (items.length === 1) return answer ?? [null];
+  const found: Array<Found | null> = [];
+  for (const [index, item] of items.entries()) found.push(answer?.[index] ?? (await notesAbout([item], ask))[0]!);
+  return found;
 }
 
 interface Part {
@@ -179,7 +194,7 @@ interface Part {
 }
 
 export function partsOf(video: Footage, seconds: number[]): Part[] {
-  const count = Math.max(1, Math.ceil(seconds.length / MOST_FRAMES));
+  const count = Math.max(1, Math.ceil(seconds.length / LIMITS.watched));
   const starts = Array.from({ length: count }, (_, index) => Math.round((index * seconds.length) / count));
   return starts.map((start, index) => {
     const next = starts[index + 1];
@@ -194,14 +209,29 @@ export function partsOf(video: Footage, seconds: number[]): Part[] {
   });
 }
 
-async function watchPart({ video, from, to, seconds, number, count }: Part, options: WatchOptions): Promise<z.infer<typeof watchedSchema>> {
+/** In the order of the parts. Null for one that the answer left out. */
+async function watchParts(parts: Part[], options: WatchOptions): Promise<Array<Notes | null>> {
   const { claude, language } = options;
-  const { label, name, media, analysis } = video;
-  const wanted = seconds.map((second): WantedFrame => ({ footage: video.file!, second, label: `${label} ${second.toFixed(1)}` }));
+  const wanted = parts.flatMap(({ video, seconds }) =>
+    seconds.map((second): WantedFrame => ({ footage: video.file!, second, label: `${video.label} ${second.toFixed(1)}` })),
+  );
   const sheets = await sheetsOf(wanted, 'small', options);
+  const question = {
+    system: watchingPrompt(language, parts.length === 1),
+    content: [{ type: 'text', text: parts.map(factsAbout).join('\n\n') }, ...sheets.map(({ data }) => pictureOf(data))] satisfies Content[],
+    effort: 'medium',
+  } as const;
+  if (parts.length === 1) return [await claude.ask({ ...question, schema: notesSchema })];
+  const { videos } = await claude.ask({ ...question, schema: videosSchema });
+  return parts.map(({ video }) => videos.find(({ label }) => label === video.label) ?? null);
+}
+
+/** What is known about a part of a video without looking at it. */
+function factsAbout({ video, from, to, number, count }: Part): string {
+  const { label, name, media, analysis } = video;
   const sounds = describeSounds(video, from, to);
   const lines = describeLines(video, from, to);
-  const facts = [
+  return [
     `Video ${label}, file "${name}", ${[`${media.duration.toFixed(1)} s long`, `${media.width}×${media.height}`, `${Math.round(media.fps)} pictures per second`, ...uprightShare(media)].join(', ')}.`,
     ...(count > 1 ? [`This is part ${number} of ${count}: seconds ${from.toFixed(1)} to ${to.toFixed(1)}. Only describe these.`] : []),
     ...(analysis?.picture ? ['', 'Measured (seconds, then the camera and the picture):', ...pictureTimeline(analysis.picture, from, to)] : []),
@@ -210,13 +240,7 @@ async function watchPart({ video, from, to, seconds, number, count }: Part, opti
     ...(media.hasAudio ? [`Can be heard: ${sounds.join('; ') || 'nothing that was recognised'}`] : []),
     ...hearingNote(video),
     ...(lines.length > 0 ? ['Is said:', ...lines] : []),
-  ];
-  return claude.ask({
-    system: watchingPrompt(language),
-    content: [{ type: 'text', text: facts.join('\n') }, ...sheets.map((sheet) => pictureOf(sheet.data))],
-    schema: watchedSchema,
-    effort: 'medium',
-  });
+  ].join('\n');
 }
 
 function cutsNote({ analysis }: Footage, from: number, to: number): string[] {
@@ -230,7 +254,7 @@ export const pictureOf = (jpeg: Buffer): Content => ({
 });
 
 /** Repairs what a model gets slightly wrong, and joins the parts of a long video. */
-export function joinNotes(parts: Array<{ part: Pick<Part, 'from' | 'to'>; notes: z.infer<typeof watchedSchema> }>): Observation {
+export function joinNotes(parts: Array<{ part: Pick<Part, 'from' | 'to'>; notes: Notes }>): Observation {
   const moments = parts.flatMap(({ part: { from, to }, notes }) =>
     notes.moments
       .map((moment): Moment => {
@@ -262,23 +286,17 @@ export function joinNotes(parts: Array<{ part: Pick<Part, 'from' | 'to'>; notes:
 
 const tidy = (second: number) => Math.round(second * 10) / 10;
 
-/** Null for photos that Claude does not want to see. */
-async function lookAtPhotos(photos: Footage[], options: WatchOptions): Promise<Array<Observation | null>> {
-  const observations = await unlessRefused(describePhotos(photos, options));
-  if (observations) return observations;
-  if (photos.length === 1) return [null];
-  // A single one of them is enough for a refusal, so each gets its own chance.
-  const found: Array<Observation | null> = [];
-  for (const photo of photos) found.push(...(await lookAtPhotos([photo], options)));
-  return found;
-}
-
 async function describePhotos(photos: Footage[], options: WatchOptions): Promise<Observation[]> {
+  const factsOf = ({ label, name, media }: Footage) => `Photo ${label}, file "${name}", ${[`${media.width}×${media.height}`, ...uprightShare(media)].join(', ')}`;
   const content: Content[] = [];
-  for (const { file, label, name, media } of photos) {
-    const picture = await readFrame(file!, 0, { width: 1000, height: 1000 }, options);
-    const facts = [`${media.width}×${media.height}`, ...uprightShare(media)].join(', ');
-    content.push({ type: 'text', text: `Photo ${label}, file "${name}", ${facts}:` }, pictureOf(await toJpeg(picture)));
+  if (LIMITS.isShared) {
+    const sheets = await sheetsOf(photos.map(({ file, label }) => ({ footage: file!, second: 0, label })), 'large', options);
+    content.push({ type: 'text', text: [...photos.map(factsOf), 'They share sheets, each with its label above it:'].join('\n') }, ...sheets.map(({ data }) => pictureOf(data)));
+  } else {
+    for (const photo of photos) {
+      const picture = await readFrame(photo.file!, 0, { width: 1000, height: 1000 }, options);
+      content.push({ type: 'text', text: `${factsOf(photo)}:` }, pictureOf(await toJpeg(picture)));
+    }
   }
   const { photos: found } = await options.claude.ask({ system: photoPrompt(options.language), content, schema: photosSchema, effort: 'medium' });
   return photos.map(({ label }, index) => {

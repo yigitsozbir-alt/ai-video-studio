@@ -1,4 +1,5 @@
 import { gate, mapLimited } from '../server/parallel.ts';
+import { FORMATS, LIMITS, type Shape, type SheetFormat, type SheetSize } from './limits.ts';
 import { readPicture, type FootageFile, type FrameOptions, type RawPicture } from './pictures.ts';
 import { drawSheet } from './sheet.ts';
 
@@ -37,40 +38,49 @@ export interface Sheet {
   labels: string[];
 }
 
-/** How many pictures go on a sheet, and how large they are. */
-export interface SheetFormat {
-  cell: { width: number; height: number };
-  columns: number;
-  rows: number;
+interface Size {
+  width: number;
+  height: number;
 }
 
-/**
- * Small pictures of footage to tell what happens, pictures of the film in which
- * titles and crops can be seen, and large ones to judge details.
- */
-const FORMATS = {
-  small: {
-    wide: { cell: { width: 426, height: 240 }, columns: 3, rows: 3 },
-    square: { cell: { width: 300, height: 375 }, columns: 4, rows: 2 },
-    tall: { cell: { width: 240, height: 426 }, columns: 5, rows: 2 },
-  },
-  story: {
-    wide: { cell: { width: 426, height: 240 }, columns: 3, rows: 3 },
-    square: { cell: { width: 320, height: 400 }, columns: 4, rows: 2 },
-    tall: { cell: { width: 288, height: 512 }, columns: 4, rows: 2 },
-  },
-  large: {
-    wide: { cell: { width: 640, height: 360 }, columns: 2, rows: 3 },
-    square: { cell: { width: 560, height: 700 }, columns: 2, rows: 2 },
-    tall: { cell: { width: 400, height: 712 }, columns: 3, rows: 1 },
-  },
-} satisfies Record<string, Record<'wide' | 'square' | 'tall', SheetFormat>>;
-
-export type SheetSize = keyof typeof FORMATS;
-
-export function formatFor(size: SheetSize, { width, height }: { width: number; height: number }): SheetFormat {
+function shapeOf({ width, height }: Size): Shape {
   const ratio = width / height;
-  return FORMATS[size][ratio > 1.2 ? 'wide' : ratio > 0.7 ? 'square' : 'tall'];
+  return ratio > 1.2 ? 'wide' : ratio > 0.7 ? 'square' : 'tall';
+}
+
+export const formatFor = (size: SheetSize, picture: Size): SheetFormat => FORMATS[size][shapeOf(picture)];
+const roomOn = ({ columns, rows }: SheetFormat) => columns * rows;
+
+/** Sheets that these pictures need. */
+export function sheetsFor(pictures: readonly Size[], size: SheetSize): number {
+  const counts = new Map<SheetFormat, number>();
+  for (const picture of pictures) {
+    const format = formatFor(size, picture);
+    counts.set(format, (counts.get(format) ?? 0) + 1);
+  }
+  return Array.from(counts).reduce((sum, [format, count]) => sum + Math.ceil(count / roomOn(format)), 0);
+}
+
+/** How many pictures of a shape can be shown at once. */
+export const roomFor = (picture: Size, size: SheetSize): number => roomOn(formatFor(size, picture)) * LIMITS.sheets;
+
+/** Splits what has to be shown into questions, so that all pictures of each of them can be seen. */
+export function inQuestions<Item>(
+  items: readonly Item[],
+  { most, size, picturesOf }: { most: number; size: SheetSize; picturesOf: (item: Item) => readonly Size[] },
+): Item[][] {
+  const known = items.map((item) => ({ item, pictures: picturesOf(item) }));
+  const shapes: Shape[] = ['wide', 'square', 'tall'];
+  const placeOf = ({ pictures: [first] }: { pictures: readonly Size[] }) => (first ? shapes.indexOf(shapeOf(first)) : 0);
+  const questions: Array<typeof known> = [];
+  // Together with others of their shape they need the fewest sheets.
+  for (const one of known.toSorted((a, b) => placeOf(a) - placeOf(b))) {
+    const last = questions.at(-1);
+    const hasRoom = last && last.length < most && sheetsFor([...last, one].flatMap(({ pictures }) => pictures), size) <= LIMITS.sheets;
+    if (hasRoom) last.push(one);
+    else questions.push([one]);
+  }
+  return questions.map((question) => question.map(({ item }) => item));
 }
 
 /** Puts frames on as few sheets as possible. Upright and wide pictures never share one. */
@@ -83,16 +93,19 @@ export function sheetsOf(wanted: readonly WantedFrame[], size: SheetSize, option
   });
 }
 
-/** Splits cells into sheets where the shape of the pictures changes or a sheet is full. */
+/** Splits cells into sheets. Each goes on the sheet of its shape that was begun last, until that is full. */
 export function groupCells(cells: ReadonlyArray<{ label: string; picture: RawPicture }>, size: SheetSize) {
   const groups: Array<{ cells: Array<{ label: string; picture: RawPicture }>; columns: number }> = [];
+  const begun = new Map<SheetFormat, (typeof groups)[number]>();
   for (const cell of cells) {
-    const { columns, rows } = formatFor(size, cell.picture);
-    const last = groups.at(-1);
-    const first = last?.cells[0]!.picture;
-    const fits = first && first.width === cell.picture.width && first.height === cell.picture.height && last!.cells.length < columns * rows;
-    if (fits) last!.cells.push(cell);
-    else groups.push({ cells: [cell], columns });
+    const format = formatFor(size, cell.picture);
+    let group = begun.get(format);
+    if (!group || group.cells.length === roomOn(format)) {
+      group = { cells: [], columns: format.columns };
+      groups.push(group);
+      begun.set(format, group);
+    }
+    group.cells.push(cell);
   }
   return groups;
 }

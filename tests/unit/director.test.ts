@@ -182,6 +182,14 @@ describe('the dossier', () => {
     expect(overviewFrames([dog, talk], 2).map(({ label }) => label)).toEqual(['V1 7.4', 'V2 10.0']);
   });
 
+  it('shows no more of a shape than fits on the sheets that can be seen', () => {
+    const moments = (count: number) => Array.from({ length: count }, (_, index) => moment(index, index + 1, { interest: 5 - (index % 5) }));
+    const footage = [footageOf(video('V1'), moments(12)), footageOf(video('V2', { width: 1080, height: 1920 }), moments(3))];
+    const count = (sheets?: number) => overviewFrames(footage, 100, sheets).reduce((sum, { label }) => ({ ...sum, [label.slice(0, 2)]: (sum[label.slice(0, 2)] ?? 0) + 1 }), {} as Record<string, number>);
+    expect(count()).toEqual({ V1: 12, V2: 3 });
+    expect(count(2)).toEqual({ V1: 9, V2: 3 });
+  });
+
   it('keeps the names that footage had before', () => {
     const assets = [{ id: 'new', kind: 'video' }, { id: 'old', kind: 'video' }, { id: 'pic', kind: 'image' }] as const;
     expect(labelAll(assets, { old: 'V4' })).toEqual({ new: 'V5', old: 'V4', pic: 'P1' });
@@ -237,11 +245,14 @@ describe('pictures of the film', () => {
 
   it('never share a sheet with pictures of another shape', async () => {
     const picture = (width: number, height: number): RawPicture => ({ data: Buffer.alloc(width * height * 3, 200), width, height });
-    const cells = [...Array.from({ length: 11 }, () => picture(426, 240)), picture(240, 426), picture(426, 240)].map((one, index) => ({ picture: one, label: `V1 ${index}` }));
+    const cells = [...Array.from({ length: 10 }, () => picture(426, 240)), picture(240, 426), picture(320, 240)].map((one, index) => ({ picture: one, label: `V1 ${index}` }));
     const groups = groupCells(cells, 'small');
-    expect(groups.map((group) => group.cells.length)).toEqual([9, 2, 1, 1]);
-    const { width, height } = await sharp(await drawSheet(groups[1]!.cells, 3)).metadata();
-    expect([width, height]).toEqual([426 * 2 + 6, 240 + 22]);
+    expect(groups.map((group) => group.cells.map(({ label }) => label).at(-1))).toEqual(['V1 8', 'V1 11', 'V1 10']);
+    const { data, info } = await sharp(await drawSheet(groups[1]!.cells, 3)).raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([426 * 2 + 6, 240 + 22]);
+    // The narrower one lies in the middle of its place, between two strips of paper.
+    const lightAt = (left: number) => data[(100 * info.width + left) * info.channels];
+    expect([20, 213, 400].map((left) => lightAt(432 + left))).toEqual([24, 200, 24].map((light) => expect.closeTo(light, -1)));
     expect(sizeWithin({ width: 1080, height: 1920 }, { width: 426, height: 240 })).toEqual({ width: 136, height: 240 });
   });
 

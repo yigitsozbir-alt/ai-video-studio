@@ -9,17 +9,17 @@ import { isCropped, type Sighting } from './camera.ts';
 import type { Claude, Content } from './claude.ts';
 import type { Compiled } from './compile.ts';
 import type { Footage } from './footage.ts';
-import { readFrame, sizeWithin, type FrameOptions } from './frames.ts';
+import { formatFor, groupCells, inQuestions, readFrame, type FrameOptions } from './frames.ts';
+import { LIMITS } from './limits.ts';
 import { pictureOf } from './observe.ts';
-import { toJpeg } from './pictures.ts';
+import { toJpeg, type RawPicture } from './pictures.ts';
 import type { PictureItem, Plan } from './plan.ts';
-import { FINDING_PROMPT } from './prompts.ts';
+import { findingPrompt } from './prompts.ts';
+import { drawSheet, layOut } from './sheet.ts';
 import type { Span } from './speech-cuts.ts';
 
 /** Finds the subject of every picture that is cropped, so the crop can stay on it. */
 
-const BOX = { width: 640, height: 640 };
-const PER_REQUEST = 16;
 const MOST_PER_ITEM = 14;
 
 const boxesSchema = z.object({
@@ -75,9 +75,9 @@ export class SubjectFinder {
     await Promise.all(sourcesOf(looks).map((source) => this.#load(source)));
     const missing = new Map(looks.filter((look) => !(keyOf(look) in this.#knownOf(look))).map((look) => [`${look.footage.assetId}/${keyOf(look)}`, look]));
     const all = [...missing.values()];
-    const requests = Array.from({ length: Math.ceil(all.length / PER_REQUEST) }, (_, index) => all.slice(index * PER_REQUEST, (index + 1) * PER_REQUEST));
+    const questions = inQuestions(all, { most: LIMITS.searched, size: 'search', picturesOf: (look) => [look.footage.media] });
     try {
-      await mapLimited(requests, this.#options.parallel, (request) => this.#ask(request));
+      await mapLimited(questions, this.#options.parallel, (question) => this.#ask(question));
     } finally {
       await Promise.all(sourcesOf(all).map((source) => this.#save(source)));
     }
@@ -105,27 +105,64 @@ export class SubjectFinder {
   }
 
   async #ask(looks: readonly Look[]): Promise<void> {
-    const content: Content[] = [];
-    for (const [index, { footage, second, subject }] of looks.entries()) {
-      const picture = await readFrame(footage.file!, second, BOX, this.#options);
-      const text = `Picture ${index + 1}, ${picture.width}×${picture.height} pixels. Subject: ${subject}`;
-      content.push({ type: 'text', text }, pictureOf(await toJpeg(picture)));
-    }
-    const { pictures } = await this.#options.claude.ask({ system: FINDING_PROMPT, content, schema: boxesSchema, effort: 'low' });
+    const pictures = await mapLimited(looks, PARALLEL, ({ footage, second }) =>
+      readFrame(footage.file!, second, formatFor('search', footage.media).cell, this.#options),
+    );
+    const { content, places } = await (LIMITS.isShared ? showTogether(looks, pictures) : showOneByOne(looks, pictures));
+    const { pictures: answers } = await this.#options.claude.ask({ system: findingPrompt(LIMITS.isShared), content, schema: boxesSchema, effort: 'low' });
     for (const [index, look] of looks.entries()) {
-      const found = pictures.find(({ picture }) => picture === index + 1);
-      this.#knownOf(look)[keyOf(look)] = found?.visible ? sightingOf(found, look) : null;
+      const found = answers.find(({ picture }) => picture === index + 1);
+      this.#knownOf(look)[keyOf(look)] = found?.visible ? sightingOf(found, look.second, places[index]!) : null;
     }
   }
+}
+
+/** Pictures that are read at the same time. */
+const PARALLEL = 6;
+
+/** Where a picture lies on what is shown, in pixels. */
+interface Place {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+interface Shown {
+  content: Content[];
+  /** In the order of the pictures. */
+  places: Place[];
+}
+
+async function showOneByOne(looks: readonly Look[], pictures: readonly RawPicture[]): Promise<Shown> {
+  const content: Content[] = [];
+  for (const [index, picture] of pictures.entries()) {
+    const text = `Picture ${index + 1}, ${picture.width}×${picture.height} pixels. Subject: ${looks[index]!.subject}`;
+    content.push({ type: 'text', text }, pictureOf(await toJpeg(picture)));
+  }
+  return { content, places: pictures.map(({ width, height }) => ({ left: 0, top: 0, width, height })) };
+}
+
+async function showTogether(looks: readonly Look[], pictures: readonly RawPicture[]): Promise<Shown> {
+  const [content, places]: [Content[], Place[]] = [[], []];
+  for (const { cells, columns } of groupCells(pictures.map((picture, index) => ({ label: String(index + 1), picture })), 'search')) {
+    const { width, height, cells: laid } = layOut(cells.map(({ picture }) => picture), columns);
+    const subjects = cells.map(({ label }) => `Picture ${label}. Subject: ${looks[Number(label) - 1]!.subject}`);
+    content.push({ type: 'text', text: [`A sheet of ${width}×${height} pixels with these pictures:`, ...subjects].join('\n') }, pictureOf(await drawSheet(cells, columns)));
+    for (const [index, { label, picture }] of cells.entries()) {
+      places[Number(label) - 1] = { ...laid[index]!.picture, width: picture.width, height: picture.height };
+    }
+  }
+  return { content, places };
 }
 
 const keyOf = ({ second, subject }: Look) => `${second}/${subject}`;
 const sourcesOf = (looks: readonly Look[]) => [...new Set(looks.map(({ footage }) => footage))];
 
-/** Pixels of the small picture as parts of the whole one. */
-export function sightingOf(found: Omit<Found, 'picture' | 'visible'>, { footage, second }: Pick<Look, 'footage' | 'second'>): Sighting | null {
-  const { width, height } = sizeWithin(footage.media, BOX);
-  const [across, down] = [(value: number) => clamp(value / width, 0, 1), (value: number) => clamp(value / height, 0, 1)];
+/** Pixels of what was shown as parts of the picture. Null when they are somewhere else. */
+export function sightingOf(found: Omit<Found, 'picture' | 'visible'>, second: number, place: Place): Sighting | null {
+  const across = (value: number) => clamp((value - place.left) / place.width, 0, 1);
+  const down = (value: number) => clamp((value - place.top) / place.height, 0, 1);
   const [left, right, top, bottom] = [across(found.left), across(found.right), down(found.top), down(found.bottom)];
   if (right - left < 0.005 || bottom - top < 0.005) return null;
   return {

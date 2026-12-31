@@ -19,22 +19,34 @@ const LABEL_HEIGHT = 7 * DOT + 8;
 const PAPER = 24;
 const INK = 240;
 
-/** Draws the cells in reading order. All of them have the same size. */
-export async function drawSheet(cells: Cell[], columns: number): Promise<Buffer> {
-  const { width, height } = cells[0]!.picture;
-  const across = Math.min(columns, cells.length);
-  const down = Math.ceil(cells.length / columns);
-  const sheet: RawPicture = {
-    data: Buffer.alloc(0),
-    width: across * width + (across - 1) * GAP,
-    height: down * (height + LABEL_HEIGHT) + (down - 1) * GAP,
-  };
-  sheet.data = Buffer.alloc(sheet.width * sheet.height * 3, PAPER);
-  for (const [index, { picture, label }] of cells.entries()) {
+interface Size {
+  width: number;
+  height: number;
+}
+
+/** Where everything lies. The cells are as large as the largest picture, and smaller ones lie in the middle of theirs. */
+export function layOut(pictures: readonly Size[], columns: number) {
+  const width = Math.max(...pictures.map((picture) => picture.width));
+  const height = Math.max(...pictures.map((picture) => picture.height));
+  const across = Math.min(columns, pictures.length);
+  const down = Math.ceil(pictures.length / columns);
+  const cells = pictures.map((picture, index) => {
     const left = (index % columns) * (width + GAP);
     const top = Math.floor(index / columns) * (height + LABEL_HEIGHT + GAP);
-    write(sheet, label, left + 4, top + 4, width - 8);
-    paste(sheet, picture, left, top + LABEL_HEIGHT);
+    const inside = { left: left + Math.floor((width - picture.width) / 2), top: top + LABEL_HEIGHT + Math.floor((height - picture.height) / 2) };
+    return { left, top, picture: inside };
+  });
+  return { width: across * width + (across - 1) * GAP, height: down * (height + LABEL_HEIGHT) + (down - 1) * GAP, cellWidth: width, cells };
+}
+
+/** Draws the cells in reading order. */
+export async function drawSheet(cells: Cell[], columns: number): Promise<Buffer> {
+  const { width, height, cellWidth, cells: places } = layOut(cells.map(({ picture }) => picture), columns);
+  const sheet: RawPicture = { data: Buffer.alloc(width * height * 3, PAPER), width, height };
+  for (const [index, { picture, label }] of cells.entries()) {
+    const { left, top, picture: inside } = places[index]!;
+    write(sheet, label, left + 4, top + 4, cellWidth - 8);
+    paste(sheet, picture, inside.left, inside.top);
   }
   return toJpeg(sheet);
 }

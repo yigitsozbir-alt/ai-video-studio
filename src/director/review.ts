@@ -1,7 +1,10 @@
 import { z } from 'zod';
+import { ASPECT_RATIOS } from '../core/document.ts';
 import type { Claude, Content } from './claude.ts';
 import type { Compiled } from './compile.ts';
 import { eventsIn } from './facts.ts';
+import { roomFor } from './frames.ts';
+import { LIMITS } from './limits.ts';
 import { Mix } from './mix.ts';
 import { pictureOf } from './observe.ts';
 import { REVIEW_PROMPT } from './prompts.ts';
@@ -39,8 +42,7 @@ export interface ReviewOptions {
   settings: string[];
 }
 
-/** Pictures of the film, and the seconds between them when it is short. */
-const MOST_FRAMES = 72;
+/** Seconds between the pictures of a film that is short. */
 const APART = 0.5;
 /** Original sound that is quieter than this is not noticed. */
 const NOTICED = -45;
@@ -49,7 +51,8 @@ const CERTAIN = 0.5;
 
 export async function reviewFilm({ claude, compiled, drawStills, requests, settings }: ReviewOptions): Promise<Review> {
   const { document, shots } = compiled;
-  const frames = regularFrames(compiled, MOST_FRAMES, APART);
+  const most = Math.min(LIMITS.review, roomFor(ASPECT_RATIOS[document.settings.aspect], 'story'));
+  const frames = regularFrames(compiled, most, APART);
   const { sheets } = await drawStory(document, frames, drawStills, 'story');
   const length = shots.at(-1)!.end / document.settings.fps;
   const [last, ...earlier] = requests.toReversed();

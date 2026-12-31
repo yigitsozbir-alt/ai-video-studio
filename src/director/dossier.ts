@@ -2,7 +2,7 @@ import { MIN_SPEED } from '../core/document.ts';
 import { STEADY } from './beats.ts';
 import { describeLines, describePicture, describeSounds, eventsIn, hearingNote, loudMoments, nameOfSound, pictureFacts, uprightShare } from './facts.ts';
 import type { Footage } from './footage.ts';
-import type { WantedFrame } from './frames.ts';
+import { sheetsFor, type WantedFrame } from './frames.ts';
 import { isMusic } from './levels.ts';
 import type { Moment } from './observe.ts';
 
@@ -113,7 +113,7 @@ function soundFile(item: Footage): string[] {
 }
 
 /** One picture of every moment. When there are too many moments, the ones that matter most, but something of every source. */
-export function overviewFrames(footage: readonly Footage[], budget: number): WantedFrame[] {
+export function overviewFrames(footage: readonly Footage[], budget: number, sheets = Number.POSITIVE_INFINITY): WantedFrame[] {
   const all = footage.flatMap((item) => {
     const file = item.file;
     if (!file) return [];
@@ -132,7 +132,12 @@ export function overviewFrames(footage: readonly Footage[], budget: number): Wan
       };
     });
   });
-  const chosen = new Set(all.toSorted((a, b) => b.worth - a.worth).slice(0, budget));
+  const chosen = new Set<(typeof all)[number]>();
+  for (const one of all.toSorted((a, b) => b.worth - a.worth)) {
+    if (chosen.size === budget) break;
+    // Where a sheet is full, there may still be room on the one for another shape.
+    if (sheetsFor([...chosen, one].map(({ frame }) => frame.footage), 'small') <= sheets) chosen.add(one);
+  }
   return all.filter((one) => chosen.has(one)).map(({ frame }) => frame);
 }
 

@@ -1,5 +1,6 @@
 import type { BetaMessage, BetaToolResultBlockParam, BetaToolUseBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { z } from 'zod';
+import { ASPECT_RATIOS } from '../core/document.ts';
 import type { Brief, Effort } from '../core/edit.ts';
 import type { Composition } from '../music/compose.ts';
 import { ScoreProblems } from '../music/perform.ts';
@@ -13,7 +14,8 @@ import { describeFootage, overviewFrames } from './dossier.ts';
 import { cutsIn, describeLines, describeLoudness, describePicture, describeSounds, hearingNote, pictureFacts } from './facts.ts';
 import type { SubjectFinder } from './follow.ts';
 import type { Footage } from './footage.ts';
-import { sheetsOf, type FrameOptions, type Sheet, type WantedFrame } from './frames.ts';
+import { roomFor, sheetsFor, sheetsOf, type FrameOptions, type Sheet, type WantedFrame } from './frames.ts';
+import { LIMITS } from './limits.ts';
 import { pictureOf } from './observe.ts';
 import { describeIssues, planSchema, withoutNulls, type Plan } from './plan.ts';
 import { directingPrompt } from './prompts.ts';
@@ -73,14 +75,7 @@ export interface DirectOptions extends FrameOptions {
   onReview: () => void;
 }
 
-/** Messages of the model until the last version has to do. */
-const MOST_TURNS = 60;
-/** Versions of the film that are drawn. */
-const MOST_VERSIONS = 10;
 const MOST_TOKENS = 64_000;
-const OVERVIEW_FRAMES = 120;
-const STORY_FRAMES = 36;
-const CHANGED_FRAMES = 24;
 /** Fewer pictures than this are shown large. */
 const FEW = 9;
 
@@ -123,7 +118,7 @@ const finishSchema = z.strictObject({
 const TOOLS = {
   look_at_footage: {
     description:
-      'Shows large pictures from the footage, up to 24 at a time over all views, together with what was measured there, how loud it is from second to second and what is said.',
+      `Shows large pictures from the footage, up to ${LIMITS.look} at a time over all views, together with what was measured there, how loud it is from second to second and what is said.`,
     schema: lookSchema,
   },
   read_words: {
@@ -191,11 +186,11 @@ class Director {
 
   async run(): Promise<Edit> {
     const { claude, effort, language, onWriting } = this.#options;
-    const system = directingPrompt(language, MOST_VERSIONS);
+    const system = directingPrompt(language, LIMITS.versions);
     const tools = definitions();
     const messages: Message[] = [{ role: 'user', content: await this.#opening() }];
     let idle = 0;
-    for (let turn = 0; turn < MOST_TURNS && !this.#finished; turn += 1) {
+    for (let turn = 0; turn < LIMITS.turns && !this.#finished; turn += 1) {
       const reply = await claude.turn({
         ...{ system, tools, messages, effort, maxTokens: MOST_TOKENS },
         onDraft: (tool, json) => {
@@ -225,7 +220,8 @@ class Director {
 
   async #opening(): Promise<Content[]> {
     const { footage, brief, earlier, tools, signal } = this.#options;
-    const sheets = await sheetsOf(overviewFrames(footage, OVERVIEW_FRAMES), 'small', { tools, signal });
+    const overview = overviewFrames(footage, LIMITS.overview, earlier ? LIMITS.sheets / 2 : LIMITS.sheets);
+    const sheets = await sheetsOf(overview, 'small', { tools, signal });
     const content: Content[] = [
       { type: 'text', text: `<footage>\n${describeFootage(footage)}\n</footage>` },
       ...(sheets.length > 0 ? [{ type: 'text', text: 'One picture of every moment. The labels give the source and the second.' } as const] : []),
@@ -266,7 +262,7 @@ class Director {
     }
     const { plan, compiled } = this.#version ?? {};
     const isOutdated = compiled?.sounds.some(({ source: { label, assetId } }) => this.#music.has(label) && this.#music.get(label)!.assetId !== assetId);
-    if (!plan || !isOutdated || this.#isBroken || this.#versions >= MOST_VERSIONS) return results;
+    if (!plan || !isOutdated || this.#isBroken || this.#versions >= LIMITS.versions) return results;
     // The plan that should have brought the new music into the film was not accepted.
     return [...results, { type: 'text', text: 'The film was built again with the new music:' }, ...(await this.#build(plan))];
   }
@@ -277,13 +273,13 @@ class Director {
     if (!tool) throw new Mistake(`There is no tool "${name}".`);
     const cleaned = withoutNullsExceptChanges(name, input);
     // A plan that is slightly wrong is kept, so only its mistakes have to be sent again.
-    if (name === 'submit_plan' && this.#versions < MOST_VERSIONS) this.#keepDraft(cleaned);
+    if (name === 'submit_plan' && this.#versions < LIMITS.versions) this.#keepDraft(cleaned);
     const parsed = tool.schema.safeParse(cleaned);
     if (!parsed.success) {
       const hint = name === 'submit_plan' && this.#draft ? ' Correct them with change_plan, the rest of the plan is kept' : '';
       throw new Mistake(listOf(`The input has problems.${hint}`, describeIssues(parsed.error, cleaned)));
     }
-    if ((name === 'submit_plan' || name === 'change_plan') && this.#versions >= MOST_VERSIONS) {
+    if ((name === 'submit_plan' || name === 'change_plan') && this.#versions >= LIMITS.versions) {
       throw new Mistake('No more versions can be built. Call finish: the film stays as it was built last.');
     }
     const data = parsed.data as { note?: string };
@@ -308,7 +304,7 @@ class Director {
 
   async #finish(finished: z.infer<typeof finishSchema>): Promise<string> {
     if (!this.#version) throw new Mistake('There is no film yet. Submit a plan first.');
-    const canChange = this.#versions < MOST_VERSIONS;
+    const canChange = this.#versions < LIMITS.versions;
     if (this.#isBroken && canChange) {
       throw new Mistake('The last changes left problems in the plan, so the film does not show them. Fix or undo them before you finish.');
     }
@@ -366,8 +362,9 @@ class Director {
       }
       facts.push(...factsAbout(source, from, until));
     }
-    if (wanted.length > 24) throw new Mistake(`That would be ${wanted.length} pictures. Ask for 24 at most.`);
-    const sheets = await sheetsOf(wanted, 'large', this.#options);
+    if (wanted.length > LIMITS.look) throw new Mistake(`That would be ${wanted.length} pictures. Ask for ${LIMITS.look} at most.`);
+    const isMuch = sheetsFor(wanted.map((frame) => frame.footage), 'large') > LIMITS.sheets;
+    const sheets = await sheetsOf(wanted, isMuch ? 'small' : 'large', this.#options);
     return [{ type: 'text' as const, text: facts.join('\n') || 'Photos have no measurements.' }, ...sheets.map(imageOf)];
   }
 
@@ -398,7 +395,8 @@ class Director {
       if (!pair) throw new Mistake(`There is no cut before a shot "${id}".`);
       frames.push(...pair);
     }
-    const { sheets } = await drawStory(compiled.document, frames, this.#options.drawStills, 'large');
+    const isMuch = frames.length > roomFor(ASPECT_RATIOS[compiled.document.settings.aspect], 'large');
+    const { sheets } = await drawStory(compiled.document, frames, this.#options.drawStills, isMuch ? 'story' : 'large');
     return [{ type: 'text' as const, text: 'The film at these seconds:' }, ...sheets.map(imageOf)];
   }
 
@@ -423,7 +421,7 @@ class Director {
     const plan = this.#version?.plan;
     const isPlayed = [...(plan?.music ?? []), ...(plan?.sounds ?? [])].some(({ source }) => source === label);
     if (!plan || !isPlayed || isFollowed || this.#isBroken) return [answer];
-    if (this.#versions >= MOST_VERSIONS) return [{ type: 'text', text: `The piece is ready, but no more versions can be built, so the film keeps the one from before.` }];
+    if (this.#versions >= LIMITS.versions) return [{ type: 'text', text: `The piece is ready, but no more versions can be built, so the film keeps the one from before.` }];
     return [answer, ...(await this.#build(plan))];
   }
 
@@ -478,11 +476,14 @@ class Director {
     }
 
     const isWhole = !before || JSON.stringify(framing(before)) !== JSON.stringify(framing(plan));
-    const frames = isWhole ? storyFrames(compiled, STORY_FRAMES) : storyFrames(compiled, CHANGED_FRAMES, changedItems(before, plan));
+    // An earlier film is shown together with the footage.
+    const room = roomFor(ASPECT_RATIOS[compiled.document.settings.aspect], 'story') / (isNew ? 1 : 2);
+    const most = Math.min(isWhole ? LIMITS.story : LIMITS.changed, room);
+    const frames = storyFrames(compiled, most, isWhole ? undefined : changedItems(before, plan));
     const { sheets, light } = await drawStory(compiled.document, frames, drawStills, frames.length < FEW ? 'large' : 'story');
     const { text, remarks } = filmReport(plan, compiled, { wanted: brief.seconds, known: this.#remarks });
     this.#remarks = new Set(remarks);
-    const left = MOST_VERSIONS - this.#versions;
+    const left = LIMITS.versions - this.#versions;
     const limit = left === 0 ? 'This was the last version that can be built.' : `${left} more ${left === 1 ? 'version' : 'versions'} can be built.`;
     const shown = [
       isWhole ? 'Pictures from the film. The labels give the second of the film and what is on screen.' : 'Pictures of what has changed:',
