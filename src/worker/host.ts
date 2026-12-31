@@ -7,6 +7,9 @@ export interface JobContext<Report> {
 
 export type Run<Job, Report> = (job: Job, context: JobContext<Report>) => Promise<void>;
 
+/** Milliseconds that a stopped job gets to close its browser. On a busy computer that can take very long. */
+const PATIENCE = 3500;
+
 /**
  * Runs a single job for the server and exits. A process of its own means that
  * a crash, a cancelled job or a busy encoder never reaches the people who are
@@ -14,6 +17,11 @@ export type Run<Job, Report> = (job: Job, context: JobContext<Report>) => Promis
  */
 export function hostJob<Job, Report>(run: Run<Job, Report>): void {
   const abort = new AbortController();
+  const stop = () => {
+    abort.abort();
+    // The browser is killed on the way out.
+    setTimeout(() => process.exit(1), PATIENCE).unref();
+  };
   const send = (message: FromWorker<Report>) =>
     new Promise<void>((resolve) => {
       if (process.connected) process.send!(message, () => resolve());
@@ -22,7 +30,7 @@ export function hostJob<Job, Report>(run: Run<Job, Report>): void {
 
   process.on('message', (message: ToWorker<Job>) => {
     if (message.type === 'cancel') {
-      abort.abort();
+      stop();
       return;
     }
     run(message.job, { signal: abort.signal, report: (report) => void send({ type: 'report', report }) })
@@ -35,9 +43,5 @@ export function hostJob<Job, Report>(run: Run<Job, Report>): void {
   });
 
   // The server is gone, so nobody is waiting for the result any more.
-  process.on('disconnect', () => {
-    abort.abort();
-    // A browser gets a moment to close.
-    setTimeout(() => process.exit(1), 5000).unref();
-  });
+  process.on('disconnect', stop);
 }
