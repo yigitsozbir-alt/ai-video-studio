@@ -10,9 +10,14 @@ let jobs = 0;
 let lock: WakeLockSentinel | null = null;
 let isAsking = false;
 let isPrepared = false;
+let refusals = 0;
+/** Whether somebody has touched the page since it was refused. */
+let isTouched = false;
 
 async function ask(): Promise<void> {
   if (jobs === 0 || lock || isAsking || document.visibilityState !== 'visible' || !navigator.wakeLock) return;
+  // Some browsers only listen after somebody touched the page. Whoever refuses again after that will not change their mind.
+  if (refusals > (isTouched ? 1 : 0)) return;
   isAsking = true;
   try {
     const given = await navigator.wakeLock.request('screen');
@@ -23,6 +28,8 @@ async function ask(): Promise<void> {
     });
   } catch {
     // Not every page may ask, and an almost empty battery is more important.
+    refusals += 1;
+    isTouched = false;
   } finally {
     isAsking = false;
   }
@@ -33,8 +40,10 @@ export async function awake<T>(work: () => Promise<T>): Promise<T> {
   if (!isPrepared) {
     isPrepared = true;
     document.addEventListener('visibilitychange', () => void ask());
-    // Some browsers only listen after somebody touched the page.
-    document.addEventListener('pointerup', () => void ask());
+    document.addEventListener('pointerup', () => {
+      isTouched = true;
+      void ask();
+    });
   }
   jobs += 1;
   void ask();
