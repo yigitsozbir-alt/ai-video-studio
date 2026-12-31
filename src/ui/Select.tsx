@@ -1,6 +1,7 @@
 import { ChevronsUpDown } from 'lucide-react';
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { cx } from './cx';
+import { useEarlyInput } from './useEarlyInput';
 
 interface SelectProps<T extends string> {
   label: string;
@@ -14,12 +15,15 @@ interface SelectProps<T extends string> {
 /** A native select, so phones show their own picker. Its label stays inside, above the value. */
 export function Select<T extends string>({ label, value, options, onChange, disabled, className }: SelectProps<T>) {
   const id = useId();
+  const field = useRef<HTMLSelectElement>(null);
+  useEarlyInput(field, value, (entered) => onChange(entered as T));
   return (
     <div className={cx('relative min-w-0', className)}>
       <label htmlFor={id} className="pointer-events-none absolute top-1.5 left-3 text-xs text-faint">
         {label}
       </label>
       <select
+        ref={field}
         id={id}
         value={value}
         disabled={disabled}

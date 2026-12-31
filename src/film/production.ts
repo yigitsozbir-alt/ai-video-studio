@@ -74,7 +74,7 @@ export class Production {
     const onShow = () => document.visibilityState === 'visible' && void this.refresh();
     document.addEventListener('visibilitychange', onShow);
     window.addEventListener('online', onShow);
-    if (this.store.getState().wish.request === '') this.store.setState({ wish: readDraft(this.projectId) ?? NO_WISH });
+    this.store.setState(({ wish }) => (wish.request === '' ? { wish: readDraft(this.projectId) ?? wish } : {}));
     void this.refresh();
     void this.#check();
     return () => {

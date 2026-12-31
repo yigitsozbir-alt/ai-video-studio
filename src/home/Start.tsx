@@ -37,11 +37,13 @@ export function Start() {
     api.claudeProblem().then(setProblem, () => {});
   }, []);
 
+  useEffect(() => {
+    if (wish !== NO_WISH) keepDraft(HOME, wish);
+  }, [wish]);
+
   const change = (part: Partial<Brief>) => {
-    const next = { ...wish, ...part };
-    setWish(next);
+    setWish((current) => ({ ...current, ...part }));
     setFailure(null);
-    keepDraft(HOME, next);
   };
 
   /** Makes a project that takes over the wish. */

@@ -7,6 +7,7 @@ import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { Notice } from '@/ui/Notice';
 import { Select } from '@/ui/Select';
+import { useEarlyInput } from '@/ui/useEarlyInput';
 
 interface WishFormProps {
   wish: Brief;
@@ -54,6 +55,7 @@ export function WishForm(props: WishFormProps) {
   const { wish, onChange, onSubmit, onStopWaiting, onDriveLinks, isBusy = false, isReadOnly = false } = props;
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
+  useEarlyInput(field, wish.request, (request) => onChange({ request }));
   const [isMissing, setIsMissing] = useState(false);
   const isEmpty = wish.request.trim() === '';
   const links = onDriveLinks ? driveLinksIn(wish.request) : [];
@@ -71,13 +73,7 @@ export function WishForm(props: WishFormProps) {
   };
 
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        submit();
-      }}
-      className="flex min-w-0 flex-col"
-    >
+    <div className="flex min-w-0 flex-col">
       <label htmlFor={id} className="text-sm font-medium">
         {props.label}
       </label>
@@ -161,13 +157,14 @@ export function WishForm(props: WishFormProps) {
           </Button>
         </div>
       ) : (
-        <Button type="submit" tone="primary" disabled={isBusy} className="mt-4 h-12! text-base! md:h-10! md:text-sm!">
+        // No submit button: before the code has arrived, that would load the page again and lose the wish.
+        <Button tone="primary" disabled={isBusy} onClick={submit} className="mt-4 h-12! text-base! md:h-10! md:text-sm!">
           {isBusy && <LoaderCircle size={16} strokeWidth={1.75} className="animate-spin" aria-hidden />}
           {props.submit}
         </Button>
       )}
       {props.children}
-    </form>
+    </div>
   );
 }
 

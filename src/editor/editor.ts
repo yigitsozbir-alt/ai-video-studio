@@ -89,12 +89,10 @@ export class Editor {
   readonly projectId: string;
   readonly store: StoreApi<EditorState>;
   readonly playback = new Playback();
-  /** Visible width of the timeline in pixels, kept up to date by the timeline. */
-  timelineWidth = 800;
-
   readonly #autosave: Autosave;
   readonly #library: Library;
   readonly #abort = new AbortController();
+  #timelineWidth = 800;
   #draggedAssetId: string | null = null;
   #placements: PendingPlacement[] = [];
   #exportTimer: ReturnType<typeof setTimeout> | undefined;
@@ -342,11 +340,16 @@ export class Editor {
   /* Timeline scale                                                    */
   /* ---------------------------------------------------------------- */
 
+  /** Has to know how many pixels of the timeline can be seen. */
+  setTimelineWidth(width: number): void {
+    this.#timelineWidth = width;
+  }
+
   /** Smallest and largest scale that make sense for the current length. */
   zoomRange(): { min: number; max: number } {
     const { fps } = this.document.settings;
     const seconds = Math.max(1, this.playback.duration / fps);
-    return { min: Math.min(8, (this.timelineWidth * 0.5) / seconds), max: PIXELS_PER_FRAME_MAX * fps };
+    return { min: Math.min(8, (this.#timelineWidth * 0.5) / seconds), max: PIXELS_PER_FRAME_MAX * fps };
   }
 
   setZoom(zoom: number): void {
@@ -359,7 +362,7 @@ export class Editor {
   zoomToFit(max = Number.POSITIVE_INFINITY): void {
     if (this.playback.duration === 0) return this.setZoom(DEFAULT_ZOOM);
     const seconds = this.playback.duration / this.document.settings.fps;
-    this.setZoom(Math.min(max, (this.timelineWidth * 0.92) / seconds));
+    this.setZoom(Math.min(max, (this.#timelineWidth * 0.92) / seconds));
   }
 
   /* ---------------------------------------------------------------- */

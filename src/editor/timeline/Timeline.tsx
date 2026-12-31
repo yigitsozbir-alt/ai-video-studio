@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 import { assetOf, documentDuration, laneOf, type ProjectDocument, type Track } from '@/core/document';
 import { locateClip, mainTrack } from '@/core/tracks';
 import { cx } from '@/ui/cx';
+import { useWidth } from '@/ui/useWidth';
 import { useDocument, useEditor, useEditorState } from '../context';
 import { ClipView } from './ClipView';
 import { EmptyTimeline } from './EmptyTimeline';
@@ -59,7 +60,7 @@ export function Timeline({ isCompact, onPickFiles }: { isCompact: boolean; onPic
   const scroller = useRef<HTMLDivElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
   const [gestures, setGestures] = useState<TimelineGestures | null>(null);
-  const [width, setWidth] = useState(0);
+  const width = useWidth(scroller);
   const [view, setView] = useState({ from: 0, to: 0 });
   const [heldDuration, setHeldDuration] = useState(0);
 
@@ -95,21 +96,12 @@ export function Timeline({ isCompact, onPickFiles }: { isCompact: boolean; onPic
     [gestures],
   );
 
-  useEffect(() => {
-    const node = scroller.current;
-    if (!node) return;
-    const observer = new ResizeObserver(() => {
-      setWidth(node.clientWidth);
-      editor.timelineWidth = node.clientWidth - HEADER_WIDTH - INSET;
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [editor]);
-
   // Show the whole project first, unless that would make the clips tiny or huge.
   const hasZoomed = useRef(false);
-  useEffect(() => {
-    if (hasZoomed.current || isEmpty || width === 0) return;
+  useLayoutEffect(() => {
+    if (width === 0) return;
+    editor.setTimelineWidth(width - HEADER_WIDTH - INSET);
+    if (hasZoomed.current || isEmpty) return;
     hasZoomed.current = true;
     editor.playback.setDuration(duration);
     if (!isCompact) editor.zoomToFit(100);
