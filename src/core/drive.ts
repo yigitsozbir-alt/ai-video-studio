@@ -85,25 +85,41 @@ function parseLink(text: string): DriveReference | null {
   return { id, resourceKey: resourceKey && RESOURCE_KEY.test(resourceKey) ? resourceKey : null };
 }
 
+const LINK = /(?:https?:\/\/|(?:drive|docs)\.google\.com\/)[^\s<>"']+/gi;
+
+function readLink(match: string): { link: string; reference: DriveReference | null } {
+  // Punctuation of the surrounding sentence is not part of the link.
+  const link = match.replace(/[),.;\]]+$/, '');
+  return { link, reference: parseLink(link) };
+}
+
 /**
  * Finds every link in pasted text. `reference` is null for links that do not
  * point at a Drive file or folder.
  */
 export function findDriveLinks(text: string): Array<{ link: string; reference: DriveReference | null }> {
-  const matches = text.match(/(?:https?:\/\/|(?:drive|docs)\.google\.com\/)[^\s<>"']+/gi) ?? [];
   const seen = new Set<string>();
-  return matches
-    .map((match) => {
-      // Punctuation of the surrounding sentence is not part of the link.
-      const link = match.replace(/[),.;\]]+$/, '');
-      return { link, reference: parseLink(link) };
-    })
+  return (text.match(LINK) ?? [])
+    .map(readLink)
     .filter(({ link, reference }) => {
       const key = reference?.id ?? link;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
+}
+
+/** What a text says apart from its links to Drive. Leaves out only those that are also in `links`. */
+export function withoutDriveLinks(text: string, links = text): string {
+  const ids = new Set(findDriveLinks(links).map(({ reference }) => reference?.id));
+  return text
+    .replace(LINK, (match) => {
+      const { reference } = readLink(match);
+      return reference && ids.has(reference.id) ? '' : match;
+    })
+    .replace(/[^\S\n]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /** What the page after signing in with Google says, by error code. */

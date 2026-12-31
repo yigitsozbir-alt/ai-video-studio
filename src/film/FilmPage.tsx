@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { ASPECT_RATIOS } from '@/core/document';
+import { withoutDriveLinks } from '@/core/drive';
 import type { EditJob } from '@/core/edit';
 import { DriveDialog } from '@/drive/DriveDialog';
 import { Button, buttonClass } from '@/ui/Button';
@@ -29,7 +30,7 @@ export function FilmPage({ record }: { record: ProductionRecord }) {
     typeof window === 'undefined' ? strangerOf(record) : productionOf(record.projectId, record),
   );
   useEffect(() => production.open(), [production]);
-  const [driveLinks, setDriveLinks] = useState<string | null>(null);
+  const [drive, setDrive] = useState<{ links: string; order: Order | null } | null>(null);
   const isGone = useStore(production.store, (state) => state.isGone);
   const onFiles = (files: File[]) => production.library.add(files);
   const isDropping = useFileDrop(onFiles);
@@ -43,14 +44,20 @@ export function FilmPage({ record }: { record: ProductionRecord }) {
           production={production}
           isDropping={isDropping}
           onFiles={onFiles}
-          onOpenDrive={(links = '') => setDriveLinks(links)}
+          onOpenDrive={(links = '', order = null) => setDrive({ links, order })}
         />
       </main>
-      {driveLinks !== null && (
+      {drive && (
         <DriveDialog
-          links={driveLinks}
+          links={drive.links}
+          submit={drive.order ? (drive.order.isChange ? 'Aktar ve değiştir' : 'Aktar ve videoyu hazırla') : undefined}
           onImport={(items) => production.library.importFromDrive(items)}
-          onClose={() => setDriveLinks(null)}
+          onClose={(isDone) => {
+            setDrive(null);
+            if (!isDone) return;
+            production.write({ request: withoutDriveLinks(production.store.getState().wish.request, drive.links) });
+            if (drive.order) void production.start(drive.order.isChange);
+          }}
         />
       )}
     </div>
@@ -78,10 +85,15 @@ function Header({ production }: { production: Production }) {
 /** What the page shows: an edit, or a timeline that no edit belongs to. */
 type View = { edit: EditJob } | 'timeline' | null;
 
+/** What is to be made as soon as the files from Google Drive are there. */
+interface Order {
+  isChange: boolean;
+}
+
 interface BodyProps extends Pick<FootageActions, 'onFiles'> {
   production: Production;
   isDropping: boolean;
-  onOpenDrive: (links?: string) => void;
+  onOpenDrive: (links?: string, order?: Order | null) => void;
 }
 
 function Body({ production, isDropping, onFiles, onOpenDrive }: BodyProps) {
@@ -107,7 +119,7 @@ function Body({ production, isDropping, onFiles, onOpenDrive }: BodyProps) {
       <FootageTray production={production} onFiles={onFiles} onOpenDrive={() => onOpenDrive()} />
     );
   const wishProps = {
-    ...{ wish: state.wish, isBusy, failure, problem: state.problem, onDriveLinks: onOpenDrive },
+    ...{ wish: state.wish, isBusy, failure, problem: state.problem },
     onChange: (change: Parameters<Production['write']>[0]) => production.write(change),
     onStopWaiting: state.waiting ? () => production.stopWaiting() : undefined,
   };
@@ -128,6 +140,7 @@ function Body({ production, isDropping, onFiles, onOpenDrive }: BodyProps) {
               examples={WISH_EXAMPLES}
               submit="Videoyu hazırla"
               onSubmit={() => void production.start(false)}
+              onDriveLinks={(links, isReady) => onOpenDrive(links, isReady ? { isChange: false } : null)}
             >
               {footage.length > 0 && (
                 <Link
@@ -199,7 +212,7 @@ function Body({ production, isDropping, onFiles, onOpenDrive }: BodyProps) {
           </section>
         )}
         {(isCurrent || view === 'timeline') && shown?.status !== 'failed' && !running && (
-          <ChangeForm production={production} wishProps={wishProps} />
+          <ChangeForm {...{ production, wishProps, onOpenDrive }} />
         )}
         {hasVersions && (
           <Versions
@@ -246,13 +259,13 @@ function viewOf(
   return newest ? { edit: newest } : null;
 }
 
-interface ChangeFormProps {
+interface ChangeFormProps extends Pick<BodyProps, 'onOpenDrive'> {
   production: Production;
   wishProps: Omit<React.ComponentProps<typeof WishForm>, 'onSubmit' | 'label' | 'placeholder' | 'submit'>;
 }
 
 /** Asks for a change of the film, or for a new one from the same footage. */
-function ChangeForm({ production, wishProps }: ChangeFormProps) {
+function ChangeForm({ production, wishProps, onOpenDrive }: ChangeFormProps) {
   const [isAnew, setIsAnew] = useState(false);
   return (
     <section className="rounded-2xl bg-panel p-4 ring-1 ring-line ring-inset">
@@ -263,6 +276,7 @@ function ChangeForm({ production, wishProps }: ChangeFormProps) {
         placeholder={isAnew ? WISH_PLACEHOLDER : 'Müzik daha sakin olsun, açılıştaki yazıyı kaldır'}
         submit={isAnew ? 'Yeni kurguyu hazırla' : 'Değiştir'}
         onSubmit={() => void production.start(!isAnew)}
+        onDriveLinks={(links, isReady) => onOpenDrive(links, isReady ? { isChange: !isAnew } : null)}
       >
         <button
           type="button"

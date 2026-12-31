@@ -20,13 +20,16 @@ type Tab = 'link' | 'account';
 interface DriveDialogProps {
   /** Starts the transfer of the chosen files. It runs on the server from then on. */
   onImport: (items: ImportItem[]) => Promise<ImportResult>;
-  onClose: () => void;
+  /** `isDone` says whether the chosen files are on their way, or somebody only closed the window. */
+  onClose: (isDone: boolean) => void;
   /** Links that are looked up right away. */
   links?: string;
+  /** For the button, where the transfer is not all that it starts. */
+  submit?: string;
 }
 
 /** Brings files in from Google Drive: behind shared links, or from a connected account. */
-export function DriveDialog({ onImport, onClose, links }: DriveDialogProps) {
+export function DriveDialog({ onImport, onClose, links, submit = 'Seçilenleri aktar' }: DriveDialogProps) {
   const google = useGoogle();
   const [tab, setTab] = useState<Tab>('link');
   const [chosen, setChosen] = useState<ReadonlyMap<string, DriveItem>>(new Map());
@@ -52,7 +55,7 @@ export function DriveDialog({ onImport, onClose, links }: DriveDialogProps) {
     try {
       const items = [...chosen.values()].map(({ id, resourceKey, access }) => ({ id, resourceKey, access }));
       const answer = await onImport(items);
-      if (answer.skipped.length === 0 && !answer.isTruncated) return onClose();
+      if (answer.skipped.length === 0 && !answer.isTruncated) return onClose(true);
       setResult(answer);
     } catch (error) {
       setFailure({ message: messageOf(error), detail: detailOf(error) });
@@ -61,13 +64,13 @@ export function DriveDialog({ onImport, onClose, links }: DriveDialogProps) {
     setIsImporting(false);
   };
 
-  if (result) return <ImportSummary result={result} chosen={chosen} onClose={onClose} />;
+  if (result) return <ImportSummary result={result} chosen={chosen} onClose={() => onClose(true)} />;
 
   return (
     <Dialog
       title="Google Drive"
       isLarge
-      onClose={onClose}
+      onClose={() => onClose(false)}
       footer={
         <>
           {failure && <Notice message={failure.message} detail={failure.detail} className="mb-3" />}
@@ -80,7 +83,7 @@ export function DriveDialog({ onImport, onClose, links }: DriveDialogProps) {
               onClick={() => void start()}
             >
               {isImporting && <LoaderCircle size={16} strokeWidth={1.75} className="animate-spin" aria-hidden />}
-              Seçilenleri aktar
+              {submit}
             </Button>
           </div>
         </>

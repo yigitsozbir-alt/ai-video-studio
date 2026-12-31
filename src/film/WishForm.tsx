@@ -1,7 +1,7 @@
 import { LoaderCircle } from 'lucide-react';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { ASPECT_RATIO_IDS, type AspectRatio } from '@/core/document';
-import { findDriveLinks } from '@/core/drive';
+import { findDriveLinks, withoutDriveLinks } from '@/core/drive';
 import { MOST_REQUEST, type Brief, type EditError } from '@/core/edit';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
@@ -25,8 +25,11 @@ interface WishFormProps {
   onStopWaiting?: () => void;
   problem?: EditError | null;
   failure?: EditError | null;
-  /** Called with links to Google Drive that somebody wrote here, one per line. */
-  onDriveLinks?: (links: string) => void;
+  /**
+   * Called with links to Google Drive that somebody wrote here, one per line.
+   * With `isReady` the wish is complete, and only their files are missing.
+   */
+  onDriveLinks?: (links: string, isReady: boolean) => void;
   children?: ReactNode;
 }
 
@@ -55,9 +58,14 @@ export function WishForm(props: WishFormProps) {
 
   const submit = () => {
     if (isBusy) return;
-    if (!isEmpty) return onSubmit();
-    setIsMissing(true);
-    field.current?.focus();
+    if (isEmpty) {
+      setIsMissing(true);
+      field.current?.focus();
+    } else if (onDriveLinks && links.length > 0) {
+      onDriveLinks(links.join('\n'), withoutDriveLinks(wish.request) !== '');
+    } else {
+      onSubmit();
+    }
   };
 
   return (
@@ -86,7 +94,7 @@ export function WishForm(props: WishFormProps) {
           // Somebody who pastes nothing but links means the files behind them.
           if (!onDriveLinks || text.trim() === '' || text.split(/\s+/).filter(Boolean).length > driveLinksIn(text).length) return;
           event.preventDefault();
-          onDriveLinks(text);
+          onDriveLinks(text, false);
         }}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;
@@ -110,7 +118,7 @@ export function WishForm(props: WishFormProps) {
           Metinde Google Drive bağlantısı var
           <button
             type="button"
-            onClick={() => onDriveLinks(links.join('\n'))}
+            onClick={() => onDriveLinks(links.join('\n'), false)}
             className="h-9 rounded-md text-ink underline decoration-faint underline-offset-4 md:h-7"
           >
             Dosyaları ekle

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, detailOf, messageOf } from '@/client/api';
 import { keepDraft, readDraft } from '@/client/drafts';
 import { ACCEPT_ALL, pickFiles } from '@/client/files';
+import { withoutDriveLinks } from '@/core/drive';
 import type { Brief, EditError } from '@/core/edit';
 import { UNNAMED } from '@/core/project';
 import { DriveDialog } from '@/drive/DriveDialog';
@@ -24,9 +25,10 @@ export function Start() {
   const [problem, setProblem] = useState<EditError | null>(null);
   const [failure, setFailure] = useState<EditError | null>(null);
   const [isOpening, setIsOpening] = useState(false);
-  const [driveLinks, setDriveLinks] = useState<string | null>(null);
+  /** The window for Google Drive, while it is open. With `isReady` the film is made as soon as the files are there. */
+  const [drive, setDrive] = useState<{ links: string; isReady: boolean } | null>(null);
   /** The project that files from Google Drive went into. */
-  const imported = useRef<string | null>(null);
+  const imported = useRef<Production | null>(null);
 
   useEffect(() => {
     // Read after the first drawing, which has to look like that of the server.
@@ -75,7 +77,7 @@ export function Start() {
     <>
       <Composer
         isDropping={isDropping}
-        footage={<EmptyTray onFiles={(files) => void begin(files)} onOpenDrive={() => setDriveLinks('')} isBusy={isOpening} />}
+        footage={<EmptyTray onFiles={(files) => void begin(files)} onOpenDrive={() => setDrive({ links: '', isReady: false })} isBusy={isOpening} />}
         wish={
           <WishForm
             {...{ wish, problem, failure }}
@@ -86,28 +88,33 @@ export function Start() {
             examples={WISH_EXAMPLES}
             submit="Videoyu hazırla"
             onChange={change}
-            onDriveLinks={setDriveLinks}
+            onDriveLinks={(links, isReady) => setDrive({ links, isReady })}
             onSubmit={() => void pickFiles(ACCEPT_ALL).then((files) => begin(files, true))}
           />
         }
       />
-      {driveLinks !== null && (
+      {drive && (
         <DriveDialog
-          links={driveLinks}
+          links={drive.links}
+          submit={drive.isReady ? 'Aktar ve videoyu hazırla' : undefined}
           onImport={async (items) => {
-            const { projectId, library } = await createProduction();
+            const production = await createProduction();
             try {
-              const result = await library.importFromDrive(items);
-              if (result.assets.length > 0) imported.current = projectId;
+              const result = await production.library.importFromDrive(items);
+              if (result.assets.length > 0) imported.current = production;
               return result;
             } finally {
               // Nothing arrived, so there is nothing to go on with.
-              if (imported.current !== projectId) void api.deleteProject(projectId).catch(() => {});
+              if (imported.current !== production) void api.deleteProject(production.projectId).catch(() => {});
             }
           }}
           onClose={() => {
-            setDriveLinks(null);
-            if (imported.current) goTo(imported.current);
+            setDrive(null);
+            const production = imported.current;
+            if (!production) return;
+            production.write({ request: withoutDriveLinks(wish.request, drive.links) });
+            if (drive.isReady) void production.start(false);
+            goTo(production.projectId);
           }}
         />
       )}

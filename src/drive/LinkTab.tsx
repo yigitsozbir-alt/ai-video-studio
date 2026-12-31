@@ -88,7 +88,8 @@ export function LinkTab({ google, selection, links: given = '' }: LinkTabProps) 
               if (wasPasted.current && findDriveLinks(next).some(({ reference }) => reference)) read(next);
               wasPasted.current = false;
             }}
-            className="scrollbar-quiet min-h-11 w-full min-w-0 flex-1 resize-none rounded-lg bg-raised px-3 py-2 text-base outline-offset-0 placeholder:text-faint md:text-sm"
+            className="scrollbar-quiet max-h-36 min-h-16 w-full min-w-0 flex-1 resize-none rounded-lg bg-raised px-3 py-2 text-base outline-offset-0 placeholder:text-faint md:text-sm"
+            style={{ fieldSizing: 'content' } as React.CSSProperties}
           />
           <Button type="submit" className="h-11 sm:h-10" disabled={text.trim() === '' || state.type === 'reading'}>
             {state.type === 'reading' && <LoaderCircle size={16} strokeWidth={1.75} className="animate-spin" aria-hidden />}

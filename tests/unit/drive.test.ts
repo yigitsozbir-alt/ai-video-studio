@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findDriveLinks } from '../../src/core/drive.ts';
+import { findDriveLinks, withoutDriveLinks } from '../../src/core/drive.ts';
 
 const ID = '1AbC-dEf_GhIjKlMnOpQrStUvWxYz0123';
 const only = (text: string) => {
@@ -50,6 +50,18 @@ Tekrar: https://drive.google.com/open?id=${ID}`;
     'https://drive.google.com/file/d/kisa/view',
   ])('reports %s as unusable', (link) => {
     expect(only(link)).toBeNull();
+  });
+
+  it('leaves the words around them', () => {
+    const folder = `https://drive.google.com/drive/folders/${ID}?usp=sharing`;
+    const file = `https://drive.google.com/file/d/2${ID.slice(1)}/view`;
+    expect(withoutDriveLinks(`${folder}\n\nBu klasörü kurgula`)).toBe('Bu klasörü kurgula');
+    expect(withoutDriveLinks(`Şundan ${folder} ve ${file}, bir de ${folder} kısa bir film`)).toBe('Şundan ve bir de kısa bir film');
+    expect(withoutDriveLinks(`Kısa film\n${file}\n\n${folder}\n\nMüzik sakin olsun`)).toBe('Kısa film\n\nMüzik sakin olsun');
+    expect(withoutDriveLinks(folder)).toBe('');
+    // Whose files have not been taken over, and what does not lead to Drive at all.
+    expect(withoutDriveLinks(`${file} ve ${folder}`, folder)).toBe(`${file} ve`);
+    expect(withoutDriveLinks('Şunun gibi: https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe('Şunun gibi: https://www.youtube.com/watch?v=dQw4w9WgXcQ');
   });
 
   it('finds nothing in plain text', () => {
