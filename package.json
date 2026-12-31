@@ -3,15 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Web video editor built with Next.js, Remotion and FFmpeg",
+  "description": "Video editor in which Claude watches the footage and makes the film",
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
     "dev": "next dev",
-    "build": "next build && node scripts/prepare-export.ts",
+    "build": "next build && node --env-file-if-exists=.env scripts/prepare-export.ts",
     "start": "next start",
-    "models": "node scripts/fetch-models.ts",
+    "models": "node --env-file-if-exists=.env scripts/fetch-models.ts",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",

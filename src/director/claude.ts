@@ -203,16 +203,16 @@ export function explain(error: unknown, model: string): Error {
   }
   if (error instanceof Anthropic.APIConnectionError) {
     const cause = error.cause instanceof Error ? error.cause.message : null;
-    return new ClaudeError("Claude'a ulaşılamadı. Sunucunun internet bağlantısını kontrol edin.", cause ?? error.message);
+    return new ClaudeError('Claude’a ulaşılamadı. Sunucunun internet bağlantısını kontrol edin.', cause ?? error.message);
   }
   if (!(error instanceof Anthropic.APIError)) return error instanceof Error ? error : new Error(String(error));
   const { status, apiMessage } = error;
   const details = apiMessage ?? error.message;
   if (status === 401) return new ClaudeError('Claude API anahtarı geçersiz.', details);
   if (status === 402) return new ClaudeError('Claude hesabının bakiyesi yetmiyor ya da ödemesinde bir sorun var.', details);
-  if (status === 403) return new ClaudeError("Bu API anahtarının Claude'u kullanma izni yok.", details);
+  if (status === 403) return new ClaudeError('Bu API anahtarının Claude’u kullanma izni yok.', details);
   if (status === 404) return new ClaudeError(`Bu Claude hesabı “${model}” modelini kullanamıyor.`, details);
-  if (status === 413) return new ClaudeError("Claude'a gönderilen istek çok büyük oldu.", details);
+  if (status === 413) return new ClaudeError('Claude’a gönderilen istek çok büyük oldu.', details);
   if (status === 429) return new ClaudeError('Claude hesabının kullanım sınırına ulaşıldı. Biraz bekleyip yeniden deneyin.', details);
   if (status === undefined || status >= 500) return new ClaudeError('Claude şu anda yanıt veremiyor. Biraz sonra yeniden deneyin.', details);
   return new ClaudeError('Claude isteği kabul etmedi.', details);
