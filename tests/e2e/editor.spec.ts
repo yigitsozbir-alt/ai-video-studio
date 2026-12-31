@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { readFrames, readSound, tone, toneLevel, wav } from '../support/media.ts';
-import { button, download, expect, fold, press, previewOf, range, readPicture, test } from './app.ts';
-import { add, clipsOf, deselect, drag, Finger, goTo, handleOf, isPhone, middleOf, openTimeline, pick } from './studio.ts';
+import { button, download, expect, fold, isPhone, press, previewOf, range, readPicture, test } from './app.ts';
+import { add, clipsOf, deselect, drag, Finger, goTo, handleOf, middleOf, openTimeline, pick } from './studio.ts';
 
 /** Looking at the timeline and correcting it by hand. */
 
@@ -17,7 +17,7 @@ test.beforeAll(async ({ app }) => {
   await writeFile(music, wav(8, tone(1100, 0.3)));
 });
 
-test('the MP4 shows what the timeline showed @phone @webkit', async ({ page, app }) => {
+test('the MP4 shows what the timeline showed @phone', async ({ page, app }) => {
   const projectId = await openTimeline(page, footage);
   await add(page, 'bir.mp4');
   await add(page, 'iki.mp4');
@@ -127,7 +127,7 @@ test('a mouse trims, moves and layers', async ({ page, app }) => {
   });
 });
 
-test('a finger scrolls, lifts and trims @phone', async ({ page, app }) => {
+test('a finger scrolls, lifts and trims @phone @chromium', async ({ page, app }) => {
   test.skip(!(await isPhone(page)), 'There is no finger here.');
   const projectId = await openTimeline(page, footage);
   await add(page, 'bir.mp4');
@@ -257,7 +257,7 @@ test('a deleted file leaves the timeline, too @phone', async ({ page, app }) => 
   await expect.poll(() => app.outline(projectId)).toEqual([]);
 });
 
-test('plays in time and stops at the end @phone @webkit', async ({ page }) => {
+test('plays in time and stops at the end @phone', async ({ page }) => {
   await openTimeline(page, footage);
   await add(page, 'iki.mp4');
   await goTo(page, 0);
@@ -268,7 +268,28 @@ test('plays in time and stops at the end @phone @webkit', async ({ page }) => {
   await expect.poll(() => readPicture(previewOf(page))).toBe('2:59');
 });
 
-test('nothing makes the page jump @phone @webkit', async ({ page }) => {
+test('the timeline appears where it stays @phone', async ({ page, app }) => {
+  const projectId = await openTimeline(page, footage);
+  await add(page, 'bir.mp4');
+  await expect.poll(() => app.outline(projectId)).toHaveLength(1);
+  await page.addInitScript(() => {
+    const places = new Set<string>();
+    Object.assign(window, { places });
+    const look = () => {
+      const box = document.querySelector('[data-clip]')?.getBoundingClientRect();
+      if (box) places.add([box.x, box.y, box.width].map(Math.round).join(' '));
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.goto(`/projects/${projectId}/edit`);
+  await expect(clipsOf(page)).toHaveCount(1);
+  // Until everything has been measured. A tap in between would have met something else.
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => [...(window as unknown as { places: Set<string> }).places])).toHaveLength(1);
+});
+
+test('nothing makes the page jump @phone', async ({ page }) => {
   await openTimeline(page, footage);
   await add(page, 'bir.mp4');
   const phone = await isPhone(page);

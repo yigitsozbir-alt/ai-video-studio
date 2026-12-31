@@ -27,7 +27,7 @@ const makeFilm = (app: App, wait: Promise<void> = Promise.resolve()) => {
   };
 };
 
-test('makes a film from two videos and a wish, and changes it with words @phone @webkit', async ({ page, app }) => {
+test('makes a film from two videos and a wish, and changes it with words @phone', async ({ page, app }) => {
   const planning = door();
   makeFilm(app, planning.opened);
   await page.goto('/');
@@ -202,6 +202,27 @@ test('goes on by itself after a power cut', async ({ page, app }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Çubukların dansı' })).toBeVisible({ timeout: 90_000 });
   const { file } = await download(app, page.getByRole('link', { name: 'İndir' }));
   expect(await readFrames(file)).toEqual([...range(1, 15, 30), ...range(2, 30, 30), ...range(1, 60, 30)]);
+});
+
+test('keeps what is written before the page is ready @phone', async ({ page }) => {
+  const scripts = door();
+  await page.route(/\.js(\?|$)/, async (route) => {
+    await scripts.opened;
+    await route.continue();
+  });
+  await page.goto('/', { waitUntil: 'commit' });
+  const wish = page.getByRole('textbox', { name: 'Nasıl bir video istiyorsunuz?' });
+  await wish.fill('Kısa ve sakin bir film olsun.');
+  await page.getByLabel('Süre').selectOption({ label: '15 saniye' });
+  // Too early to do anything, but it does no harm.
+  await press(button(page, 'Videoyu hazırla'));
+  scripts.open();
+  // The examples disappear as soon as the page knows the wish.
+  await expect(page.getByText('Örnekler:')).toBeHidden();
+  await choose(button(page, 'Dosya seç'), [footage[0]!]);
+  await projectOf(page);
+  await expect(wish).toHaveValue('Kısa ve sakin bir film olsun.');
+  await expect(page.getByLabel('Süre')).toHaveValue('15');
 });
 
 test('gives the wish back when it is stopped, and tells why something failed @phone', async ({ page, app }) => {

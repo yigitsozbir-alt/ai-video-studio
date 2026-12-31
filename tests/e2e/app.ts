@@ -132,6 +132,17 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+/** What is no problem of the page. */
+const EXPECTED = [
+  // Requests that a test wants to fail. The second and third come from what reads the videos.
+  /^Failed to load resource/,
+  /^Retrying failed fetch/,
+  /^Error while reading response stream/,
+  // Safari, about requests that end because the page is left, and about what only other browsers know.
+  /^Fetch API cannot load .* due to access control checks/,
+  /^Viewport argument key "interactive-widget" not recognized/,
+];
+
 interface Fixtures {
   /** Collects what goes wrong inside of the page. A test fails when there is something. */
   problems: string[];
@@ -152,8 +163,7 @@ export const test = base.extend<Fixtures, { app: App }>({
       const problems: string[] = [];
       page.on('pageerror', (error) => problems.push(String(error)));
       page.on('console', (message) => {
-        // The browser itself reports every failed request, also those that a test wants to fail.
-        if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) problems.push(message.text());
+        if (message.type() === 'error' && !EXPECTED.some((one) => one.test(message.text()))) problems.push(message.text());
       });
       await provide(problems);
       expect(problems).toEqual([]);
@@ -173,10 +183,11 @@ export function door() {
   return { open, opened };
 }
 
-/** With a finger where there is a touch screen, otherwise with the mouse. */
+export const isPhone = (page: Page): Promise<boolean> => page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+
+/** With a finger on a phone, otherwise with the mouse. */
 export async function press(target: Locator): Promise<void> {
-  const hasTouch = await target.page().evaluate(() => navigator.maxTouchPoints > 0);
-  await (hasTouch ? target.tap() : target.click());
+  await ((await isPhone(target.page())) ? target.tap() : target.click());
 }
 
 /** Chooses files in the picker that a button opens. */

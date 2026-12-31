@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { DEFAULT_CAPTION_STYLE, type CaptionLine } from '../../src/core/document.ts';
 import { tone } from '../support/media.ts';
-import { button, download, expect, press, previewOf, test } from './app.ts';
-import { add, clipsOf, deselect, goTo, isPhone, openTimeline } from './studio.ts';
+import { button, download, expect, isPhone, press, previewOf, test } from './app.ts';
+import { add, clipsOf, deselect, goTo, openTimeline } from './studio.ts';
 
 /** Captions that the computer wrote, corrected by a person. */
 

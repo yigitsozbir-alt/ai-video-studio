@@ -50,13 +50,14 @@ async function storedCopy(app: App, projectId: string): Promise<Buffer> {
 }
 
 test('an upload goes on where the connection broke @phone', async ({ page, app }) => {
+  const content = await readFile(large);
   const outcomes: string[] = [];
   await watchPieces(page, async (route, piece) => {
     const offset = Number(route.request().headers()['upload-offset']) / MEBIBYTE;
     const isLost = piece === 2 || piece === 3;
     outcomes.push(`${offset} ${isLost ? 'lost' : 'sent'}`);
-    // The second attempt arrives, only its answer gets lost.
-    if (piece === 3) await route.fetch();
+    // The second attempt arrives, only its answer gets lost. Safari does not tell Playwright what is in it.
+    if (piece === 3) await route.fetch({ postData: content.subarray(8 * MEBIBYTE, 16 * MEBIBYTE) });
     await (isLost ? route.abort('connectionreset') : route.continue());
   });
   await page.goto('/');
@@ -65,7 +66,7 @@ test('an upload goes on where the connection broke @phone', async ({ page, app }
   await expect(page.getByText('Bağlantı bekleniyor')).toBeVisible();
   await expect.poll(async () => (await app.openProject(projectId)).assets.map(({ status }) => status), { timeout: 60_000 }).toEqual(['ready']);
   expect(outcomes).toEqual(['0 sent', '8 lost', '8 lost', '16 sent']);
-  expect((await storedCopy(app, projectId)).equals(await readFile(large))).toBe(true);
+  expect((await storedCopy(app, projectId)).equals(content)).toBe(true);
 });
 
 test('uploads go on from page to page, and the browser asks before it closes them @phone', async ({ page, app }) => {

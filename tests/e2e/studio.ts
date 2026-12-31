@@ -1,10 +1,8 @@
 import type { CDPSession, Locator, Page } from '@playwright/test';
 import { formatTimecode } from '../../src/core/time.ts';
-import { button, choose, expect, press, projectOf } from './app.ts';
+import { button, choose, expect, isPhone, press, projectOf } from './app.ts';
 
 /** Working on the timeline. */
-
-export const isPhone = (page: Page): Promise<boolean> => page.evaluate(() => navigator.maxTouchPoints > 0);
 
 /** Begins a video that somebody edits without the AI. */
 export async function openTimeline(page: Page, footage: string[]): Promise<string> {

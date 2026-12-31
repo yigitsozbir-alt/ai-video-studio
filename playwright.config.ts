@@ -11,6 +11,8 @@ process.env.LC_ALL ??= 'C.UTF-8';
 const isCI = Boolean(process.env.CI);
 /** Safari's engine needs `npx playwright install webkit`, so it only runs where somebody asks for it. */
 const hasWebKit = isCI || Boolean(process.env.E2E_WEBKIT);
+/** Playwright can move a finger in Chromium only. */
+const ONLY_CHROMIUM = /@chromium/;
 
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -35,8 +37,8 @@ export default defineConfig({
     { name: 'phone', use: { ...devices['iPhone 13'], browserName: 'chromium' }, grep: /@phone/ },
     ...(hasWebKit
       ? [
-          { name: 'safari', use: { ...devices['Desktop Safari'], viewport: { width: 1440, height: 900 } }, grep: /@webkit/ },
-          { name: 'iphone', use: devices['iPhone 13'], grep: /(?=.*@webkit)(?=.*@phone)/ },
+          { name: 'safari', use: { ...devices['Desktop Safari'], viewport: { width: 1440, height: 900 } }, grepInvert: ONLY_CHROMIUM },
+          { name: 'iphone', use: devices['iPhone 13'], grep: /@phone/, grepInvert: ONLY_CHROMIUM },
         ]
       : []),
   ],

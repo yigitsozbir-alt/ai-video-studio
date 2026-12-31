@@ -30,7 +30,7 @@ const wish = (page: Page) => page.getByRole('textbox', { name: 'Nasıl bir video
 const tiles = (page: Page) => page.locator('[data-asset]');
 const linkTo = (folder: { id: string }) => `https://drive.google.com/drive/folders/${folder.id}?usp=sharing`;
 
-test('a link and a wish in one text are enough for a film @phone @webkit', async ({ page, app }) => {
+test('a link and a wish in one text are enough for a film @phone', async ({ page, app }) => {
   const folder = app.google.add({ name: 'Kaş', mimeType: FOLDER, isPublic: true });
   app.google.add({ name: 'deniz.mp4', mimeType: VIDEO, content: sea, parent: folder.id });
   app.google.add({ name: 'notlar', mimeType: 'application/vnd.google-apps.document', parent: folder.id });
@@ -114,7 +114,7 @@ test('a link that cannot be read is explained @phone', async ({ page, app }) => 
   await expect(page).toHaveURL('/');
 });
 
-test('an account is connected, used and disconnected @phone @webkit', async ({ page, app }) => {
+test('an account is connected, used and disconnected @phone', async ({ page, app }) => {
   const folder = app.google.add({ name: 'Tatil', mimeType: FOLDER });
   app.google.add({ name: 'deniz.mp4', mimeType: VIDEO, content: sea, parent: folder.id });
   app.google.add({ name: 'liman.mp4', mimeType: VIDEO, content: harbour });

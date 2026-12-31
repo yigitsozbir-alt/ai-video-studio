@@ -30,7 +30,7 @@ async function removeClip(page: Page, name: string): Promise<void> {
 
 const stateOf = (page: Page) => page.getByTestId('save-state');
 
-test('a change survives leaving the page at once @phone @webkit', async ({ page, app }) => {
+test('a change survives leaving the page at once @phone', async ({ page, app }) => {
   const projectId = await openBoth(page, app);
   await removeClip(page, 'bir.mp4');
   await page.reload();
@@ -142,7 +142,7 @@ test('goes on without a connection and saves once there is one @phone', async ({
   expect(await app.outline(projectId)).toEqual(FIRST);
 });
 
-test('what could not be saved waits in the browser @phone @webkit', async ({ page, app }) => {
+test('what could not be saved waits in the browser @phone', async ({ page, app }) => {
   const projectId = await openBoth(page, app);
   const dialog = page.getByRole('dialog', { name: 'Proje başka bir yerde değişti' });
   /** Changes something while there is no server, and leaves the page before there is one again. */
