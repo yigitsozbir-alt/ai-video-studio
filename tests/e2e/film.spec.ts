@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { documentDuration } from '../../src/core/document.ts';
 import { Failure } from '../support/claude.ts';
 import { change, compose, FINISH, simple, submit } from '../support/film.ts';
@@ -26,6 +27,12 @@ const makeFilm = (app: App, wait: Promise<void> = Promise.resolve()) => {
     },
   };
 };
+
+/**
+ * Waits until the footage lies there, as somebody would who looks at it before writing. WebKit has
+ * twice lost a text that was entered 50 ms after the page had changed. Nobody writes that fast.
+ */
+const lookAtFootage = (page: Page, count: number) => expect(page.getByText('0:03')).toHaveCount(count);
 
 test('makes a film from two videos and a wish, and changes it with words @phone', async ({ page, app }) => {
   const planning = door();
@@ -98,6 +105,7 @@ test('puts what was changed by hand into the video, and keeps it when the AI goe
   await page.goto('/');
   await choose(button(page, 'Dosya seç'), footage);
   const projectId = await projectOf(page);
+  await lookAtFootage(page, 2);
   await page.getByRole('textbox', { name: 'Nasıl bir video istiyorsunuz?' }).fill('Kısa ve sakin bir film olsun.');
   await press(button(page, 'Videoyu hazırla'));
   await expect(page.getByRole('heading', { level: 1, name: 'Çubukların dansı' })).toBeVisible({ timeout: 90_000 });
@@ -233,6 +241,7 @@ test('gives the wish back when it is stopped, and tells why something failed @ph
   await page.goto('/');
   await choose(button(page, 'Dosya seç'), [footage[0]!]);
   await projectOf(page);
+  await lookAtFootage(page, 1);
   const wish = page.getByRole('textbox', { name: 'Nasıl bir video istiyorsunuz?' });
   await wish.fill('Kısa ve sakin bir film olsun.');
   await page.getByLabel('Süre').selectOption({ label: '15 saniye' });
