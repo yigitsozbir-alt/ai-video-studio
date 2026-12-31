@@ -32,13 +32,22 @@ export const test = base.extend<Fixtures>({
     await rm(profile, { recursive: true, force: true });
   },
   problems: [
-    async ({ context }, provide) => {
+    async ({ context }, provide, info) => {
       const problems: string[] = [];
+      const diary: string[] = [];
+      const began = performance.now();
+      const note = (what: string) => diary.push(`${((performance.now() - began) / 1000).toFixed(1).padStart(6)} s  ${what}`);
+      context.on('page', (page) => {
+        page.on('framenavigated', (frame) => note(`Now at ${frame.url()}`));
+        page.on('crash', () => note('It crashed.'));
+      });
       context.on('weberror', (error) => problems.push(String(error.error())));
       context.on('console', (message) => {
+        note(`${message.type()}: ${message.text()}`);
         if (message.type() === 'error' && !EXPECTED.some((one) => one.test(message.text()))) problems.push(message.text());
       });
       await provide(problems);
+      if (info.errors.length > 0 || problems.length > 0) console.info(`What the page did:\n${diary.join('\n')}`);
       expect(problems).toEqual([]);
     },
     { auto: true },

@@ -51,14 +51,19 @@ const PHONE_SCALE = 60;
 
 /** Moves the playhead: a phone scrolls the timeline below it, a keyboard goes there step by step. */
 export async function goTo(page: Page, frame: number, fps = 30): Promise<void> {
+  const timecode = page.getByTestId('timecode');
   if (await isPhone(page)) {
-    await page.getByTestId('timeline').evaluate((node, left) => node.scrollTo({ left }), (frame / fps) * PHONE_SCALE);
-  } else {
-    await page.keyboard.press('Home');
-    for (let second = 0; second < Math.floor(frame / fps); second += 1) await page.keyboard.press('Shift+ArrowRight');
-    for (let step = 0; step < frame % fps; step += 1) await page.keyboard.press('ArrowRight');
+    // It may still be rolling after a finger has pushed it.
+    await expect(async () => {
+      await page.getByTestId('timeline').evaluate((node, left) => node.scrollTo({ left }), (frame / fps) * PHONE_SCALE);
+      await expect(timecode).toHaveText(formatTimecode(frame, fps), { timeout: 2000 });
+    }).toPass({ timeout: 15_000 });
+    return;
   }
-  await expect(page.getByTestId('timecode')).toHaveText(formatTimecode(frame, fps));
+  await page.keyboard.press('Home');
+  for (let second = 0; second < Math.floor(frame / fps); second += 1) await page.keyboard.press('Shift+ArrowRight');
+  for (let step = 0; step < frame % fps; step += 1) await page.keyboard.press('ArrowRight');
+  await expect(timecode).toHaveText(formatTimecode(frame, fps));
 }
 
 export async function middleOf(target: Locator): Promise<{ x: number; y: number }> {

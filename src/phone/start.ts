@@ -37,6 +37,9 @@ export async function start(isForced: boolean): Promise<Start> {
   return { state: 'ready', isLasting: () => !disk.hasLoose };
 }
 
+/** Milliseconds for which a page that is just being left may still keep the app. */
+const PATIENCE = 1500;
+
 /** Keeps the app for this page as long as it is open. */
 function isAlone(isForced: boolean): Promise<boolean> {
   return new Promise((resolve) => {
@@ -46,16 +49,19 @@ function isAlone(isForced: boolean): Promise<boolean> {
     }
     let isMine = false;
     navigator.locks
-      .request(NAME, isForced ? { steal: true } : { ifAvailable: true }, (lock) => {
-        isMine = lock !== null;
-        resolve(isMine);
-        return isMine ? new Promise(() => {}) : undefined;
+      .request(NAME, isForced ? { steal: true } : { signal: AbortSignal.timeout(PATIENCE) }, () => {
+        isMine = true;
+        resolve(true);
+        return new Promise(() => {});
       })
       .catch((error: unknown) => {
-        // Another page took over. This one must not touch the files any more.
-        if (isMine) window.location.reload();
-        // Some frames may not ask for locks at all.
-        else {
+        if (isMine) {
+          console.warn('Another page has taken over, so this one must not touch the files any more:', error);
+          window.location.reload();
+        } else if (error instanceof DOMException && ['TimeoutError', 'AbortError'].includes(error.name)) {
+          resolve(false);
+        } else {
+          // Some frames may not ask for locks at all.
           console.warn('There are no locks here:', error);
           resolve(true);
         }

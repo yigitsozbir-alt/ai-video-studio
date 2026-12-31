@@ -13,16 +13,14 @@ export function watchBlobs(): void {
     cutOut.add(part);
     return part;
   };
-  globalThis.Blob = class extends OwnBlob {
-    static [Symbol.hasInstance](value: unknown) {
-      return OwnBlob[Symbol.hasInstance](value);
-    }
-
-    constructor(parts: BlobPart[] = [], options?: BlobPropertyBag) {
-      super(parts, options);
-      if (parts.some((part) => part instanceof OwnBlob && cutOut.has(part))) cutOut.add(this);
-    }
-  };
+  // Stays the same class for everybody who asks whether something is a blob.
+  globalThis.Blob = new Proxy(OwnBlob, {
+    construct(target, [parts = [], options]: ConstructorParameters<typeof Blob>, newTarget) {
+      const blob = Reflect.construct(target, [parts, options], newTarget) as Blob;
+      if (parts.some((part) => part instanceof OwnBlob && cutOut.has(part))) cutOut.add(blob);
+      return blob;
+    },
+  });
 }
 
 export function stopWatchingBlobs(): void {
