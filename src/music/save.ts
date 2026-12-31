@@ -1,9 +1,10 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { SoundEffectName } from '../core/sound-effects.ts';
 import type { Source } from '../director/source.ts';
 import { writeJson } from '../server/files.ts';
 import { waveFile } from './record.ts';
-import { drawSoundEffect, soundEffectSource, type SoundEffectName } from './sound-effects.ts';
+import { drawSoundEffect, soundEffectSource } from './sound-effects.ts';
 
 /**
  * Writes a sound that was made for a film into a folder below `into`, laid out

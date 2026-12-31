@@ -13,22 +13,22 @@ import { commit, createHistory, redo, undo } from '../../src/core/history.ts';
 import { handlesOf, sourceFrameAt } from '../../src/core/source-time.ts';
 import { sourceFrameCount } from '../../src/core/time.ts';
 import { piecesOf } from '../../src/core/transition.ts';
+import { settle } from '../../src/core/follow.ts';
 import {
   addAsset,
   addTitle,
   detachAudio,
   duplicateClip,
-  mainTrack,
   moveClip,
   removeClip,
   setClipSpeed,
   setFrameRate,
-  settle,
   splitClip,
   trimClip,
   updateClip,
   updateSettings,
 } from '../../src/core/timeline.ts';
+import { mainTrack } from '../../src/core/tracks.ts';
 import { frameMap, media, MUSIC, PHOTO, SHORT_VIDEO, VIDEO } from './helpers.ts';
 
 /**
@@ -81,12 +81,12 @@ function apply(document: ProjectDocument, op: Operation): ProjectDocument {
       return settle(trimClip(document, clipId, op.edge, op.frame, media));
     case 'move': {
       const trackId = op.track === null ? null : (choose(document.tracks, op.track)?.id ?? null);
-      return moveClip(document, clipId, { trackId, start: op.start });
+      return moveClip(document, clipId, { trackId, start: op.start }, media);
     }
     case 'remove':
       return removeClip(document, clipId, op);
     case 'duplicate':
-      return duplicateClip(document, clipId)?.document ?? document;
+      return duplicateClip(document, clipId, media)?.document ?? document;
     case 'detach':
       return detachAudio(document, clipId, media)?.document ?? document;
     case 'fade':
@@ -246,7 +246,7 @@ describe('magnetic track against a list of frames', () => {
       fc.property(pieces, fc.nat(), fc.integer({ min: -20, max: 500 }), (list, which, start) => {
         const document = build(list);
         const main = mainTrack(document);
-        const moved = moveClip(document, choose(main.clips, which)!.id, { trackId: main.id, start });
+        const moved = moveClip(document, choose(main.clips, which)!.id, { trackId: main.id, start }, media);
         expect(frameMap(mainTrack(moved)).toSorted()).toEqual(frameMap(main).toSorted());
         expect(mainTrack(moved).clips.map((clip) => clip.id).toSorted()).toEqual(main.clips.map((clip) => clip.id).toSorted());
       }),

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectDocument } from '../../src/core/document.ts';
-import { locateClip, moveClip, updateSettings } from '../../src/core/timeline.ts';
+import { moveClip, updateSettings } from '../../src/core/timeline.ts';
+import { locateClip } from '../../src/core/tracks.ts';
 import { edgeScroll, findLanding, rulerSteps, thumbnailTiles, trackAt, type Row } from '../../src/editor/timeline/geometry.ts';
-import { clip, documentWith, MUSIC, VIDEO } from './helpers.ts';
+import { clip, documentWith, media, MUSIC, VIDEO } from './helpers.ts';
 
 describe('rulerSteps', () => {
   it('keeps labels readable at every zoom', () => {
@@ -90,7 +91,7 @@ describe('findLanding', () => {
         const trackId = dragged.kind === 'audio' ? music : main;
         for (let start = 0; start <= 260; start += 1) {
           const landing = findLanding(document, dragged, { trackId, start }, options);
-          const landed = locateClip(moveClip(document, name, landing.target), name)!;
+          const landed = locateClip(moveClip(document, name, landing.target, media), name)!;
           if (landing.type === 'slot') {
             expect(landed.clip.start).toBe(landing.start);
           } else {

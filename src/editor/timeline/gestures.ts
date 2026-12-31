@@ -1,20 +1,11 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AssetKind } from '@/core/asset';
 import { clipEnd, documentDuration, laneOf, type Clip, type TrackKind } from '@/core/document';
-import {
-  createClip,
-  findSnap,
-  isMagnetic,
-  locateClip,
-  mainTrack,
-  moveClip,
-  settle,
-  snapTargets,
-  trimClip,
-  type Edge,
-} from '@/core/timeline';
+import { settle } from '@/core/follow';
+import { createClip, findSnap, moveClip, snapTargets, trimClip, type Edge } from '@/core/timeline';
+import { locateClip, mainTrack } from '@/core/tracks';
 import type { Editor } from '../editor';
-import { edgeScroll, findLanding, trackAt, type Landing, type Row } from './geometry';
+import { edgeScroll, findLanding, fixedEdges, trackAt, type Landing, type Row } from './geometry';
 
 /** Marks drags that start in the media panel. */
 export const ASSET_DRAG_TYPE = 'application/x-studio-asset';
@@ -274,7 +265,7 @@ export class TimelineGestures {
     this.#ignoreClick = true;
     this.#stop();
     if (gesture.type === 'move' && hover) {
-      this.#editor.edit((document) => moveClip(document, gesture.clip.id, hover.landing.target));
+      this.#editor.edit((document) => moveClip(document, gesture.clip.id, hover.landing.target, this.#editor.media));
     }
     if (gesture.type === 'trim') {
       this.#editor.commitPreview();
@@ -322,22 +313,12 @@ export class TimelineGestures {
   #startTrim(clip: Clip, edge: Edge): void {
     // A text that is still being written counts as finished.
     this.#editor.commitPreview();
-    const { document, playback } = this.#editor;
-    const located = locateClip(document, clip.id);
-    if (!located) return;
+    const { document, media, playback } = this.#editor;
+    if (!locateClip(document, clip.id)) return;
     this.#editor.select(clip.id);
     playback.pause();
-    // On the main track, later clips move along with the end. They are no fixed targets.
-    const moving = new Set(
-      isMagnetic(document, located.track)
-        ? located.track.clips.slice(located.clipIndex + 1).flatMap((other) => [other.start, clipEnd(other)])
-        : [],
-    );
-    const own = clipEnd(clip);
-    const targets = snapTargets(document, playback.frame, clip.id).filter(
-      (target) => target === own || target === playback.frame || !moving.has(target),
-    );
-    const edgeFrame = edge === 'start' ? clip.start : own;
+    const edgeFrame = edge === 'start' ? clip.start : clipEnd(clip);
+    const targets = [0, playback.frame, edgeFrame, ...fixedEdges(document, clip, edge, media)];
     this.#gesture = { type: 'trim', clipId: clip.id, edge, offset: this.#frameAt(this.#pointer.x) - edgeFrame, targets };
     this.store.setState({ trimmedId: clip.id });
     this.#hold();
@@ -422,14 +403,15 @@ export class TimelineGestures {
 
   #updateTrim({ clipId, edge, offset, targets }: Extract<Gesture, { type: 'trim' }>): void {
     const editor = this.#editor;
+    const { media } = editor;
     const wanted = Math.round(this.#frameAt(this.#pointer.x) - offset);
     const snap = findSnap([wanted], targets, this.#snapDistance);
     const frame = wanted + (snap?.delta ?? 0);
-    editor.preview((document) => {
-      const trimmed = trimClip(document, clipId, edge, frame, editor.media);
+    editor.preview((before) => {
+      const trimmed = trimClip(before, clipId, edge, frame, media);
       // Trimming the end moves the following clips at once. At the start the
       // handle stays under the pointer, and the gap closes on release.
-      return edge === 'end' ? settle(trimmed) : trimmed;
+      return edge === 'end' ? settle(trimmed, { before, media }) : trimmed;
     });
     const clip = locateClip(editor.document, clipId)?.clip;
     const shown = locateClip(settle(editor.document), clipId)?.clip;

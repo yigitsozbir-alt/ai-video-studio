@@ -14,6 +14,7 @@ import {
   TRANSITION_KINDS,
   type ProjectDocument,
 } from '../../src/core/document.ts';
+import { settle } from '../../src/core/follow.ts';
 import { effectLevel, motionAt } from '../../src/core/motion.ts';
 import { CAMERA_MOVES, setFraming } from '../../src/core/slow-move.ts';
 import { fadeLevel } from '../../src/core/sound.ts';
@@ -22,11 +23,9 @@ import {
   addTitle,
   detachAudio,
   duplicateClip,
-  mainTrack,
   moveClip,
   removeClip,
   setClipSpeed,
-  settle,
   splitClip,
   trimClip,
   updateCaptionLine,
@@ -35,7 +34,9 @@ import {
   updateLook,
   updateSettings,
   updateTrack,
+  type Edge,
 } from '../../src/core/timeline.ts';
+import { mainTrack } from '../../src/core/tracks.ts';
 
 /** Random changes that a person could make on the timeline, and a comparison of what comes out. */
 
@@ -52,21 +53,22 @@ export function changeByHand(document: ProjectDocument, { kind, which, amount, o
   if (!chosen) return document;
   const { clip, track } = chosen;
   const length = documentDuration(document);
+  const trim = (edge: Edge, frame: number) => settle(trimClip(document, clip.id, edge, frame, media), { before: document, media });
   switch (kind) {
     case 0:
-      return settle(trimClip(document, clip.id, 'end', clip.start + Math.round(clip.duration * (0.3 + amount)), media));
+      return trim('end', clip.start + Math.round(clip.duration * (0.3 + amount)));
     case 1:
-      return settle(trimClip(document, clip.id, 'start', clip.start + Math.round(clip.duration * (amount - 0.3)), media));
+      return trim('start', clip.start + Math.round(clip.duration * (amount - 0.3)));
     case 2:
       return splitClip(document, clip.id, clip.start + Math.round(clip.duration * amount))?.document ?? document;
     case 3:
       return clips.length > 3 ? removeClip(document, clip.id, { ripple: other > 0.5 }) : document;
     case 4:
-      return moveClip(document, clip.id, { trackId: track.id, start: Math.round(amount * length) });
+      return moveClip(document, clip.id, { trackId: track.id, start: Math.round(amount * length) }, media);
     case 5:
-      return moveClip(document, clip.id, { trackId: document.tracks[Math.floor(other * document.tracks.length)]!.id, start: Math.round(amount * length) });
+      return moveClip(document, clip.id, { trackId: oneOf(document.tracks, other).id, start: Math.round(amount * length) }, media);
     case 6:
-      return duplicateClip(document, clip.id)?.document ?? document;
+      return duplicateClip(document, clip.id, media)?.document ?? document;
     case 7:
       return updateClip(document, clip.id, { volume: amount * 4 });
     case 8:

@@ -10,7 +10,7 @@ import {
   type VisualClip,
 } from '@/core/document';
 import { handlesOf } from '@/core/source-time';
-import { locateClip, mainTrack } from '@/core/timeline';
+import { locateClip, mainTrack } from '@/core/tracks';
 import { transitionWindow } from '@/core/transition';
 import { Segmented } from '@/ui/Segmented';
 import { Select } from '@/ui/Select';

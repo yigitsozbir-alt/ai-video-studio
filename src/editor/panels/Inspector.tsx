@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { assetOf, type Clip } from '@/core/document';
 import { formatTimecode } from '@/core/time';
-import { locateClip } from '@/core/timeline';
+import { locateClip } from '@/core/tracks';
 import { Disclosure } from '@/ui/Disclosure';
 import { useDocument, useEditorState } from '../context';
 import { documentOf } from '../editor';

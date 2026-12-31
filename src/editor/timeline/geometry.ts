@@ -1,6 +1,9 @@
+import type { MediaMap } from '@/core/asset';
 import { clipEnd, laneOf, type Clip, type ProjectDocument, type TrackKind } from '@/core/document';
+import { settle } from '@/core/follow';
 import { clamp } from '@/core/time';
-import { findSnap, isMagnetic, nearestFreeStart, packClips, snapTargets, type Target } from '@/core/timeline';
+import { findSnap, snapTargets, trimClip, type Edge, type Target } from '@/core/timeline';
+import { isMagnetic, locateClip, nearestFreeStart, packClips } from '@/core/tracks';
 
 /* ------------------------------------------------------------------ */
 /* Ruler                                                               */
@@ -136,6 +139,19 @@ export function findLanding(
     start: free,
     guide: snap && free === start + snap.delta ? snap.target : null,
   };
+}
+
+/** Edges of the other clips that stay where they are while an edge of this one is dragged. */
+export function fixedEdges(document: ProjectDocument, clip: Clip, edge: Edge, media: MediaMap): number[] {
+  // At the start, the gap only closes on release. At the end, everything that follows moves at once.
+  const after = edge === 'end' ? settle(trimClip(document, clip.id, edge, clipEnd(clip) - 1, media), { before: document, media }) : document;
+  return document.tracks.flatMap(({ clips }) =>
+    clips.flatMap((other) => {
+      const now = other.id === clip.id ? undefined : locateClip(after, other.id)?.clip;
+      if (!now) return [];
+      return [other.start, clipEnd(other)].filter((frame, index) => frame === [now.start, clipEnd(now)][index]);
+    }),
+  );
 }
 
 /* ------------------------------------------------------------------ */

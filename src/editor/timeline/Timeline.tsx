@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useStore } from 'zustand';
 import { assetOf, documentDuration, laneOf, type ProjectDocument, type Track } from '@/core/document';
-import { locateClip, mainTrack } from '@/core/timeline';
+import { locateClip, mainTrack } from '@/core/tracks';
 import { cx } from '@/ui/cx';
 import { useDocument, useEditor, useEditorState } from '../context';
 import { ClipView } from './ClipView';

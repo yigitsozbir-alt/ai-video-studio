@@ -8,20 +8,13 @@ import { clipEnd, type ProjectDocument } from '@/core/document';
 import type { ImportItem, ImportResult } from '@/core/drive';
 import { isSameJson } from '@/core/equal';
 import { isRunning, type ExportJob, type ExportQuality, type ExportResolution } from '@/core/export';
+import { settle } from '@/core/follow';
 import { commit, createHistory, redo, rewrite, undo, type History } from '@/core/history';
 import { createId } from '@/core/ids';
 import type { StoredProject } from '@/core/project';
 import { clamp } from '@/core/time';
-import {
-  addAsset,
-  addAssetAt,
-  addCaptionLines,
-  addTitle,
-  locateClip,
-  removeAssetClips,
-  settle,
-  type Target,
-} from '@/core/timeline';
+import { addAsset, addAssetAt, addCaptionLines, addTitle, removeAssetClips, type Target } from '@/core/timeline';
+import { locateClip } from '@/core/tracks';
 import type { ClipSource } from '@/remotion/props';
 import { Autosave, type SaveStatus } from './autosave';
 import { Playback } from './playback';
@@ -209,8 +202,8 @@ export class Editor {
 
   /** Turns what `preview` shows into one undo step. */
   commitPreview(): void {
-    const { draft } = this.store.getState();
-    if (draft) this.#apply(() => settle(draft));
+    const { draft, media } = this.store.getState();
+    if (draft) this.#apply((before) => settle(draft, { before, media }));
   }
 
   cancelPreview(): void {

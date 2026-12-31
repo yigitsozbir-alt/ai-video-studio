@@ -2,14 +2,14 @@ import { Player, type PlayerRef } from '@remotion/player';
 import { LoaderCircle, Maximize, Minimize, Pause, Play } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import { documentDuration } from '@/core/document';
+import { settle } from '@/core/follow';
 import { formatDuration, formatTimecode } from '@/core/time';
-import { settle } from '@/core/timeline';
 import { StudioComposition } from '@/remotion/StudioComposition';
 import { EFFECT_BACKEND, outputSize, type StudioProps } from '@/remotion/props';
 import { Button, IconButton } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { CommandButton } from './CommandButton';
-import { useDocument, useEditor, useEditorState, usePlayback } from './context';
+import { useEditor, useEditorState, usePlayback } from './context';
 
 /** The prepared copies have 720 pixels on the short side, so more would not be sharper. */
 const PREVIEW_SHORT_SIDE = 720;
@@ -28,9 +28,11 @@ interface PreviewProps {
 
 export function Preview({ isCompact, isFullscreen, onToggleFullscreen }: PreviewProps) {
   const editor = useEditor();
-  const current = useDocument();
+  const before = useEditorState((state) => state.history.present);
+  const draft = useEditorState((state) => state.draft);
+  const media = useEditorState((state) => state.media);
   // While a clip is being trimmed there may be a gap that closes on release. The picture skips it.
-  const document = useMemo(() => settle(current), [current]);
+  const document = useMemo(() => (draft ? settle(draft, { before, media }) : before), [before, draft, media]);
   const sources = useEditorState((state) => state.sources);
   const player = useRef<PlayerRef>(null);
   const duration = documentDuration(document);

@@ -15,7 +15,8 @@ import {
 import { fittedSize, type Size } from './framing.ts';
 import { motionAt } from './motion.ts';
 import { clamp } from './time.ts';
-import { locateClip, updateClip } from './timeline.ts';
+import { updateClip } from './timeline.ts';
+import { locateClip } from './tracks.ts';
 
 /** Slow camera moves over a whole clip, the way somebody chooses them by hand. */
 

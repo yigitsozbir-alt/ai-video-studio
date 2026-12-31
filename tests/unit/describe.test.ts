@@ -9,11 +9,11 @@ import {
   type ProjectDocument,
   type VideoClip,
 } from '../../src/core/document.ts';
+import { settle } from '../../src/core/follow.ts';
 import {
   addTitle,
   moveClip,
   removeClip,
-  settle,
   splitClip,
   trimClip,
   updateCaptionLine,
@@ -91,6 +91,20 @@ describe('a film that nobody touched', () => {
   });
 });
 
+describe('a shot that somebody deletes', () => {
+  it.each(['s1', 's2', 's3', 's4', 's5'])('leaves the words for everything else: %s', (gone) => {
+    const parts = made.document.tracks.flatMap(({ clips }) => clips).filter(({ id }) => made.items[id] === gone);
+    const edited = removeClip(made.document, parts.find(({ kind }) => kind !== 'audio')!.id);
+    const described = describeEdited(edited);
+    const hangingOn = [plan.titles!, plan.overlays!, plan.sounds!].flat().filter(({ start }) => start?.shot === gone).map(({ id }) => id);
+    expect(described.removed.toSorted()).toEqual([gone, ...hangingOn].toSorted());
+    // The sound of s2 begins while s1 is on screen.
+    expect(described.changed).toEqual(gone === 's1' ? ['s2'] : []);
+    expect(described.plan.music).toEqual(plan.music);
+    expect(documentDuration(rebuilt(described).document)).toBe(documentDuration(edited));
+  });
+});
+
 describe('what somebody changes by hand', () => {
   it('is written down, and nothing else is', () => {
     let document = updateClip(made.document, idOf('song'), { volume: 0.2 });
@@ -159,14 +173,14 @@ describe('what somebody changes by hand', () => {
 
   it('keeps what shines through where a picture moves in between the shots', () => {
     const seeThrough = updateClip(made.document, idOf('inset'), { layout: { opacity: 0.4 } });
-    const described = describeEdited(moveClip(seeThrough, idOf('inset'), { trackId: made.document.tracks.findLast(({ kind }) => kind === 'video')!.id, start: 0 }));
+    const described = describeEdited(moveClip(seeThrough, idOf('inset'), { trackId: made.document.tracks.findLast(({ kind }) => kind === 'video')!.id, start: 0 }, media));
     expect(described.plan.shots.map(({ id }) => id)[0]).toBe('inset');
     expect((clipOf(rebuilt(described), 'inset') as VideoClip).layout.opacity).toBe(0.4);
   });
 
   it('follows clips to other places', () => {
     const { start } = clipOf(made, 's2');
-    const described = describeEdited(moveClip(made.document, idOf('s5'), { trackId: made.document.tracks.find(({ clips }) => clips.some(({ id }) => id === idOf('s2')))!.id, start }));
+    const described = describeEdited(moveClip(made.document, idOf('s5'), { trackId: made.document.tracks.find(({ clips }) => clips.some(({ id }) => id === idOf('s2')))!.id, start }, media));
     expect(described.isReordered).toBe(true);
     expect(described.plan.shots.map(({ id }) => id)).toEqual(['s1', 's5', 's2', 's3', 's4']);
   });

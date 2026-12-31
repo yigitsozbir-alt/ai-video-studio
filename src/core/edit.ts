@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ASPECT_RATIO_IDS, documentDuration, isMediaClip, isPlayingClip, type AspectRatio, type ProjectDocument } from './document.ts';
 import type { ExportJob } from './export.ts';
 import { sourceRange } from './source-time.ts';
-import { mainTrack } from './timeline.ts';
+import { mainTrack } from './tracks.ts';
 
 /** A film that the AI makes from the footage of a project, from the wish to the finished video. */
 

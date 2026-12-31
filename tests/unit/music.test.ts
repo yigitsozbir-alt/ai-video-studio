@@ -308,7 +308,7 @@ describe('a composition', () => {
 
     // A later edit finds everything in the folder, whatever the piece is called there.
     const { assetId: id, media } = music;
-    const record = { ...{ id, media, label: 'M2', name: 'Müzik: Test', kind: 'audio' as const }, directory: music.directory, picture: null, recordedAt: null };
+    const record = { ...{ id, media, label: 'M2', name: 'Müzik: Test', kind: 'audio' as const }, directory: music.directory, picture: null, recordedAt: null, turn: 0 as const };
     expect(await loadComposition(record)).toEqual({ ...music, label: 'M2' });
   });
 });

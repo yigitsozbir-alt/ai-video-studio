@@ -5,7 +5,6 @@ import {
   ASPECT_RATIO_IDS,
   assetOf,
   clipEnd,
-  createTrack,
   DEFAULT_CAPTION_STYLE,
   DEFAULT_LAYOUT,
   DEFAULT_TEXT_STYLE,
@@ -42,10 +41,24 @@ import {
   type Transition,
   type VideoClip,
 } from './document.ts';
+import { settle } from './follow.ts';
 import { createId } from './ids.ts';
-import { shiftEffects, shiftMotion, stretchEffects, stretchMotion, withEffect } from './motion.ts';
+import { stretchEffects, stretchMotion, withEffect } from './motion.ts';
 import { handlesOf, longestDuration } from './source-time.ts';
 import { clamp, sourceFrameCount } from './time.ts';
+import {
+  addTrackWith,
+  clampFades,
+  insertByStart,
+  isMagnetic,
+  locateClip,
+  mainTrack,
+  nearestFreeStart,
+  packClips,
+  placeInLane,
+  replaceTrack,
+  shiftStart,
+} from './tracks.ts';
 
 /**
  * Every edit is a pure function from document to document. Unchanged parts keep
@@ -56,132 +69,8 @@ import { clamp, sourceFrameCount } from './time.ts';
 const IMAGE_SECONDS = 5;
 const TITLE_SECONDS = 3;
 
-export interface ClipLocation {
-  track: Track;
-  trackIndex: number;
-  clip: Clip;
-  clipIndex: number;
-}
-
-export function locateClip(document: ProjectDocument, clipId: string): ClipLocation | null {
-  for (const [trackIndex, track] of document.tracks.entries()) {
-    const clipIndex = track.clips.findIndex((clip) => clip.id === clipId);
-    const clip = track.clips[clipIndex];
-    if (clip) return { track, trackIndex, clip, clipIndex };
-  }
-  return null;
-}
-
-export function mainTrack(document: ProjectDocument): Track {
-  const main = document.tracks.findLast((track) => track.kind === 'video');
-  if (!main) throw new Error('document has no video track');
-  return main;
-}
-
-/** True for the track whose clips are kept back to back. */
-export function isMagnetic(document: ProjectDocument, track: Track): boolean {
-  return document.settings.magnet && track.id === mainTrack(document).id;
-}
-
 function hasPictures(document: ProjectDocument): boolean {
   return document.tracks.some((track) => track.clips.some((clip) => clip.kind === 'video' || clip.kind === 'image'));
-}
-
-/* ------------------------------------------------------------------ */
-/* Placement helpers                                                   */
-/* ------------------------------------------------------------------ */
-
-/** Lays clips back to back in array order. */
-export function packClips(clips: Clip[]): Clip[] {
-  let cursor = 0;
-  let changed = false;
-  const packed = clips.map((clip) => {
-    const start = cursor;
-    cursor += clip.duration;
-    if (clip.start === start) return clip;
-    changed = true;
-    return { ...clip, start };
-  });
-  return changed ? packed : clips;
-}
-
-/** The start closest to `desired` where `duration` frames fit between the clips. */
-export function nearestFreeStart(clips: Clip[], desired: number, duration: number): number {
-  let best = Number.POSITIVE_INFINITY;
-  let gapStart = 0;
-  const consider = (gapEnd: number) => {
-    if (gapEnd - gapStart < duration) return;
-    const candidate = clamp(desired, gapStart, gapEnd - duration);
-    if (Math.abs(candidate - desired) < Math.abs(best - desired)) best = candidate;
-  };
-  for (const clip of clips) {
-    consider(clip.start);
-    gapStart = clipEnd(clip);
-  }
-  consider(Number.POSITIVE_INFINITY);
-  return best;
-}
-
-function isFree(clips: Clip[], start: number, duration: number): boolean {
-  return clips.every((clip) => clipEnd(clip) <= start || clip.start >= start + duration);
-}
-
-function insertByStart(clips: Clip[], clip: Clip): Clip[] {
-  const index = clips.findIndex((other) => other.start >= clip.start);
-  return index === -1 ? [...clips, clip] : clips.toSpliced(index, 0, clip);
-}
-
-function clampFades<T extends Clip>(clip: T): T {
-  const fadeIn = Math.min(clip.fadeIn, clip.duration);
-  const fadeOut = Math.min(clip.fadeOut, clip.duration - fadeIn);
-  return fadeIn === clip.fadeIn && fadeOut === clip.fadeOut ? clip : { ...clip, fadeIn, fadeOut };
-}
-
-/**
- * What is timed from the start of a clip stays on the same frames of the picture
- * when that start moves by `offset`.
- */
-function shiftStart<T extends Clip>(clip: T, offset: number): T {
-  const next = { ...clip };
-  if (isPlayingClip(next)) next.sourceStart = Math.max(0, next.sourceStart + offset * next.speed);
-  if (isVisualClip(next)) next.motion = shiftMotion(next.motion, offset);
-  if (next.kind === 'video' || next.kind === 'image') next.effects = shiftEffects(next.effects, offset);
-  return next;
-}
-
-/**
- * Restores the rules that hold between edits: the magnetic track has no gaps,
- * and tracks other than the main one disappear when they become empty.
- */
-export function settle(document: ProjectDocument): ProjectDocument {
-  const main = mainTrack(document);
-  let changed = false;
-  const tracks: Track[] = [];
-  for (const track of document.tracks) {
-    if (track.id === main.id) {
-      const clips = document.settings.magnet ? packClips(track.clips) : track.clips;
-      if (clips !== track.clips) changed = true;
-      tracks.push(clips === track.clips ? track : { ...track, clips });
-    } else if (track.clips.length > 0) {
-      tracks.push(track);
-    } else {
-      changed = true;
-    }
-  }
-  return changed ? { ...document, tracks } : document;
-}
-
-function replaceTrack(document: ProjectDocument, trackId: string, change: (track: Track) => Track): ProjectDocument {
-  return { ...document, tracks: document.tracks.map((track) => (track.id === trackId ? change(track) : track)) };
-}
-
-/** New overlay tracks go on top, new audio tracks at the bottom. */
-function addTrackWith(document: ProjectDocument, clip: Clip): ProjectDocument {
-  const track = { ...createTrack(laneOf(clip)), clips: [clip] };
-  return {
-    ...document,
-    tracks: track.kind === 'video' ? [track, ...document.tracks] : [...document.tracks, track],
-  };
 }
 
 /**
@@ -193,23 +82,17 @@ export interface Target {
   start: number;
 }
 
-export function placeClip(document: ProjectDocument, clip: Clip, target: Target): ProjectDocument {
+function placeClip(document: ProjectDocument, clip: Clip, target: Target): ProjectDocument {
   const start = Math.max(0, Math.round(target.start));
   const track = document.tracks.find((candidate) => candidate.id === target.trackId);
-  if (!track || track.kind !== laneOf(clip)) {
-    return settle(addTrackWith(document, { ...clip, start }));
-  }
+  if (!track || track.kind !== laneOf(clip)) return addTrackWith(document, { ...clip, start });
   if (isMagnetic(document, track)) {
     const clips = packClips(track.clips);
     const index = clips.filter((other) => other.start + other.duration / 2 < start).length;
-    return settle(
-      replaceTrack(document, track.id, () => ({ ...track, clips: clips.toSpliced(index, 0, { ...clip, start }) })),
-    );
+    return replaceTrack(document, track.id, () => ({ ...track, clips: clips.toSpliced(index, 0, { ...clip, start }) }));
   }
   const free = nearestFreeStart(track.clips, start, clip.duration);
-  return settle(
-    replaceTrack(document, track.id, () => ({ ...track, clips: insertByStart(track.clips, { ...clip, start: free }) })),
-  );
+  return replaceTrack(document, track.id, () => ({ ...track, clips: insertByStart(track.clips, { ...clip, start: free }) }));
 }
 
 /* ------------------------------------------------------------------ */
@@ -340,24 +223,8 @@ export function addAsset(
   }
   const main = mainTrack(prepared);
   const end = main.clips.reduce((latest, other) => Math.max(latest, clipEnd(other)), 0);
-  return {
-    document: settle(
-      replaceTrack(prepared, main.id, (track) => ({ ...track, clips: [...track.clips, { ...clip, start: end }] })),
-    ),
-    clipId: clip.id,
-  };
-}
-
-/** Puts a clip at exactly its start, on the first secondary track with room. */
-function placeInLane(document: ProjectDocument, clip: Clip): ProjectDocument {
-  const main = mainTrack(document);
-  const lane = document.tracks.filter((track) => track.kind === laneOf(clip) && track.id !== main.id);
-  // Overlays fill the track nearest to the main one first.
-  const candidates = laneOf(clip) === 'video' ? lane.toReversed() : lane;
-  const track = candidates.find((candidate) => isFree(candidate.clips, clip.start, clip.duration));
-  return track
-    ? replaceTrack(document, track.id, () => ({ ...track, clips: insertByStart(track.clips, clip) }))
-    : addTrackWith(document, clip);
+  const longer = replaceTrack(prepared, main.id, (track) => ({ ...track, clips: [...track.clips, { ...clip, start: end }] }));
+  return { document: settle(longer, { before: prepared, media }), clipId: clip.id };
 }
 
 /** Adds an asset at a place the user pointed at. */
@@ -371,14 +238,14 @@ export function addAssetAt(
   if (!info) return null;
   const prepared = info.kind === 'audio' ? document : adoptFormat(document, info, media);
   const clip = createClip(assetId, info, prepared.settings.fps);
-  return { document: placeClip(prepared, clip, target), clipId: clip.id };
+  return { document: settle(placeClip(prepared, clip, target), { before: prepared, media }), clipId: clip.id };
 }
 
 /* ------------------------------------------------------------------ */
 /* Editing clips                                                       */
 /* ------------------------------------------------------------------ */
 
-export function moveClip(document: ProjectDocument, clipId: string, target: Target): ProjectDocument {
+export function moveClip(document: ProjectDocument, clipId: string, target: Target, media: MediaMap): ProjectDocument {
   const located = locateClip(document, clipId);
   if (!located) return document;
   const { track, clip } = located;
@@ -391,7 +258,7 @@ export function moveClip(document: ProjectDocument, clipId: string, target: Targ
     ...track,
     clips: track.clips.filter((other) => other.id !== clipId),
   }));
-  const moved = placeClip(without, clip, target);
+  const moved = settle(placeClip(without, clip, target), { before: document, media, movedId: clipId });
   const landed = locateClip(moved, clipId);
   const isUnchanged =
     landed !== null &&
@@ -485,21 +352,22 @@ export function removeClip(document: ProjectDocument, clipId: string, { ripple =
   const clips = track.clips
     .toSpliced(clipIndex, 1)
     .map((other, index) => (ripple && index >= clipIndex ? { ...other, start: other.start - clip.duration } : other));
-  return settle(replaceTrack(document, track.id, () => ({ ...track, clips })));
+  return settle(replaceTrack(document, track.id, () => ({ ...track, clips })), { before: document });
 }
 
 /** Removes every clip that uses an asset, for when the asset itself is deleted. */
 export function removeAssetClips(document: ProjectDocument, assetId: string): ProjectDocument {
   if (!usesAsset(document, assetId)) return document;
   const { captions } = document;
-  return settle({
+  const without = {
     ...document,
     captions: captions && { ...captions, lines: captions.lines.filter((line) => line.assetId !== assetId) },
     tracks: document.tracks.map((track) => ({
       ...track,
       clips: track.clips.filter((clip) => assetOf(clip) !== assetId),
     })),
-  });
+  };
+  return settle(without, { before: document });
 }
 
 export function usesAsset(document: ProjectDocument, assetId: string): boolean {
@@ -510,16 +378,15 @@ export function usesAsset(document: ProjectDocument, assetId: string): boolean {
 }
 
 /** Places a copy right after the original, or in the nearest free space. */
-export function duplicateClip(document: ProjectDocument, clipId: string): AddResult | null {
+export function duplicateClip(document: ProjectDocument, clipId: string, media: MediaMap): AddResult | null {
   const located = locateClip(document, clipId);
   if (!located) return null;
   const { track, clip, clipIndex } = located;
   const copy = withoutTransition({ ...clip, id: createId() });
-  if (isMagnetic(document, track)) {
-    const clips = track.clips.toSpliced(clipIndex + 1, 0, copy);
-    return { document: settle(replaceTrack(document, track.id, () => ({ ...track, clips }))), clipId: copy.id };
-  }
-  return { document: placeClip(document, copy, { trackId: track.id, start: clipEnd(clip) }), clipId: copy.id };
+  const copied = isMagnetic(document, track)
+    ? replaceTrack(document, track.id, () => ({ ...track, clips: track.clips.toSpliced(clipIndex + 1, 0, copy) }))
+    : placeClip(document, copy, { trackId: track.id, start: clipEnd(clip) });
+  return { document: settle(copied, { before: document, media }), clipId: copy.id };
 }
 
 /** Changes to one clip. What does not fit its kind is ignored. */
@@ -622,9 +489,8 @@ export function setClipSpeed(
     next.motion = stretchMotion(next.motion, ratio);
     next.effects = stretchEffects(next.effects, ratio);
   }
-  return settle(
-    replaceTrack(document, track.id, () => ({ ...track, clips: track.clips.with(clipIndex, clampFades(next)) })),
-  );
+  const changed = replaceTrack(document, track.id, () => ({ ...track, clips: track.clips.with(clipIndex, clampFades(next)) }));
+  return settle(changed, { before: document, media });
 }
 
 /** Moves the sound of a video clip to an audio track, in sync with the picture. */
@@ -705,7 +571,7 @@ export function updateSettings(
   const settings = { ...document.settings, ...patch };
   // Choosing a format by hand must not be undone by the next clip.
   if (patch.aspect) settings.autoFormat = false;
-  return settle({ ...document, settings });
+  return settle({ ...document, settings }, { before: document });
 }
 
 export function setFrameRate(document: ProjectDocument, fps: FrameRate, media: MediaMap): ProjectDocument {

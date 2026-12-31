@@ -22,9 +22,10 @@ import {
 import { isSameJson } from '../core/equal.ts';
 import { letterboxBars } from '../core/framing.ts';
 import { effectLevel } from '../core/motion.ts';
+import { soundEffectId } from '../core/sound-effects.ts';
 import { speedOf } from '../core/source-time.ts';
 import { soundOf } from '../core/timeline.ts';
-import { SOUND_EFFECTS, soundEffectId, soundEffectSource } from '../music/sound-effects.ts';
+import { SOUND_EFFECTS, soundEffectSource } from '../music/sound-effects.ts';
 import { audibleLines, captionIdsOf, captionStyleOf, withWordings } from './caption-lines.ts';
 import { compilePlan, placeShots, PlanProblems, type Compiled, type PlacedShot } from './compile.ts';
 import { isMusic, levelGain } from './levels.ts';
@@ -186,8 +187,8 @@ class Describer {
     const before = (this.#version?.plan.shots ?? []).map(({ id }) => id).filter((id) => ids.includes(id));
     const isChanged = (id: string) => {
       const made = this.#made.get(id);
-      // Nobody put the gaps there on purpose.
-      return made ? !isUntouched(made) : !this.#gaps.has(id);
+      // Nobody put the gaps there on purpose, and whatever only followed a shot is still what the director wanted.
+      return made ? !isUntouched(made) && this.#levelOf(id) !== 'kept' : !this.#gaps.has(id);
     };
     return {
       plan,
@@ -227,7 +228,7 @@ class Describer {
       const [first] = made.now;
       if (!first) continue;
       this.#names.set(first.clip.id, id);
-      if (isUntouched(made)) this.#levels.set(id, 'kept');
+      if (isUntouched(made) || mayHaveFollowed(made)) this.#levels.set(id, 'kept');
       else if (picturesOf(made).length > 1) this.#levels.set(id, 'apart');
       else if (first.place === made.before[0]!.place && isSameTime(first.clip, made.before[0]!.clip)) this.#levels.set(id, 'retouched');
     }
@@ -793,6 +794,25 @@ function isUntouched({ before, now }: Made): boolean {
     const other = others.get(clip.id);
     return other?.place === place && isSameJson(other.clip, { ...clip, start: clip.start + offset });
   });
+}
+
+/** True when only times differ, which can come from a change of the shot that it hangs on. Then the same words are still right. */
+function mayHaveFollowed({ list, before, now }: Made): boolean {
+  const others = new Map(now.map((placed) => [placed.clip.id, placed]));
+  return (
+    before.length === now.length &&
+    before.every(({ clip, place }) => {
+      const other = others.get(clip.id);
+      if (other?.place !== place) return false;
+      const { start, duration, fadeIn, fadeOut } = clip;
+      const times = {
+        ...{ duration, fadeIn, fadeOut },
+        ...(isPlayingClip(clip) && { sourceStart: clip.sourceStart }),
+      };
+      const isShot = list === 'shots' && isVisualClip(clip);
+      return isSameJson({ ...other.clip, start, ...(!isShot && times) }, clip);
+    })
+  );
 }
 
 /** Cutting a clip in two gives the second half a new id. It still shows the same shot. */

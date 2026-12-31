@@ -19,20 +19,19 @@ import {
 } from 'lucide-react';
 import type { MediaMap } from '@/core/asset';
 import { clipEnd, type Clip, type ProjectDocument } from '@/core/document';
+import { settle } from '@/core/follow';
 import {
   canSplit,
   detachAudio,
   duplicateClip,
-  locateClip,
-  mainTrack,
   removeClip,
-  settle,
   splitClip,
   trimClip,
   updateSettings,
   type AddResult,
   type Edge,
 } from '@/core/timeline';
+import { locateClip, mainTrack } from '@/core/tracks';
 import { documentOf, type Editor } from './editor';
 
 /**
@@ -93,11 +92,35 @@ function trimToPlayhead(editor: Editor, edge: Edge): void {
   const context = contextOf(editor);
   const clip = clipToCut(context);
   if (!clip) return;
-  editor.edit((document) => settle(trimClip(document, clip.id, edge, context.frame, context.media)));
+  const { frame, media } = context;
+  editor.edit((before) => settle(trimClip(before, clip.id, edge, frame, media), { before, media }));
   editor.select(clip.id);
   // On the main track the rest moves up, so the picture under the playhead does too.
   const trimmed = locateClip(editor.document, clip.id)?.clip;
   if (trimmed) editor.playback.seek(edge === 'start' ? trimmed.start : clipEnd(trimmed));
+}
+
+/** Deletes the selected clip. What lay on it goes too, and that may be out of sight. */
+function removeSelected(editor: Editor, options?: { ripple: boolean }): void {
+  const { selectedId } = editor.store.getState();
+  if (!selectedId) return;
+  editor.commitPreview();
+  const before = editor.document;
+  editor.edit((document) => removeClip(document, selectedId, options));
+  const gone = before.tracks.flatMap(({ clips }) => clips).filter(({ id }) => id !== selectedId && !locateClip(editor.document, id));
+  if (gone.length > 0) editor.notify(`Klibin üzerindeki ${countKinds(gone)} silindi.`);
+}
+
+/** “2 yazı ve 1 ses de” */
+function countKinds(clips: readonly Clip[]): string {
+  const count = (isKind: (clip: Clip) => boolean, noun: string) => ({ text: `${clips.filter(isKind).length} ${noun}`, isThere: clips.some(isKind) });
+  const kinds = [
+    count(({ kind }) => kind === 'text', 'yazı da'),
+    count(({ kind }) => kind === 'video' || kind === 'image', 'görüntü de'),
+    count(({ kind }) => kind === 'audio', 'ses de'),
+  ].filter(({ isThere }) => isThere);
+  // Only the last one takes the particle.
+  return kinds.map(({ text }, index) => (index === kinds.length - 1 ? text : text.replace(/ d[ae]$/, ''))).join(' ve ');
 }
 
 function applyResult(editor: Editor, result: AddResult | null): void {
@@ -167,20 +190,14 @@ export const commands = {
     icon: Trash2,
     keys: 'Delete',
     isEnabled: (context) => selectedClip(context) !== null,
-    run: (editor) => {
-      const { selectedId } = editor.store.getState();
-      if (selectedId) editor.edit((document) => removeClip(document, selectedId));
-    },
+    run: (editor) => removeSelected(editor),
   },
   removeAndClose: {
     label: 'Klibi sil ve boşluğu kapat',
     icon: Trash2,
     keys: 'Shift+Delete',
     isEnabled: (context) => selectedClip(context) !== null,
-    run: (editor) => {
-      const { selectedId } = editor.store.getState();
-      if (selectedId) editor.edit((document) => removeClip(document, selectedId, { ripple: true }));
-    },
+    run: (editor) => removeSelected(editor, { ripple: true }),
   },
   duplicate: {
     label: 'Klibi çoğalt',
@@ -190,7 +207,7 @@ export const commands = {
     isEnabled: (context) => selectedClip(context) !== null,
     run: (editor) => {
       const { selectedId } = editor.store.getState();
-      if (selectedId) applyResult(editor, duplicateClip(editor.document, selectedId));
+      if (selectedId) applyResult(editor, duplicateClip(editor.document, selectedId, editor.media));
     },
   },
   addTitle: {

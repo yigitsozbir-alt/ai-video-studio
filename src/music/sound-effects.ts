@@ -1,5 +1,5 @@
 import { ANALYSIS_VERSION } from '../core/analysis.ts';
-import { stableId } from '../core/ids.ts';
+import { EFFECT_HITS, soundEffectId, type SoundEffectName } from '../core/sound-effects.ts';
 import { clamp } from '../core/time.ts';
 import type { Source } from '../director/source.ts';
 import { decayOf, Filter, gainOf, randomFrom, RATE, seedOf, silence, type Stereo } from './dsp.ts';
@@ -13,8 +13,6 @@ interface SoundEffect {
   /** For the person, in the list of media. */
   name: string;
   seconds: number;
-  /** Second at which the sound happens. What comes before leads up to it. */
-  hit: number;
   /** Size and share of the room around it. */
   room?: readonly [size: number, share: number];
   draw: (out: Stereo, random: () => number) => void;
@@ -101,7 +99,7 @@ const BELL: ReadonlyArray<readonly [ratio: number, level: number, ring: number]>
 const EFFECTS = {
   whoosh: {
     what: 'something large rushes past. For fast transitions and camera moves.',
-    ...{ name: 'Hızlı geçiş', seconds: 1, hit: 0.45, room: [0.2, 0.12] },
+    ...{ name: 'Hızlı geçiş', seconds: 1, room: [0.2, 0.12] },
     draw: (out, random) => {
       air(out, random, { seconds: 1, pitch: arch(260, 2200, 420, 0.45), loud: swell(0.45, 2.4, 2.2), pan: (t) => t * 1.2 - 0.6, focus: 0.9 });
       air(out, random, { seconds: 1, pitch: arch(90, 420, 120, 0.45), loud: swell(0.45, 2, 2.6), level: 0.9 });
@@ -109,13 +107,13 @@ const EFFECTS = {
   },
   swish: {
     what: 'a short, light cut through the air. For quick cuts and titles that fly in.',
-    ...{ name: 'Kısa hışırtı', seconds: 0.36, hit: 0.16 },
+    ...{ name: 'Kısa hışırtı', seconds: 0.36 },
     draw: (out, random) =>
       air(out, random, { seconds: 0.36, pitch: arch(1200, 5200, 2300, 0.45), loud: swell(0.45, 1.8, 2), pan: (t) => t - 0.5, focus: 1.3 }),
   },
   impact: {
     what: 'a dry, heavy hit. For a hard cut or a word that lands.',
-    ...{ name: 'Vuruş', seconds: 1.6, hit: 0, room: [0.35, 0.3] },
+    ...{ name: 'Vuruş', seconds: 1.6, room: [0.35, 0.3] },
     draw: (out, random) => {
       tone(out, { seconds: 0.9, pitch: (t) => 44 + 80 * Math.exp(-t * 30), loud: dying(5), level: 0.7 });
       air(out, random, { seconds: 1.1, pitch: slide(420, 70), loud: dying(6), level: 2.6, focus: 0.6 });
@@ -125,7 +123,7 @@ const EFFECTS = {
   },
   boom: {
     what: 'a deep blow with a long tail, as in a film trailer.',
-    ...{ name: 'Derin patlama', seconds: 4.5, hit: 0, room: [0.95, 0.55] },
+    ...{ name: 'Derin patlama', seconds: 4.5, room: [0.95, 0.55] },
     draw: (out, random) => {
       tone(out, { seconds: 2.4, pitch: (t) => 36 + 50 * Math.exp(-t * 20), loud: dying(5), level: 0.7 });
       air(out, random, { seconds: 4.2, pitch: slide(260, 60), loud: dying(5.5), level: 3, focus: 0.6 });
@@ -135,7 +133,7 @@ const EFFECTS = {
   },
   riser: {
     what: 'tension that grows for 2.5 seconds and stops. Ends at the moment it is tied to.',
-    ...{ name: 'Yükselen gerilim', seconds: 2.6, hit: 2.5 },
+    ...{ name: 'Yükselen gerilim', seconds: 2.6 },
     draw: (out, random) => {
       const grows: Course = (t) => (t < 0.96 ? (t / 0.96) ** 2.2 : (1 - t) / 0.04);
       air(out, random, { seconds: 2.6, pitch: slide(350, 7500), loud: grows, focus: 1.4 });
@@ -147,7 +145,7 @@ const EFFECTS = {
   },
   drop: {
     what: 'a tone that falls away. For a joke that fails or energy that leaves.',
-    ...{ name: 'Düşüş', seconds: 1.6, hit: 0, room: [0.5, 0.2] },
+    ...{ name: 'Düşüş', seconds: 1.6, room: [0.5, 0.2] },
     draw: (out, random) => {
       tone(out, { seconds: 1.4, pitch: slide(720, 55), loud: (t) => (1 - t) ** 1.3, edge: 0.15 });
       air(out, random, { seconds: 1.2, pitch: slide(4200, 240), loud: dying(4), level: 0.35 });
@@ -155,12 +153,12 @@ const EFFECTS = {
   },
   pop: {
     what: 'a small bubble bursts. For titles, stickers and counters that appear.',
-    ...{ name: 'Pıt', seconds: 0.14, hit: 0 },
+    ...{ name: 'Pıt', seconds: 0.14 },
     draw: (out) => tone(out, { seconds: 0.12, pitch: (t) => 380 + 900 * Math.min(1, t * 2.6), loud: (t) => (1 - t) ** 2.5 }),
   },
   click: {
     what: 'a mouse button.',
-    ...{ name: 'Tık', seconds: 0.16, hit: 0 },
+    ...{ name: 'Tık', seconds: 0.16 },
     draw: (out, random) => {
       knock(out, random, 0, 2600, 0.0022, 1);
       knock(out, random, 0.078, 3400, 0.0016, 0.55);
@@ -168,7 +166,7 @@ const EFFECTS = {
   },
   clock: {
     what: 'a clock that ticks twice a second for four seconds.',
-    ...{ name: 'Saat', seconds: 4, hit: 0 },
+    ...{ name: 'Saat', seconds: 4 },
     draw: (out, random) => {
       for (let tick = 0; tick < 8; tick += 1) {
         const [pitch, level] = tick % 2 === 0 ? [1, 1] : [0.8, 0.75];
@@ -181,14 +179,14 @@ const EFFECTS = {
   },
   ding: {
     what: 'a small bell, once. For something that is right or done.',
-    ...{ name: 'Çan', seconds: 2, hit: 0, room: [0.4, 0.15] },
+    ...{ name: 'Çan', seconds: 2, room: [0.4, 0.15] },
     draw: (out) => {
       for (const [ratio, level, ring] of BELL) tone(out, { seconds: 1.9, pitch: () => 1318.5 * ratio, loud: dying(ring * 1.3), level });
     },
   },
   shimmer: {
     what: 'tiny bells that rise and glitter. For a magical or a tender moment.',
-    ...{ name: 'Parıltı', seconds: 2.6, hit: 0.2, room: [0.7, 0.5] },
+    ...{ name: 'Parıltı', seconds: 2.6, room: [0.7, 0.5] },
     draw: (out, random) => {
       const scale = [0, 2, 4, 7, 9];
       for (let bell = 0; bell < 16; bell += 1) {
@@ -201,7 +199,7 @@ const EFFECTS = {
   },
   shutter: {
     what: 'a camera takes a picture. For freezes and photos.',
-    ...{ name: 'Deklanşör', seconds: 0.3, hit: 0.01 },
+    ...{ name: 'Deklanşör', seconds: 0.3 },
     draw: (out, random) => {
       for (const [at, pitch, ring, level] of [[0.004, 4200, 0.006, 1], [0.008, 1100, 0.007, 0.9], [0.1, 3300, 0.008, 0.9], [0.106, 800, 0.008, 0.7]] as const) {
         knock(out, random, at, pitch, ring, level);
@@ -212,7 +210,7 @@ const EFFECTS = {
   },
   glitch: {
     what: 'a digital disturbance. Goes with the glitch effect.',
-    ...{ name: 'Dijital bozulma', seconds: 0.55, hit: 0 },
+    ...{ name: 'Dijital bozulma', seconds: 0.55 },
     draw: (out, random) => {
       for (let at = 0; at < 0.5; ) {
         const seconds = 0.015 + 0.05 * random();
@@ -226,7 +224,7 @@ const EFFECTS = {
   },
   heartbeat: {
     what: 'a heart that beats twice, slowly. For suspense.',
-    ...{ name: 'Kalp atışı', seconds: 2, hit: 0 },
+    ...{ name: 'Kalp atışı', seconds: 2 },
     draw: (out, random) => {
       for (const [at, level] of [[0, 1], [0.26, 0.7], [0.98, 1], [1.24, 0.7]] as const) {
         tone(out, { from: at, seconds: 0.2, pitch: (t) => 45 + 35 * Math.exp(-t * 8), loud: swell(0.12, 1, 3), level });
@@ -236,7 +234,7 @@ const EFFECTS = {
   },
   whistle: {
     what: "a referee's whistle.",
-    ...{ name: 'Düdük', seconds: 0.95, hit: 0.02, room: [0.45, 0.18] },
+    ...{ name: 'Düdük', seconds: 0.95, room: [0.45, 0.18] },
     draw: (out, random) => {
       const blow: Course = (t) => Math.min(1, t * 30) * Math.min(1, (1 - t) * 14);
       // The pea in the whistle covers the hole about forty times a second.
@@ -246,9 +244,8 @@ const EFFECTS = {
       air(out, random, { seconds: 0.8, pitch: () => 3000, loud: blow, level: 0.35, focus: 2 });
     },
   },
-} satisfies Record<string, SoundEffect>;
+} satisfies Record<SoundEffectName, SoundEffect>;
 
-export type SoundEffectName = keyof typeof EFFECTS;
 export const SOUND_EFFECTS = Object.keys(EFFECTS) as SoundEffectName[];
 export const isSoundEffect = (name: string): name is SoundEffectName => Object.hasOwn(EFFECTS, name);
 
@@ -303,12 +300,9 @@ function interleaved([left, right]: Stereo): Float32Array {
   });
 }
 
-/** Every film that uses an effect refers to it by the same id. */
-export const soundEffectId = (name: SoundEffectName): string => stableId(`sound-effect/${name}`);
-
 /** An effect as footage, so that it can be placed like any other sound. */
 export function soundEffectSource(name: SoundEffectName): Source {
-  const { seconds, hit, name: title } = EFFECTS[name];
+  const { seconds, name: title } = EFFECTS[name];
   const samples = drawSoundEffect(name);
   const level: number[] = [];
   const window = RATE * STEP * 2;
@@ -317,7 +311,7 @@ export function soundEffectSource(name: SoundEffectName): Source {
     level.push(Math.round(clamp(10 * Math.log10(part.reduce((sum, sample) => sum + sample ** 2, 0) / part.length + 1e-12), -90, 0)));
   }
   return {
-    ...{ label: name, assetId: soundEffectId(name), name: `Efekt: ${title}`, kind: 'audio', hit },
+    ...{ label: name, assetId: soundEffectId(name), name: `Efekt: ${title}`, kind: 'audio', hit: EFFECT_HITS[name] },
     media: { kind: 'audio', duration: seconds, hasAudio: true, width: 0, height: 0, fps: 0 },
     analysis: { version: ANALYSIS_VERSION, picture: null, sound: { step: STEP, level, floor: -90, peaks: [] }, music: null },
     listening: null,

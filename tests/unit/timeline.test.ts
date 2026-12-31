@@ -8,6 +8,7 @@ import {
   type ProjectDocument,
   type VideoClip,
 } from '../../src/core/document.ts';
+import { settle } from '../../src/core/follow.ts';
 import {
   addAsset,
   addAssetAt,
@@ -15,20 +16,17 @@ import {
   detachAudio,
   duplicateClip,
   findSnap,
-  locateClip,
-  mainTrack,
   moveClip,
-  nearestFreeStart,
   removeAssetClips,
   removeClip,
   setFrameRate,
-  settle,
   snapTargets,
   splitClip,
   trimClip,
   updateClip,
   updateSettings,
 } from '../../src/core/timeline.ts';
+import { locateClip, mainTrack, nearestFreeStart } from '../../src/core/tracks.ts';
 import { clip, documentWith, frameMap, media, MUSIC, PHOTO, SHORT_VIDEO, VIDEO } from './helpers.ts';
 
 const mainClips = (document: ProjectDocument) => mainTrack(document).clips;
@@ -188,48 +186,48 @@ describe('moving', () => {
 
   it('reorders on the magnetic track once a neighbour is half covered', () => {
     const track = 'track000x';
-    expect(order(moveClip(three(true), 'clipa00000', { trackId: track, start: 40 }))).toBe('abc');
-    expect(order(moveClip(three(true), 'clipa00000', { trackId: track, start: 60 }))).toBe('bac');
-    expect(order(moveClip(three(true), 'clipa00000', { trackId: track, start: 900 }))).toBe('bca');
-    expect(order(moveClip(three(true), 'clipc00000', { trackId: track, start: 0 }))).toBe('cab');
+    expect(order(moveClip(three(true), 'clipa00000', { trackId: track, start: 40 }, media))).toBe('abc');
+    expect(order(moveClip(three(true), 'clipa00000', { trackId: track, start: 60 }, media))).toBe('bac');
+    expect(order(moveClip(three(true), 'clipa00000', { trackId: track, start: 900 }, media))).toBe('bca');
+    expect(order(moveClip(three(true), 'clipc00000', { trackId: track, start: 0 }, media))).toBe('cab');
   });
 
   it('returns the same document when nothing changes', () => {
     const document = three(true);
-    expect(moveClip(document, 'clipb00000', { trackId: 'track000x', start: 110 })).toBe(document);
+    expect(moveClip(document, 'clipb00000', { trackId: 'track000x', start: 110 }, media)).toBe(document);
   });
 
   it('uses the nearest free position when the magnet is off', () => {
     const document = removeClip(three(false), 'clipb00000');
     expect(spans(mainClips(document))).toEqual([[0, 100], [200, 300]]);
-    const moved = moveClip(document, 'clipc00000', { trackId: 'track000x', start: 40 });
+    const moved = moveClip(document, 'clipc00000', { trackId: 'track000x', start: 40 }, media);
     expect(spans(mainClips(moved))).toEqual([[0, 100], [100, 200]]);
   });
 
   it('moves a clip to a new track and closes the gap behind it', () => {
-    const document = moveClip(three(true), 'clipb00000', { trackId: null, start: 130 });
+    const document = moveClip(three(true), 'clipb00000', { trackId: null, start: 130 }, media);
     expect(document.tracks).toHaveLength(2);
     expect(document.tracks[0]!.clips).toMatchObject([{ id: 'clipb00000', start: 130 }]);
     expect(spans(mainClips(document))).toEqual([[0, 100], [100, 200]]);
   });
 
   it('drops the overlay track when its last clip leaves', () => {
-    const lifted = moveClip(three(true), 'clipb00000', { trackId: null, start: 130 });
-    const returned = moveClip(lifted, 'clipb00000', { trackId: mainTrack(lifted).id, start: 100 });
+    const lifted = moveClip(three(true), 'clipb00000', { trackId: null, start: 130 }, media);
+    const returned = moveClip(lifted, 'clipb00000', { trackId: mainTrack(lifted).id, start: 100 }, media);
     expect(returned.tracks).toHaveLength(1);
     expect(order(returned)).toBe('abc');
   });
 
   it('does not create a second track for a clip that already has its own', () => {
-    const lifted = moveClip(three(true), 'clipb00000', { trackId: null, start: 130 });
-    const again = moveClip(lifted, 'clipb00000', { trackId: null, start: 150 });
+    const lifted = moveClip(three(true), 'clipb00000', { trackId: null, start: 130 }, media);
+    const again = moveClip(lifted, 'clipb00000', { trackId: null, start: 150 }, media);
     expect(again.tracks[0]!.id).toBe(lifted.tracks[0]!.id);
     expect(again.tracks[0]!.clips[0]!.start).toBe(150);
   });
 
   it('never puts sound on a video track', () => {
     const document = addAsset(three(true), MUSIC, media, { at: 0 })!;
-    const moved = moveClip(document.document, document.clipId, { trackId: 'track000x', start: 20 });
+    const moved = moveClip(document.document, document.clipId, { trackId: 'track000x', start: 20 }, media);
     expect(moved.tracks.map((track) => track.kind)).toEqual(['video', 'audio']);
   });
 });
@@ -252,13 +250,13 @@ describe('removing and duplicating', () => {
   });
 
   it('places a duplicate after the original', () => {
-    const { document, clipId } = duplicateClip(twoClips(), 'clipfirst1')!;
+    const { document, clipId } = duplicateClip(twoClips(), 'clipfirst1', media)!;
     expect(mainClips(document).map((item) => item.id)).toEqual(['clipfirst1', clipId, 'clipsecond']);
     expect(spans(mainClips(document))).toEqual([[0, 100], [100, 200], [200, 260]]);
   });
 
   it('removes all clips of a deleted asset', () => {
-    const { document } = duplicateClip(twoClips(), 'clipfirst1')!;
+    const { document } = duplicateClip(twoClips(), 'clipfirst1', media)!;
     expect(mainClips(removeAssetClips(document, VIDEO)).map((item) => item.id)).toEqual(['clipsecond']);
   });
 });
