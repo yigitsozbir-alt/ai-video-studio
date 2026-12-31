@@ -1,7 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { BetaRawMessageDeltaEvent } from '@anthropic-ai/sdk/resources/beta/messages/messages';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { dollarsFor, PRICES, type Usage } from '../director/cost.ts';
-import type { Piece, Question } from './protocol.ts';
+import { isLost, type Piece, type Question } from './protocol.ts';
 import { settings } from './settings.ts';
 
 /** Who is asked when a safety check stops the model. */
@@ -13,17 +14,21 @@ const SECOND: Record<string, string | undefined> = {
   'claude-sonnet-5-5': 'claude-sonnet-5',
 };
 
+/** Repeats while Claude is busy. They last for more than a minute, which is how Netlify counts what an account may use. */
+const REPEATS = 14;
+/** Times that Claude may try to fetch the pictures. */
+const FETCHES = 4;
 /** Tokens that a model writes in a second, about. */
 const PACE = 80;
 const DEAREST = Object.keys(PRICES)[0]!;
 
 /** Lets Claude answer. `onCost` hears what that has cost, even when nobody waits for the end. */
 export async function* ask({ betas, request }: Question, signal: AbortSignal, onCost: (dollars: number) => void): AsyncGenerator<Piece> {
-  const client = new Anthropic({ maxRetries: 6 });
+  const client = new Anthropic({ maxRetries: REPEATS });
   const { model } = settings;
   const send = async function* (body: object) {
     const params = { ...request, model, ...body, stream: true as const };
-    yield* metered(await client.beta.messages.create(params, { signal }), onCost);
+    yield* metered(await untilSeen(() => client.beta.messages.create(params, { signal }), signal), onCost);
   };
   if (!settings.isThroughNetlify) {
     yield* send({ betas });
@@ -50,6 +55,18 @@ export async function* ask({ betas, request }: Question, signal: AbortSignal, on
   }
   yield refusal.piece;
   yield { type: 'message_stop' };
+}
+
+/** Pictures that are links can get lost like every other download. An answer without them costs nothing. */
+async function untilSeen<Answer>(send: () => Promise<Answer>, signal: AbortSignal): Promise<Answer> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await send();
+    } catch (error) {
+      if (attempt === FETCHES || !(error instanceof Anthropic.BadRequestError) || !isLost(error.message)) throw error;
+      await sleep(attempt * 1000, undefined, { signal });
+    }
+  }
 }
 
 const isRefusal = (piece: Piece): piece is BetaRawMessageDeltaEvent => piece.type === 'message_delta' && piece.delta.stop_reason === 'refusal';

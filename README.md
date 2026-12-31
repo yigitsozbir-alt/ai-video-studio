@@ -2,12 +2,13 @@
 
 Ham çekimlerinizi verip nasıl bir video istediğinizi yazarsınız, kurguyu yapay zekâ yapar. Claude çekimleri izler, en iyi anları seçer, kurguyu planlar, müziği besteler, çıkan videoyu izleyip düzeltir. Sonuç MP4 olarak iner. Timeline yalnızca incelemek ve elle düzeltmek isteyenler içindir, kullanmak gerekmez.
 
-Next.js, TypeScript, Remotion ve FFmpeg üzerine kurulu. Kendi bilgisayarınızda veya sunucunuzda çalışır, telefondan da kullanılır. Bilgisayarınız yoksa filmi [Claude sohbetinden](#telefondan-bilgisayarsız) yaptırabilirsiniz.
+Next.js, TypeScript, Remotion ve FFmpeg üzerine kurulu. Kendi bilgisayarınızda veya sunucunuzda çalışır, telefondan da kullanılır. Bilgisayarınız yoksa filmi [Claude sohbetinden](#telefondan-bilgisayarsız) yaptırabilir ya da [telefona kurulan uygulamayı](#telefona-kurulan-uygulama) kullanabilirsiniz.
 
 > **Durum:** Bütün akış çalışıyor: yükleme ve Google Drive, analiz, kurgu, müzik, altyazı, render, sözle düzeltme, timeline. Testler Claude’un ve Google’ın yerine geçen yerel sunucularla yapılır. Neyin gerçek hizmetlerle denenmediği [Testler](#testler) bölümünde yazılı.
 
 - [Neler yapar](#neler-yapar)
 - [Telefondan, bilgisayarsız](#telefondan-bilgisayarsız)
+- [Telefona kurulan uygulama](#telefona-kurulan-uygulama)
 - [Kurulum](#kurulum)
 - [Mimari](#mimari)
 - [Claude](#claude)
@@ -47,6 +48,32 @@ Kurulum ve API anahtarı gerekmez. Filmi bir sohbetteki Claude yapar: çekimleri
 - Claude’un bulut oturumlarını içeren bir planı gerekir. Kullanım o planın kotasından düşer, çok çekim çok kota harcar.
 
 Claude’a ne yapacağını [`.claude/skills/film`](.claude/skills/film/SKILL.md) anlatır. Uygulamanın Claude’a soracağı her şey `scripts/film.ts` ile bir soruya dönüşür, yanıtlar diskte durur: oturum yarıda kesilse de film kaldığı yerden sürer.
+
+## Telefona kurulan uygulama
+
+Aynı uygulamanın sunucusuz hâli: bir web sayfası. Ana ekrana eklenir, gerçek bir uygulama gibi açılır. Hazırlık, ölçüm, müzik ve MP4 telefonun içinde yapılır, videolar telefondan çıkmaz. Kurguyu yine Claude yapar, ona yalnızca seçilen küçük kareler ve isteğiniz gider. iPhone ve iPad’de iOS 26, Android’de ve bilgisayarda güncel bir Chrome gerekir.
+
+Sayfayı Netlify yayınlar, Claude’a da orada çalışan üç küçük işlev sorar (`netlify/functions`, `src/site`). Yanıtı telefon değil site bekler: telefon kilitlense ya da sayfa kapansa da soru ikinci kez sorulmaz ve ödenmez.
+
+1. Netlify’da bu depoyla bir proje açın. Ayarları [`netlify.toml`](netlify.toml) içinden okur.
+2. Projeye `APP_CODE` adında gizli bir ayar ekleyin. Siteye yalnızca bu kodu bilenler girer, çünkü her film para tutar.
+3. Siteyi yayınlayın. Netlify yeni projeleri yalnızca size açık başlatabilir, telefondan girmek için projeyi herkese açık yapın. Kodu bilmeyen yine giremez.
+4. Telefonda `https://<site>.netlify.app/#kod=<kod>` adresini açın, **Paylaş → Ana Ekrana Ekle** deyin. Uygulamayı bundan sonra ana ekrandan açın, sekmede yapılan filmler orada görünmez.
+
+| Ayar | Anlamı |
+| --- | --- |
+| `APP_CODE` | Erişim kodu. Zorunludur. |
+| `ANTHROPIC_API_KEY` | Kendi Claude anahtarınız. Yazılmazsa Claude’a Netlify’ın [AI Gateway](https://docs.netlify.com/build/ai-gateway/overview/) hizmetiyle sorulur ve hesabınızın kredilerinden düşer. |
+| `AI_MODEL` | Varsayılan `claude-opus-5-6`. `claude-sonnet-5-6` yaklaşık yarı fiyatınadır. |
+| `AI_EFFORT` | Claude’un ne kadar düşüneceği: `low`, `medium`, `high`, `xhigh`, `max`. |
+| `AI_MONTHLY_DOLLARS` | 31 günde Claude’a harcanacak en çok dolar. Netlify’ın kredileriyle 1,2’dir, kendi anahtarınızla sınır yoktur. |
+
+- Netlify’ın kredileri bitince hesaptaki bütün siteler dönem sonuna kadar durur. Sınır bunun için var. Ne harcandığı uygulamanın ana sayfasında yazar.
+- Bütçe bir filmin ortasında dolarsa uygulama o ana kadarki kurguyu teslim eder, ilk kurgu çıkmadıysa film yer açılınca kaldığı yerden sürer.
+- Sorular ve seçilen kareler sitede en çok bir gün durur, her gece silinir. Claude kareleri siteden alır. Adresleri tahmin edilemez, ama bilen herkes açabilir.
+- Konuşma tanıma bu sürümde yok, yani altyazı da yok. Google Drive bağlantısı da çalışmaz.
+- Filmi Remotion çizer ve her filmde yalnızca bir sayaca haber verir (`remotion.pro`), içeriğini göndermez.
+- Sayfayı kendiniz derlemek için `npm run build:web`, denemek için `npm run dev:web`.
 
 ## Kurulum
 

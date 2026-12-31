@@ -12,6 +12,8 @@ export async function gate(request: Request): Promise<Response> {
     const [, , kind = '', id] = new URL(request.url).pathname.split('/');
     const what = `${request.method} ${kind}`.trim();
     if (what === 'POST') return enter(request);
+    // Claude has no cookie. The name of a picture is as good as a key, because nobody can guess it.
+    if (what === 'GET pictures' && isHash(id)) return showPicture(id);
     checkVisitor(request);
     if (what === 'GET') return Response.json(await stateNow(), { headers: { 'set-cookie': cookieFor(request), 'cache-control': 'no-store' } });
     if (what === 'POST questions') return takeQuestion(await request.text());
@@ -28,7 +30,7 @@ export async function startAnswer(request: Request): Promise<Response> {
   return explained(request, async () => {
     checkVisitor(request);
     const id = await request.text();
-    if (isHash(id)) await answerQuestion(id);
+    if (isHash(id)) await answerQuestion(id, settings.address ?? request.url);
     return DONE();
   });
 }
@@ -65,6 +67,12 @@ async function takePicture(hash: string, base64: string): Promise<Response> {
   if (!/^\/9j\/[\w+/]+={0,2}$/.test(base64) || hashOf(base64) !== hash) throw new HttpError(400, 'bad_picture', 'Resim okunamadı.');
   await stores.pictures().set(hash, base64, stamp());
   return DONE();
+}
+
+async function showPicture(hash: string): Promise<Response> {
+  const base64 = await stores.pictures().get(hash, { type: 'text' });
+  if (!base64) throw new HttpError(404, 'gone', 'Bu resim artık burada değil.');
+  return new Response(Buffer.from(base64, 'base64'), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } });
 }
 
 const WAITING: Answer = { state: 'waiting', at: 0, by: null, pieces: [], problem: null };

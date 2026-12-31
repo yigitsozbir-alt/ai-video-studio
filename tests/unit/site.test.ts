@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Piece, Progress, SiteState } from '../../src/site/protocol.ts';
+import { readQuestion } from '../../src/site/answer.ts';
+import { picturesOf, type Piece, type Progress, type SiteState } from '../../src/site/protocol.ts';
 import { stores } from '../../src/site/stores.ts';
 import { sweep } from '../../src/site/sweep.ts';
 import { sharp } from '../../src/server/sharp.ts';
@@ -111,6 +112,7 @@ describe('the door of the site', () => {
       ask(`/pictures/${hashOf(base64)}`, { method: 'PUT', body: base64 }),
     ];
     expect((await Promise.all(tries)).map(({ status }) => status)).toEqual([401, 401, 401, 401]);
+    expect((await ask(`/pictures/${hashOf(base64)}`)).status).toBe(404);
     await start(id);
     await site.rest();
     expect(claude.requests).toBe(0);
@@ -142,6 +144,42 @@ describe('a question', () => {
     await site.rest();
     expect(await spentNow()).toBeCloseTo((100 * 4 + 50 * 20 + 1000 * 0.2 + 10 * 5) / 1e6, 6);
     expect(await stores.questions().get(id)).toBeNull();
+  });
+
+  it('shows Claude more pictures than Netlify would take at once', async () => {
+    await enter();
+    const noise = () => sharp(randomBytes(420 * 420 * 3), { raw: { width: 420, height: 420, channels: 3 } }).jpeg({ quality: 100 }).toBuffer();
+    const pictures = await Promise.all([1, 2, 3, 4].map(noise));
+    const texts = pictures.map((bytes) => bytes.toString('base64'));
+    expect(texts.join('').length).toBeGreaterThan(1e6);
+    for (const base64 of texts) await ask(`/pictures/${hashOf(base64)}`, { method: 'PUT', body: base64 });
+    const id = await leave(questionAbout('What are these?', texts));
+    await start(id);
+    expect((await answerTo(id)).problem).toBeNull();
+    expect(claude.questions[0]!.images).toEqual(pictures);
+
+    // Whoever has a key of their own may send all of it, and the site need not be open for everybody.
+    const address = process.env.ANTHROPIC_BASE_URL!;
+    delete process.env.ANTHROPIC_BASE_URL;
+    try {
+      const question = await readQuestion(await leave(questionAbout('And these?', texts)), site.url);
+      expect(picturesOf(question.request).map(({ source }) => source.type === 'base64' && source.data)).toEqual(texts);
+    } finally {
+      process.env.ANTHROPIC_BASE_URL = address;
+    }
+  });
+
+  it('is asked again when a picture got lost on its way to Claude', async () => {
+    await enter();
+    const base64 = await picture('green');
+    await ask(`/pictures/${hashOf(base64)}`, { method: 'PUT', body: base64 });
+    const id = await leave(questionAbout('What is this?', [base64]));
+    await stores.pictures().delete(hashOf(base64));
+    await start(id);
+    await vi.waitUntil(() => site.requests.some((request) => request.startsWith('GET /claude/pictures/')));
+    expect((await ask(`/pictures/${hashOf(base64)}`, { method: 'PUT', body: base64 })).status).toBe(204);
+    expect((await answerTo(id)).problem).toBeNull();
+    expect(claude.questions).toMatchObject([{ pictures: 1 }]);
   });
 
   it('is asked only once, however often the page comes back', async () => {

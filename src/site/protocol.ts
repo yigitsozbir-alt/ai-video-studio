@@ -60,6 +60,9 @@ export const linkTo = (hash: string): BetaImageBlockParam['source'] => ({ type: 
 /** The hash of a picture that was sent before. */
 export const hashIn = ({ source }: BetaImageBlockParam): string | null => (source.type === 'url' && source.url.startsWith(PICTURE) ? source.url.slice(PICTURE.length) : null);
 
+/** Whether the API complains that it could not fetch a picture. */
+export const isLost = (complaint: string): boolean => /unable to download/i.test(complaint);
+
 /** Every picture of a request, wherever it stands. */
 export function picturesOf({ messages }: Pick<BetaMessageStreamParams, 'messages'>): BetaImageBlockParam[] {
   const pictures: BetaImageBlockParam[] = [];

@@ -10,5 +10,11 @@ export class ClaudeError extends Error {
   }
 }
 
+/** Claude cannot be asked at the moment. What it has said so far still holds. */
+export class Unreachable extends ClaudeError {}
+
+/** Nothing may be spent on Claude any more, perhaps for weeks. */
+export class Exhausted extends Unreachable {}
+
 /** Claude does not want to work with what it was shown. Asking again would not change that. */
 export class Refusal extends ClaudeError {}

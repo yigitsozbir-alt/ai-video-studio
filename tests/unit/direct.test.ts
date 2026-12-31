@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { Brief } from '../../src/core/edit.ts';
 import type { Claude, Content, Message } from '../../src/director/claude.ts';
 import { direct, type DirectOptions } from '../../src/director/direct.ts';
+import { Exhausted, Unreachable } from '../../src/director/errors.ts';
 import type { Footage } from '../../src/director/footage.ts';
 import type { SubjectFinder } from '../../src/director/follow.ts';
 import type { Plan } from '../../src/director/plan.ts';
@@ -15,7 +16,7 @@ import { music, planOf, video } from '../support/director.ts';
 /** The conversation with the model, with somebody in its place who follows a script. */
 
 type Call = readonly [tool: string, input: Record<string, unknown>];
-type Say = Call[] | { cut: Call[] } | string;
+type Say = Call[] | { cut: Call[] } | string | Error;
 
 const brief: Brief = { request: 'Kısa bir film yap.', aspect: null, seconds: null, captions: null, music: null };
 const footageOf = (source: Source): Footage => ({ ...source, directory: '', file: null, recordedAt: null, turn: 0, observation: null });
@@ -55,6 +56,7 @@ async function play({ script, review = { impression: 'Güzel.', problems: [] }, 
     turn: ({ messages }: { messages: Message[] }) => {
       if (turn > 0) answers.push(read(messages.at(-1)!));
       const say = script[turn++] ?? '';
+      if (say instanceof Error) return Promise.reject(say);
       const calls = Array.isArray(say) ? say : typeof say === 'string' ? [] : say.cut;
       const content = [
         ...(typeof say === 'string' && say !== '' ? [{ type: 'text', text: say }] : []),
@@ -110,6 +112,18 @@ describe('the conversation with the director', () => {
     expect(answers[0]!.pictures).toBe(1);
     expect(edit).toMatchObject({ summary: 'Bitti.', decisions: ['Kısa tuttum.'], missing: null, compositions: [], effects: [] });
     expect([versions, reviews]).toEqual([1, 1]);
+  });
+
+  it('hands over what there is when nothing may be spent any more', async () => {
+    const { edit, versions } = await play({ script: [[submit(plan)], [change('s1', { in: 30, out: 32 })], new Exhausted('Bütçe doldu.')] });
+    expect(edit).toMatchObject({ plan: { shots: [{ out: 4 }, { out: 4 }] }, missing: expect.stringContaining('bütçe doldu') as string });
+    expect(versions).toBe(1);
+
+    await expect(play({ script: [new Exhausted('Bütçe doldu.')] })).rejects.toThrow('Bütçe doldu.');
+    // The film from before is not what was asked for now.
+    const earlier = { plan, requests: ['Kısa bir film yap.'], byHand: { changed: [], removed: [], isReordered: false, tail: null } };
+    await expect(play({ script: [new Exhausted('Bütçe doldu.')], options: { earlier } })).rejects.toThrow('Bütçe doldu.');
+    await expect(play({ script: [[submit(plan)], new Unreachable('Bağlantı yok.')] })).rejects.toThrow('Bağlantı yok.');
   });
 
   it('keeps a plan with mistakes, so only those have to be corrected', async () => {

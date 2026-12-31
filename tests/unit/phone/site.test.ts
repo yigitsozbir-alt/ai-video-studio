@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { Content, Message, Tool } from '../../../src/director/claude.ts';
-import { ClaudeError, Unreachable } from '../../../src/phone/brain/errors.ts';
+import { ClaudeError, Exhausted, Unreachable } from '../../../src/phone/brain/errors.ts';
 import { keepingAnswers } from '../../../src/phone/brain/kept.ts';
 import { Claude } from '../../../src/phone/instead/director/claude.ts';
 import { enter, problemOnSite, useVisit } from '../../../src/phone/site/visit.ts';
@@ -140,7 +140,7 @@ describe('the page and its site', () => {
       });
     try {
       const spent = await work().then(() => null, (error: unknown) => error);
-      expect(spent).toBeInstanceOf(Unreachable);
+      expect(spent).toBeInstanceOf(Exhausted);
       expect((spent as Error).message).toContain('kurgu kaldığı yerden sürer');
       expect(await problemOnSite()).toMatchObject({ message: expect.stringContaining('AI_MONTHLY_DOLLARS') });
       process.env.AI_MONTHLY_DOLLARS = '5';

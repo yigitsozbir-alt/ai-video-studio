@@ -70,7 +70,7 @@ export class FakeClaude {
   readonly turns: Turn[] = [];
   /** The model and the effort that were asked for. */
   readonly wanted: Array<{ model: string; effort: string }> = [];
-  /** Netlify passes on what everybody may use, and nothing that has to be asked for with a header. */
+  /** Netlify passes on what everybody may use, and nothing that has to be asked for with a header. Its free accounts may not send much at once. */
   isNetlify = false;
   readonly #server: Server;
   #count = 0;
@@ -127,9 +127,12 @@ export class FakeClaude {
 
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
-    const body: Json = JSON.parse(Buffer.concat(chunks).toString());
+    const text = Buffer.concat(chunks).toString();
+    const body: Json = JSON.parse(text);
     const betas = String(request.headers['anthropic-beta'] ?? '');
     if (this.isNetlify && betas) throw invalid('anthropic-beta: not passed on');
+    if (this.isNetlify && text.length > 750_000) throw invalid('Request size exceeds the allowed limit for your account tier');
+    await fetchPictures(body.messages);
     await check(body, betas);
     this.wanted.push({ model: body.model, effort: body.output_config.effort });
 
@@ -158,6 +161,23 @@ export class FakeClaude {
     if (body.stream) await stream(response, message, this.script.pause);
     else send(response, message);
   }
+}
+
+/** Before a test gives cookies to its page, which the API does not have. */
+const load = fetch;
+
+/** The API fetches pictures that are links. */
+async function fetchPictures(messages: Json[]): Promise<void> {
+  const blocks: Json[] = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []));
+  const parts: Json[] = blocks.flatMap((block) => (block.type === 'tool_result' ? block.content : [block]));
+  const links = parts.filter(({ type, source }) => type === 'image' && source.type === 'url');
+  await Promise.all(
+    links.map(async (picture) => {
+      const response = await load(picture.source.url).catch(() => null);
+      if (!response?.ok) throw invalid('Unable to download the file. Please verify the URL and try again.');
+      picture.source = { type: 'base64', media_type: response.headers.get('content-type'), data: Buffer.from(await response.arrayBuffer()).toString('base64') };
+    }),
+  );
 }
 
 const invalid = (message: string) => new Failure(400, 'invalid_request_error', message);

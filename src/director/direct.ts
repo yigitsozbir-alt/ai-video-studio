@@ -11,6 +11,7 @@ import type { Sighting } from './camera.ts';
 import { compilePlan, PlanProblems, type Compiled } from './compile.ts';
 import type { ByHand } from './describe.ts';
 import { describeFootage, overviewFrames } from './dossier.ts';
+import { Exhausted } from './errors.ts';
 import { cutsIn, describeLines, describeLoudness, describePicture, describeSounds, hearingNote, pictureFacts } from './facts.ts';
 import type { SubjectFinder } from './follow.ts';
 import type { Footage } from './footage.ts';
@@ -185,6 +186,26 @@ class Director {
   }
 
   async run(): Promise<Edit> {
+    const isWhole = await this.#work().then(
+      () => true,
+      (error: unknown) => {
+        // A film that could be better is worth more than none for weeks.
+        if (error instanceof Exhausted && this.#versions > 0) return false;
+        throw error;
+      },
+    );
+    if (!this.#version) throw new ClaudeError('Claude bu çekimlerden bir kurgu çıkaramadı.');
+    const { plan, compiled, music } = this.#version;
+    const { summary, decisions, missing } = this.#finished ?? { summary: plan.story, decisions: [] };
+    const played = new Map(compiled.sounds.map(({ source }) => [source.label, source]));
+    const compositions = [...music.values()].filter(({ label }) => played.has(label));
+    const effects = [...played.values()].filter(({ hit }) => hit !== undefined).map(({ label }) => label);
+    const unfinished = isWhole ? null : 'Claude için ayrılan bütçe doldu. Bu yüzden kurgu son denetimi yapılmadan teslim edildi.';
+    return { plan, compiled, summary, decisions, missing: missing?.trim() || unfinished, compositions, effects };
+  }
+
+  /** The conversation. The film is what it leaves behind. */
+  async #work(): Promise<void> {
     const { claude, effort, language, onWriting } = this.#options;
     const system = directingPrompt(language, LIMITS.versions);
     const tools = definitions();
@@ -209,13 +230,6 @@ class Director {
       const text = this.#version ? 'Go on with the tools, or call finish when the film is done.' : 'Go on: the film only exists once you submit a plan.';
       if (content.length > 0) messages.push({ role: 'user', content: text });
     }
-    if (!this.#version) throw new ClaudeError('Claude bu çekimlerden bir kurgu çıkaramadı.');
-    const { plan, compiled, music } = this.#version;
-    const { summary, decisions, missing } = this.#finished ?? { summary: plan.story, decisions: [] };
-    const played = new Map(compiled.sounds.map(({ source }) => [source.label, source]));
-    const compositions = [...music.values()].filter(({ label }) => played.has(label));
-    const effects = [...played.values()].filter(({ hit }) => hit !== undefined).map(({ label }) => label);
-    return { plan, compiled, summary, decisions, missing: missing?.trim() || null, compositions, effects };
   }
 
   async #opening(): Promise<Content[]> {

@@ -1,8 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { Content, Message } from '../../director/claude.ts';
 import { mapLimited } from '../../server/parallel.ts';
-import { hashOf, linkTo, ROOT, SITE_ERROR, type Piece, type Problem, type Progress } from '../../site/protocol.ts';
-import { ClaudeError, Unreachable } from '../brain/errors.ts';
+import { hashOf, isLost, linkTo, ROOT, SITE_ERROR, type Piece, type Problem, type Progress } from '../../site/protocol.ts';
+import { ClaudeError, Exhausted, Unreachable } from '../brain/errors.ts';
 import { keepAnswer, keptAnswer } from '../brain/kept.ts';
 import { setTimeout as sleep } from '../node/timers.ts';
 import { call, complaintIn, NoConnection, type Reply } from './calls.ts';
@@ -185,12 +185,13 @@ export function explainSite(error: unknown): Error {
   if (!(error instanceof Anthropic.APIError)) return error instanceof Error ? error : new Error(String(error));
   const { status, type, apiMessage } = error;
   const details = apiMessage ?? error.message;
-  if ((type as string) === SITE_ERROR) return new Unreachable(details);
+  if ((type as string) === SITE_ERROR) return status === 402 ? new Exhausted(details) : new Unreachable(details);
   if (status === 401) return new Unreachable('Claude anahtarı geçersiz. Netlify’daki ANTHROPIC_API_KEY ayarını kontrol edin.', details);
-  if (status === 402 || /credit/i.test(details)) return new Unreachable(`Claude için ayrılan bakiye bitti. Bakiye yüklenince ${LATER}`, details);
+  if (status === 402 || /credit/i.test(details)) return new Exhausted(`Claude için ayrılan bakiye bitti. Bakiye yüklenince ${LATER}`, details);
   if (status === 403) return new Unreachable('Bu sitenin Claude’u kullanma izni yok.', details);
   if (status === 404) return new Unreachable('Bu site seçilen Claude modelini kullanamıyor. Netlify’daki AI_MODEL ayarını değiştirin.', details);
-  if (status === 413) return new ClaudeError('Bu kadar çok çekim Claude’a bir seferde anlatılamıyor. Birkaçını çıkarıp yeniden deneyin.', details);
+  if (isLost(details)) return new Unreachable(`Claude çekimlerden seçilen kareleri siteden alamadı. Biraz sonra ${LATER}`, details);
+  if (status === 413 || /request size/i.test(details)) return new ClaudeError('Bu kadar çok çekim Claude’a bir seferde anlatılamıyor. Birkaçını çıkarıp yeniden deneyin.', details);
   if (status === 429) return new Unreachable(`Claude’a kısa sürede çok soru soruldu. Birkaç dakika sonra ${LATER}`, details);
   if (status === undefined || status >= 500) return new Unreachable(`Claude şu anda yanıt veremiyor. Biraz sonra ${LATER}`, details);
   return new ClaudeError('Claude isteği kabul etmedi.', details);

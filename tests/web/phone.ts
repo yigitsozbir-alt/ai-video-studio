@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -10,6 +11,8 @@ import { keepOutOfStatistics, LIMITS, openInClaude } from './in-claude.ts';
 /** The page of `npm run build:web`, opened in Claude's app, with a test in the place of Claude. */
 
 const PAGE = path.resolve(import.meta.dirname, '../../web/dist');
+/** What the page may do on Netlify, and one more thing: the scripts of the test. */
+const RULES = /Content-Security-Policy = "(.+)"/.exec(readFileSync(path.resolve(import.meta.dirname, '../../netlify.toml'), 'utf8'))![1]!.replace('script-src', "script-src 'nonce-test'");
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2' };
 
 /** What Claude's app says when it does not answer a question. */
@@ -84,7 +87,8 @@ export class Phone {
 
   async #answer(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const { pathname, searchParams } = new URL(request.url!, this.url);
-    const send = (type: string, body: string | Buffer) => response.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }).end(body);
+    const send = (type: string, body: string | Buffer) =>
+      response.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'content-security-policy': RULES, 'x-content-type-options': 'nosniff' }).end(body);
     if (pathname === '/test/claude') {
       const say = await this.#ask(await formIn(request)).catch((error: unknown) => {
         if (error instanceof No) return { code: error.code, message: 'As the test says.' };
@@ -109,7 +113,7 @@ export class Phone {
       this.visits += 1;
       const page = await readFile(path.join(PAGE, 'index.html'), 'utf8');
       const scripts = [`(${keepOutOfStatistics})();`, ...(this.isInClaude ? [`(${openInClaude})(${JSON.stringify(LIMITS)});`] : []), ...this.#scripts];
-      send(TYPES['.html']!, page.replace('<head>', () => `<head><script>${scripts.join('\n')}</script>`));
+      send(TYPES['.html']!, page.replace('<head>', () => `<head><script nonce="test">${scripts.join('\n')}</script>`));
     } else {
       const file = path.join(PAGE, path.normalize(pathname));
       const contents = await readFile(file).catch(() => null);

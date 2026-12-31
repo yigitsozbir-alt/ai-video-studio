@@ -28,6 +28,10 @@ export const settings = {
   get isThroughNetlify() {
     return Boolean(process.env.ANTHROPIC_BASE_URL);
   },
+  /** Where everybody finds the site. Netlify sets it, also for versions of the site that only its owner sees. */
+  get address(): string | null {
+    return process.env.URL || null;
+  },
   /** Dollars for Claude in 31 days. Null is no limit. */
   get limit(): number | null {
     const text = process.env.AI_MONTHLY_DOLLARS;

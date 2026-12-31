@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { mapLimited } from '../server/parallel.ts';
 import { ask } from './ask.ts';
 import { noteSpending } from './budget.ts';
-import { hashIn, picturesOf, type Piece, type Problem, type Question } from './protocol.ts';
+import { hashIn, picturesOf, ROOT, type Piece, type Problem, type Question } from './protocol.ts';
 import { settings } from './settings.ts';
 import { readAnswer, stamp, stores, type Answer } from './stores.ts';
 
@@ -18,14 +18,15 @@ const WRITES = 4;
 /**
  * Lets Claude answer a question that the page has left here, and writes the answer
  * down while it comes. It never throws, because Netlify would do it again then.
+ * `address` is where Claude finds the site.
  */
-export async function answerQuestion(id: string): Promise<void> {
+export async function answerQuestion(id: string, address: string): Promise<void> {
   let dollars = 0;
   try {
     const report = await Report.on(id);
     if (!report) return;
     try {
-      const question = await readQuestion(id);
+      const question = await readQuestion(id, address);
       for await (const piece of ask(question, report.signal, (cost) => (dollars += cost))) report.add(piece);
       await report.finish(null);
     } catch (error) {
@@ -38,18 +39,23 @@ export async function answerQuestion(id: string): Promise<void> {
   }
 }
 
-async function readQuestion(id: string): Promise<Question> {
+export async function readQuestion(id: string, address: string): Promise<Question> {
   const question = (await stores.questions().get(id, { type: 'json' })) as Question | null;
   if (!question) throw new Error('The question is gone');
   const { request } = question;
   const pictures = picturesOf(request);
-  const hashes = [...new Set(pictures.map(hashIn))];
-  const found = await mapLimited(hashes, 8, async (hash) => [hash, hash && (await stores.pictures().get(hash, { type: 'text' }))] as const);
-  const data = new Map(found);
-  for (const picture of pictures) {
-    const base64 = data.get(hashIn(picture));
-    if (!base64) throw new Error('A picture is gone');
-    picture.source = { type: 'base64', media_type: 'image/jpeg', data: base64 };
+  if (settings.isThroughNetlify) {
+    // A free account may send 0.8 MB at once, which is not even one look at the footage. So Claude fetches the pictures.
+    for (const picture of pictures) picture.source = { type: 'url', url: new URL(`/${ROOT}/pictures/${hashIn(picture)}`, address).href };
+  } else {
+    const hashes = [...new Set(pictures.map(hashIn))];
+    const found = await mapLimited(hashes, 8, async (hash) => [hash, hash && (await stores.pictures().get(hash, { type: 'text' }))] as const);
+    const data = new Map(found);
+    for (const picture of pictures) {
+      const base64 = data.get(hashIn(picture));
+      if (!base64) throw new Error('A picture is gone');
+      picture.source = { type: 'base64', media_type: 'image/jpeg', data: base64 };
+    }
   }
   // How much Claude thinks about the film is what the owner of the site can change. Small questions stay as they are.
   if (settings.effort && request.tools?.length) request.output_config = { ...request.output_config, effort: settings.effort };

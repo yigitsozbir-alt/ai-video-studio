@@ -23,6 +23,12 @@
     Referrer-Policy = "no-referrer"
     X-Robots-Tag = "noindex"
 
+# Netlify bu dosyanın türünü bilmiyor.
+[[headers]]
+  for = "/manifest.webmanifest"
+  [headers.values]
+    Content-Type = "application/manifest+json"
+
 # Bu dosyaların adında içeriklerinin özeti var, yani hiç değişmezler.
 [[headers]]
   for = "/assets/*"
