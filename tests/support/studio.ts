@@ -1,6 +1,6 @@
-import type { CDPSession, Locator, Page } from '@playwright/test';
+import { expect, type CDPSession, type Locator, type Page } from '@playwright/test';
 import { formatTimecode } from '../../src/core/time.ts';
-import { button, choose, expect, isPhone, press, projectOf } from './app.ts';
+import { button, choose, isPhone, press, projectOf } from './page.ts';
 
 /** Working on the timeline. */
 

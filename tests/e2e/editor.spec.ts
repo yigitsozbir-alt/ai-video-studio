@@ -2,7 +2,7 @@ import path from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { readFrames, readSound, tone, toneLevel, wav } from '../support/media.ts';
 import { button, download, expect, fold, isPhone, press, previewOf, range, readPicture, test } from './app.ts';
-import { add, clipsOf, deselect, drag, Finger, goTo, handleOf, middleOf, openTimeline, pick } from './studio.ts';
+import { add, clipsOf, deselect, drag, Finger, goTo, handleOf, middleOf, openTimeline, pick } from '../support/studio.ts';
 
 /** Looking at the timeline and correcting it by hand. */
 

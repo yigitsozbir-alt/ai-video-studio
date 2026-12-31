@@ -20,6 +20,8 @@
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:e2e": "playwright test",
+    "test:web": "playwright test --config playwright.web.config.ts",
+    "test:iphone": "node tests/web/iphone.ts",
     "check": "npm run lint && npm run typecheck && npm run test"
   },
   "dependencies": {

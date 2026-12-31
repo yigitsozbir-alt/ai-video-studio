@@ -1,7 +1,7 @@
 import { networkInterfaces } from 'node:os';
 import { tone } from '../support/media.ts';
 import { button, expect, isPhone, press, previewOf, readPicture, test } from './app.ts';
-import { add, clipsOf, deselect, goTo, openTimeline } from './studio.ts';
+import { add, clipsOf, deselect, goTo, openTimeline } from '../support/studio.ts';
 
 /**
  * A phone in the same network opens the app over a plain address, where the

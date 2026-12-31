@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { button, expect, press, test, type App } from './app.ts';
-import { add, clipsOf, deselect, openTimeline, pick } from './studio.ts';
+import { add, clipsOf, deselect, openTimeline, pick } from '../support/studio.ts';
 
 /** Nothing that somebody did on the timeline gets lost, whatever happens to the page, the connection or the server. */
 

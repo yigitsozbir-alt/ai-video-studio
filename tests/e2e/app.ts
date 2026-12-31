@@ -3,17 +3,18 @@ import { once } from 'node:events';
 import { createServer, type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { expect, test as base, type Download, type Locator, type Page } from '@playwright/test';
+import { expect, test as base, type Download, type Locator } from '@playwright/test';
 import { installedHeadlessShell } from '../../src/chat/browser.ts';
 import type { Asset } from '../../src/core/asset.ts';
 import { isMediaClip, type ProjectDocument } from '../../src/core/document.ts';
 import type { StoredProject } from '../../src/core/project.ts';
-import { sharp } from '../../src/server/sharp.ts';
 import { FakeClaude } from '../support/claude.ts';
 import { FakeGoogle } from '../support/google.ts';
-import { decodeBarcode, makeVideo, temporaryDirectory } from '../support/media.ts';
+import { makeVideo, temporaryDirectory } from '../support/media.ts';
+import { press } from '../support/page.ts';
 
 export { expect };
+export * from '../support/page.ts';
 
 /** The app as somebody would run it, with stand-ins for the services of Anthropic and Google. */
 export class App {
@@ -188,45 +189,6 @@ export const test = base.extend<Fixtures, { app: App }>({
   ],
 });
 
-/* ------------------------------------------------------------------ */
-/* Using the app                                                       */
-/* ------------------------------------------------------------------ */
-
-/** A door that stays closed until the test has seen what it wanted to see. */
-export function door() {
-  let open = () => {};
-  const opened = new Promise<void>((resolve) => (open = resolve));
-  return { open, opened };
-}
-
-export const isPhone = (page: Page): Promise<boolean> => page.evaluate(() => matchMedia('(pointer: coarse)').matches);
-
-/** With a finger on a phone, otherwise with the mouse. */
-export async function press(target: Locator): Promise<void> {
-  await ((await isPhone(target.page())) ? target.tap() : target.click());
-}
-
-/** Chooses files in the picker that a button opens. */
-export async function choose(button: Locator, files: string[]): Promise<void> {
-  const [chooser] = await Promise.all([button.page().waitForEvent('filechooser'), press(button)]);
-  await chooser.setFiles(files);
-}
-
-export const button = (page: Page, name: string | RegExp): Locator =>
-  page.getByRole('button', { name, exact: typeof name === 'string' }).filter({ visible: true });
-
-/** What folds a part of the page in and out. */
-export const fold = (page: Page, title: RegExp): Locator => page.locator('summary').filter({ hasText: title, visible: true });
-
-/** What the AI is doing, in the words of the page. */
-export const activity = (page: Page): Locator => page.getByRole('region', { name: 'İlerleme' }).getByRole('status');
-
-/** The id of the project that the page shows. */
-export async function projectOf(page: Page): Promise<string> {
-  await page.waitForURL(/\/projects\/[^/]+/);
-  return /\/projects\/([^/?#]+)/.exec(page.url())![1]!;
-}
-
 /** Saves what a click downloads and returns the path. */
 export async function download(app: App, link: Locator): Promise<{ file: string; name: string }> {
   const [saved] = (await Promise.all([link.page().waitForEvent('download'), press(link)])) as [Download, void];
@@ -234,15 +196,3 @@ export async function download(app: App, link: Locator): Promise<{ file: string;
   await saved.saveAs(file);
   return { file, name: saved.suggestedFilename() };
 }
-
-/** Reads the bar code of what a part of the page shows right now. `rotate`: degrees that put it upright. */
-export async function readPicture(target: Locator, { rotate = 0 } = {}): Promise<string> {
-  const picture = await target.screenshot({ animations: 'disabled' });
-  return decodeBarcode(rotate === 0 ? picture : await sharp(picture).rotate(rotate).png().toBuffer());
-}
-
-/** The picture of the film in the editor. */
-export const previewOf = (page: Page): Locator => page.getByRole('region', { name: 'Önizleme' }).locator('.__remotion-player');
-
-export const range = (id: number, from: number, count: number): string[] =>
-  Array.from({ length: count }, (_, index) => `${id}:${from + index}`);

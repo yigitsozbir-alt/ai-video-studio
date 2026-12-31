@@ -264,17 +264,30 @@ function saidSince(messages: Json[]): Said {
 
 const note = { what: 'A bar code.', shot: 'wide', subject: 'the bars', upright: 'easy', quality: 4, interest: 4, problems: '' };
 
-/** Names of the recordings in the questions about which way is up. */
-export const namesIn = (text: string): string[] => [...text.matchAll(/^(?:Photo|Video) (\S+):$/gm)].map(([, name]) => name!);
+/** Names of the recordings in the questions about which way is up. On phones, several share a picture. */
+export const namesIn = (text: string): string[] =>
+  /^The recordings are (.+)\.$/m.exec(text)?.[1]!.split(', ') ?? [...text.matchAll(/^(?:Photo|Video) (\S+):$/gm)].map(([, name]) => name!);
+
+/** Notes on every video that a question is about. */
+function notesOnVideos(text: string) {
+  return [...text.matchAll(/^Video (\S+), file .*? ([\d.]+) s long/gm)].map(([, label, duration]) => {
+    const end = Number(duration);
+    return { label, summary: `${label} izlendi.`, cast: ['the bars'], moments: [{ ...note, start: 0, end, events: [], best: { start: 0, end }, peak: null }] };
+  });
+}
 
 export function usualAnswer({ fields, text }: Pick<Question, 'fields' | 'text'>): unknown {
+  if (fields.includes('videos')) return { videos: notesOnVideos(text) };
   if (fields.includes('moments')) {
-    const [, label, duration] = /^Video (\S+), file .*? ([\d.]+) s long/.exec(text)!;
-    const end = Number(duration);
-    return { summary: `${label} izlendi.`, cast: ['the bars'], moments: [{ ...note, start: 0, end, events: [], best: { start: 0, end }, peak: null }] };
+    const { label: _, ...notes } = notesOnVideos(text)[0]!;
+    return notes;
   }
   if (fields.includes('photos')) return { photos: [...text.matchAll(/^Photo (\S+), file/gm)].map(([, label]) => ({ ...note, label, summary: `${label} izlendi.` })) };
+  if (fields.includes('sheets')) return { sheets: [] };
   if (fields.includes('pictures')) {
+    // Where they are on a sheet is not in the text, so nothing is found there.
+    const together = [...text.matchAll(/^Picture (\d+)\. Subject/gm)].map(([, number]) => Number(number));
+    if (together.length > 0) return { pictures: together.map((picture) => ({ picture, visible: false, left: 0, top: 0, right: 0, bottom: 0, x: 0, y: 0 })) };
     const pictures = [...text.matchAll(/^Picture (\d+), (\d+)×(\d+) pixels/gm)].map(([, ...numbers]) => numbers.map(Number) as [number, number, number]);
     return {
       pictures: pictures.map(([picture, width, height]) => ({

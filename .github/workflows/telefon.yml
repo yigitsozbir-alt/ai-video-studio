@@ -1,0 +1,72 @@
+name: Telefon
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Telefon için derlenen sayfa. Filmi sunucusuz, tarayıcının içinde yapar.
+  page:
+    name: Telefon sayfası (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Tarayıcı kapsayıcının içinde hazır. Sürümü package.json'daki @playwright/test ile aynı olmalı.
+          - name: Linux, Chromium
+            os: ubuntu-24.04
+            container: { image: 'mcr.microsoft.com/playwright:v1.63.0-noble', options: --ipc=host }
+          # Safari'nin motoru videoları yalnızca Mac'te açıp yazabiliyor.
+          - name: macOS, WebKit
+            os: macos-26
+            browser: webkit
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install ${{ matrix.browser }}
+        if: matrix.browser
+      - run: npm run build:web
+      - run: npm run test:web
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: Telefon sayfası (${{ matrix.name }})
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
+
+  # Gerçek Safari, benzetilen bir iPhone'da. Filmin ortasında başka bir uygulamaya geçilip dönülür.
+  iphone:
+    name: iPhone simülatörü
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web
+      - run: npm run test:iphone
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: iPhone simülatörü
+          path: test-results/iphone
+          retention-days: 7

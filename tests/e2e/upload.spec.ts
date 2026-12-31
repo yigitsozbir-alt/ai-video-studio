@@ -4,7 +4,7 @@ import type { Page, Route } from '@playwright/test';
 import { simple } from '../support/film.ts';
 import { tone, wav } from '../support/media.ts';
 import { activity, button, choose, door, expect, press, projectOf, test, type App } from './app.ts';
-import { add, clipsOf } from './studio.ts';
+import { add, clipsOf } from '../support/studio.ts';
 
 /** How files get from somebody's device to the server. */
 
