@@ -5,9 +5,9 @@ import type { DriveReference } from '../core/drive.ts';
 import type { SpeechRange } from '../core/sound.ts';
 import { HttpError } from './errors.ts';
 import { listDirectory, readJson, writeJson } from './files.ts';
-import type { PreparedMedia } from './ingest.ts';
 import { withLock } from './lock.ts';
 import { paths } from './paths.ts';
+import type { PreparedMedia } from './prepared.ts';
 
 /** Records of the media of a project, next to the files themselves. */
 

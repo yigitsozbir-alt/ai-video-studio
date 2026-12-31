@@ -44,7 +44,7 @@ export class DiskError extends Error {
 
 let current: Disk | null = null;
 
-export function useDisk(disk: Disk): void {
+export function mountDisk(disk: Disk): void {
   current = disk;
 }
 

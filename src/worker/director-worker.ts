@@ -15,7 +15,7 @@ import { isSoundEffect, soundEffectSource } from '../music/sound-effects.ts';
 import type { NewSound } from '../server/assets.ts';
 import { toolchains } from '../server/ffmpeg.ts';
 import { writeJson } from '../server/files.ts';
-import { hostJob } from './host.ts';
+import { hostJob, type Run } from './host.ts';
 import { FILM_FILE, type DirectJob, type DirectReport, type Film } from './messages.ts';
 import { openStudio } from './studio.ts';
 
@@ -23,7 +23,7 @@ import { openStudio } from './studio.ts';
 
 type Report = (report: DirectReport) => void;
 
-hostJob<DirectJob, DirectReport>(async (job, { signal, report }) => {
+export const run: Run<DirectJob, DirectReport> = async (job, { signal, report }) => {
   const claude = new Claude({ model: job.model, signal });
   try {
     await makeFilm(job, claude, signal, report);
@@ -34,7 +34,8 @@ hostJob<DirectJob, DirectReport>(async (job, { signal, report }) => {
   } finally {
     report({ type: 'cost', cost: claude.cost.total });
   }
-});
+};
+hostJob(run);
 
 async function makeFilm(job: DirectJob, claude: Claude, signal: AbortSignal, report: Report): Promise<void> {
   const { directory, brief, language, parallel } = job;

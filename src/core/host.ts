@@ -1,7 +1,7 @@
 /**
  * What depends on the computer that does the work. Here that is a server. The
  * app for phones does everything in the browser, and has a module of its own in
- * the place of this one: src/phone/host.ts.
+ * the place of this one: src/phone/instead/core/host.ts.
  */
 export const HOST = {
   /** Google only gives keys to servers. */

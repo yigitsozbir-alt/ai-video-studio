@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { toBytes, useDisk } from '../../../src/phone/disk/disk.ts';
+import { toBytes, mountDisk } from '../../../src/phone/disk/disk.ts';
 import { PageDisk, type Change, type Store, type Stored } from '../../../src/phone/disk/page-disk.ts';
 import { answer, RemoteDisk } from '../../../src/phone/disk/remote-disk.ts';
 import * as pageFiles from '../../../src/phone/node/fs.ts';
@@ -88,6 +88,9 @@ const step: fc.Arbitrary<Step> = fc.oneof(
 /** What one of these returns depends on the order in which a system looks for problems. */
 const OTHER_ORDER = new Set(['EPERM', 'EINVAL', 'EISDIR', 'ENOTDIR', 'ENOTEMPTY']);
 
+/** On Windows it is the same whether a folder is missing or a file is in its place. */
+const known = (result: string) => (process.platform === 'win32' && result === 'ENOTDIR' ? 'ENOENT' : result);
+
 describe('files in the page', () => {
   let folder = '';
 
@@ -106,9 +109,19 @@ describe('files in the page', () => {
     if ((await nodeFiles.stat(from)).isDirectory()) throw Object.assign(new Error(), { code: 'EISDIR' });
     await nodeFiles.copyFile(from, to, mode);
   };
+  /** Windows does not put a folder in the place of an empty one. All other systems do. */
+  const rename = async (from: string, to: string) => {
+    const [source, target] = await Promise.all([from, to].map((at) => nodeFiles.stat(at).catch(() => null)));
+    if (source?.isDirectory() && target?.isDirectory() && from !== to) {
+      if (to.startsWith(`${from}/`)) throw Object.assign(new Error(), { code: 'EINVAL' });
+      await nodeFiles.rmdir(to);
+    }
+    await nodeFiles.rename(from, to);
+  };
   /** Node's files. A link is a copy there, because nothing in the app writes into a file that exists. */
   const node = {
     ...nodeFiles,
+    rename,
     copyFile: copy,
     link: (from: string, to: string) => copy(from, to, constants.COPYFILE_EXCL),
   } as unknown as Files;
@@ -121,17 +134,17 @@ describe('files in the page', () => {
         const root = path.join(folder, String(round));
         await nodeFiles.mkdir(root);
         const store = new TestStore();
-        useDisk(await PageDisk.open(store));
+        mountDisk(await PageDisk.open(store));
         for (const next of steps) {
           const [expected, actual] = [await take(node, root, next), await take(pageFiles, '/', next)];
           // Below a file there is nothing to delete, which Node calls a mistake.
           if (next.do === 'rm' && expected === 'ENOTDIR') continue;
           if (OTHER_ORDER.has(expected)) expect(actual).not.toBe('done');
-          else expect(actual).toBe(expected);
+          else expect(known(actual)).toBe(known(expected));
         }
         const tree = await treeOf(node, root);
         expect(await treeOf(pageFiles, '/')).toEqual(tree);
-        useDisk(await PageDisk.open(store));
+        mountDisk(await PageDisk.open(store));
         expect(await treeOf(pageFiles, '/')).toEqual(tree);
         // Nothing is left of what was deleted.
         await pageFiles.rm('/a', { recursive: true, force: true });
@@ -152,7 +165,7 @@ describe('files in the page', () => {
         await nodeFiles.mkdir(root);
         const store = new TestStore();
         const disk = await PageDisk.open(store);
-        useDisk(disk);
+        mountDisk(disk);
         for (const [next, isFull] of steps) {
           store.fails = () => isFull;
           await take(node, root, next);
@@ -161,7 +174,7 @@ describe('files in the page', () => {
         store.fails = () => false;
         expect(await treeOf(pageFiles, '/')).toEqual(await treeOf(node, root));
         // Whatever is there after a restart can be read, and nothing else is kept.
-        useDisk(await PageDisk.open(store));
+        mountDisk(await PageDisk.open(store));
         await treeOf(pageFiles, '/');
         for (const entry of ['/a', '/b', '/c']) await pageFiles.rm(entry, { recursive: true, force: true });
         expect([store.names.size, store.blobs.size]).toEqual([0, 0]);
@@ -173,7 +186,7 @@ describe('files in the page', () => {
   it('keep the older version when there is no room for the next', async () => {
     const store = new TestStore();
     const disk = await PageDisk.open(store);
-    useDisk(disk);
+    mountDisk(disk);
     await pageFiles.writeFile('/project.json', 'old');
     expect(disk.hasLoose).toBe(false);
     store.fails = () => true;
@@ -181,13 +194,13 @@ describe('files in the page', () => {
     await pageFiles.rename('/new.tmp', '/project.json');
     expect(await pageFiles.readFile('/project.json', 'utf8')).toBe('new');
     expect(disk.hasLoose).toBe(true);
-    useDisk(await PageDisk.open(store));
+    mountDisk(await PageDisk.open(store));
     expect(await pageFiles.readFile('/project.json', 'utf8')).toBe('old');
   });
 
   it('last until the page is closed where nothing can be stored', async () => {
     const disk = await PageDisk.open(null);
-    useDisk(disk);
+    mountDisk(disk);
     await pageFiles.mkdir('/a');
     await pageFiles.writeFile('/a/large', 'x'.repeat(LARGE));
     await pageFiles.link('/a/large', '/a/same');
@@ -197,7 +210,7 @@ describe('files in the page', () => {
   });
 
   it('are read and written in pieces', async () => {
-    useDisk(await PageDisk.open(new TestStore()));
+    mountDisk(await PageDisk.open(new TestStore()));
     const samples = Uint8Array.from({ length: 2_500_000 }, (_, index) => index % 251);
     const output = await pageFiles.open('/sound', 'w');
     for (let at = 0; at < samples.length; at += 400_000) {
@@ -226,7 +239,7 @@ describe('files in the page', () => {
     const remote: RemoteDisk = new RemoteDisk((request) => {
       void answer(disk, structuredClone(request)).then((reply) => remote.receive(structuredClone(reply)));
     });
-    useDisk(remote);
+    mountDisk(remote);
     await pageFiles.mkdir('/a/b', { recursive: true });
     await Promise.all(['x', 'y', 'z'].map((name) => pageFiles.writeFile(`/a/b/${name}`, name)));
     expect(await treeOf(pageFiles, '/')).toEqual({ a: { b: { x: 'x', y: 'y', z: 'z' } } });

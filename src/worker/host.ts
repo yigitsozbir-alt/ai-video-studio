@@ -5,12 +5,14 @@ export interface JobContext<Report> {
   report: (report: Report) => void;
 }
 
+export type Run<Job, Report> = (job: Job, context: JobContext<Report>) => Promise<void>;
+
 /**
  * Runs a single job for the server and exits. A process of its own means that
  * a crash, a cancelled job or a busy encoder never reaches the people who are
  * using the app.
  */
-export function hostJob<Job, Report>(run: (job: Job, context: JobContext<Report>) => Promise<void>): void {
+export function hostJob<Job, Report>(run: Run<Job, Report>): void {
   const abort = new AbortController();
   const send = (message: FromWorker<Report>) =>
     new Promise<void>((resolve) => {

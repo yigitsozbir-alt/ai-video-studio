@@ -12,14 +12,14 @@ import { speechRanges } from '../core/sound.ts';
 import { toolchains } from '../server/ffmpeg.ts';
 import { readJson, remove, writeJson } from '../server/files.ts';
 import { mapLimited } from '../server/parallel.ts';
-import { hostJob } from './host.ts';
+import { hostJob, type Run } from './host.ts';
 import type { AnalysisJob, AnalysisReport, AnalysisSource } from './messages.ts';
 
 /** Measures sources and writes down what can be heard in them. */
 
 type Report = (report: AnalysisReport) => void;
 
-hostJob<AnalysisJob, AnalysisReport>(async (job, { signal, report }) => {
+export const run: Run<AnalysisJob, AnalysisReport> = async (job, { signal, report }) => {
   const [tools] = await toolchains();
   if (!tools) throw new Error('No usable FFmpeg was found');
   const options = { tools, signal };
@@ -38,7 +38,8 @@ hostJob<AnalysisJob, AnalysisReport>(async (job, { signal, report }) => {
     report({ type: 'measured', id: source.id, problem });
   });
   if (job.transcriber) await listenToAll(job, job.transcriber, options, report);
-});
+};
+hostJob(run);
 
 /** Progress of several sources at once, in which long ones count for more. */
 function progressOf(sources: AnalysisSource[], onProgress: (fraction: number) => void) {

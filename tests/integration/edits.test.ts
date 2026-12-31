@@ -22,7 +22,7 @@ import { mainTrack } from '../../src/core/tracks.ts';
 import { preparationIdle } from '../../src/server/assets.ts';
 import { editsIdle } from '../../src/server/edits.ts';
 import { exportsIdle } from '../../src/server/exports.ts';
-import { resumeWork } from '../../src/server/startup.ts';
+import { resumeWork } from '../../src/server/resume.ts';
 import { call, createProject, expectFailure, listMedia, upload } from '../support/api.ts';
 import { Failure, FakeClaude, REFUSAL } from '../support/claude.ts';
 import { ask, BRIEF, editIn, finished, getEdit, getProject, listEdits, projectWith, start, videoOf } from '../support/edits.ts';

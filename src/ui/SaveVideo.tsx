@@ -6,7 +6,7 @@ interface SaveVideoProps {
   className: string;
 }
 
-/** Hands a finished video over. The app for phones has another one, because there it is no download: src/phone/SaveVideo.tsx. */
+/** Hands a finished video over. The app for phones has another one, because there it is no download: src/phone/instead/ui/SaveVideo.tsx. */
 export function SaveVideo({ url, className }: SaveVideoProps) {
   return (
     <a href={`${url}?download`} download className={className}>

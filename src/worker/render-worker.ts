@@ -3,7 +3,7 @@ import type { ExportStage } from '../core/export.ts';
 import { toolchains } from '../server/ffmpeg.ts';
 import { remove, writeJson } from '../server/files.ts';
 import { faultOf } from './check.ts';
-import { hostJob } from './host.ts';
+import { hostJob, type Run } from './host.ts';
 import { joinVideo } from './join.ts';
 import type { RenderJob, RenderReport } from './messages.ts';
 import { mixSound } from './mixdown.ts';
@@ -13,7 +13,7 @@ import { drawParts, PARTS_FILE, type NamedPart } from './parts.ts';
 
 type Report = (stage: ExportStage, fraction: number) => void;
 
-hostJob<RenderJob, RenderReport>(async (job, context) => {
+export const run: Run<RenderJob, RenderReport> = async (job, context) => {
   let last = '';
   const report: Report = (stage, value) => {
     const fraction = Math.floor(value * 1000) / 1000;
@@ -22,7 +22,8 @@ hostJob<RenderJob, RenderReport>(async (job, context) => {
     last = key;
   };
   await render(job, context.signal, report);
-});
+};
+hostJob(run);
 
 async function render(job: RenderJob, cancelled: AbortSignal, report: Report): Promise<void> {
   report('preparing', 0);

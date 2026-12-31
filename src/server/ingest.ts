@@ -1,12 +1,30 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Metadata, Sharp } from 'sharp';
-import type { MediaInfo, QuarterTurns, ThumbnailStrip } from '../core/asset.ts';
+import type { QuarterTurns } from '../core/asset.ts';
 import { clamp } from '../core/time.ts';
 import { HttpError } from './errors.ts';
 import { ffmpeg, numberedFiles, probe, toolchains, type ProbeResult, type ProbeStream, type Toolchain } from './ffmpeg.ts';
 import { listDirectory, remove } from './files.ts';
 import { openHeic } from './heic.ts';
+import {
+  BACKGROUND,
+  constantFrameRate,
+  COVER_LONG_SIDE,
+  coverSecond,
+  earliestDate,
+  PEAKS_PER_SECOND,
+  PHOTO_LONG_SIDE,
+  plausibleDate,
+  PREVIEW_LONG_SIDE,
+  STRIP_COLUMNS,
+  stripCell,
+  stripCells,
+  turned,
+  unreadable,
+  type PreparedMedia,
+  type PrepareOptions,
+} from './prepared.ts';
 import { sharp } from './sharp.ts';
 
 /**
@@ -26,42 +44,12 @@ import { sharp } from './sharp.ts';
  * those that somebody turned.
  */
 
-export interface PreparedMedia {
-  media: MediaInfo;
-  picture: 'preview.mp4' | 'preview.webp' | null;
-  renderPicture: 'original' | 'render.mp4' | 'render.webp' | null;
-  hasAudioFile: boolean;
-  strip: Omit<ThumbnailStrip, 'url'> | null;
-  peaksPerSecond: number | null;
-  /** When the camera recorded it, as 2026-07-12T14:03:20. */
-  recordedAt?: string | null;
-  /** How the picture was turned. Missing when it is as it was recorded. */
-  turn?: QuarterTurns;
-}
-
-interface PrepareOptions {
-  /** Added to how the camera says that it was held. */
-  turn?: QuarterTurns;
-  signal?: AbortSignal;
-  onProgress?: (fraction: number) => void;
-}
-
 const PREVIEW_SHORT_SIDE = 720;
 const HDR_RENDER_SHORT_SIDE = 1080;
 const RENDER_SHORT_SIDE = 2160;
-const MAX_FPS = 60;
 /** A broken file can claim to be much longer, and its gaps would be filled until the disk is full. */
 const MAX_SECONDS = 24 * 60 * 60;
-/** Longest side of a photo in the export. */
-const PHOTO_LONG_SIDE = 3840;
-const STRIP_HEIGHT = 90;
-const STRIP_COLUMNS = 10;
-const MAX_STRIP_CELLS = 120;
-const PEAKS_PER_SECOND = 100;
 const PEAK_SAMPLE_RATE = 8000;
-
-const unreadable = () =>
-  new HttpError(422, 'unreadable_media', 'Bu dosya açılamadı. Dosya bozuk olabilir veya biçimi desteklenmiyor.');
 
 export async function prepareMedia(
   input: string,
@@ -135,11 +123,11 @@ async function prepareImage({ input, metadata }: Photo, directory: string, turn:
     isTransparent = metadata.hasAlpha && !(await photo().stats()).isOpaque;
     await Promise.all([
       photo().webp({ quality: 92 }).toFile(path.join(directory, 'render.webp')),
-      fitted(photo(), 1600).webp({ quality: 85 }).toFile(path.join(directory, 'preview.webp')),
+      fitted(photo(), PREVIEW_LONG_SIDE).webp({ quality: 85 }).toFile(path.join(directory, 'preview.webp')),
       makeCover(photo(), directory),
       photo()
         .resize(strip.width, strip.height, { fit: 'cover' })
-        .flatten({ background: '#1c1c1f' })
+        .flatten({ background: BACKGROUND })
         .jpeg({ quality: 80 })
         .toFile(path.join(directory, 'strip.jpg')),
     ]);
@@ -157,24 +145,6 @@ async function prepareImage({ input, metadata }: Photo, directory: string, turn:
     recordedAt: earliestDate(metadata.exif?.toString('latin1') ?? ''),
     ...(turn !== 0 && { turn }),
   };
-}
-
-/** A quarter turn swaps the sides. */
-function turned({ width, height }: { width: number; height: number }, turn: QuarterTurns): { width: number; height: number } {
-  return turn % 2 === 1 ? { width: height, height: width } : { width, height };
-}
-
-/** Cameras write several dates into a photo. The first one is when it was taken. */
-function earliestDate(text: string): string | null {
-  const dates = text.match(/\d{4}:\d\d:\d\d \d\d:\d\d:\d\d/g) ?? [];
-  return dates.map((date) => plausibleDate(date.replace(':', '-').replace(':', '-'))).filter((date) => date !== null).toSorted()[0] ?? null;
-}
-
-/** Clocks that were never set say 1904, 1970 or 2000. */
-export function plausibleDate(text: string | undefined): string | null {
-  const [, day, time] = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d)/.exec(text ?? '') ?? [];
-  if (!day || !time || day < '2000-01-02' || Number.isNaN(Date.parse(`${day}T${time}Z`))) return null;
-  return `${day}T${time}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -230,11 +200,9 @@ async function prepareWith(
 
   if (picture) {
     const still = file('still.png');
-    // One second in, because many videos open on black. Short ones use the first frame.
-    const at = duration > 2 ? 1 : 0;
     await ffmpeg(tools, file('preview.mp4'), ['-frames:v', '1', '-f', 'image2', '-update', '1', still], {
       signal,
-      inputOptions: ['-ss', String(at)],
+      inputOptions: ['-ss', String(coverSecond(duration))],
     });
     await makeCover(sharp(still), directory);
     await remove(still);
@@ -282,14 +250,8 @@ function parseRatio(text: string | undefined, separator: string): number {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-/** The constant frame rate that suits a source, including phones with a varying one. */
-export function nominalFrameRate(stream: Pick<ProbeStream, 'avg_frame_rate' | 'r_frame_rate'>): number {
-  const average = parseRatio(stream.avg_frame_rate, '/');
-  const base = parseRatio(stream.r_frame_rate, '/');
-  if (base >= 1 && base <= MAX_FPS) return base;
-  if (average === 0) return 30;
-  return [24, 25, 30, 50, 60].find((rate) => average <= rate * 1.02) ?? MAX_FPS;
-}
+export const nominalFrameRate = (stream: Pick<ProbeStream, 'avg_frame_rate' | 'r_frame_rate'>): number =>
+  constantFrameRate({ average: parseRatio(stream.avg_frame_rate, '/'), base: parseRatio(stream.r_frame_rate, '/') });
 
 function describePicture(source: ProbeResult, video: ProbeStream, turn: QuarterTurns): Picture {
   const pixelAspect = parseRatio(video.sample_aspect_ratio, ':') || 1;
@@ -389,14 +351,10 @@ function videoOutput(stream: ProbeStream, picture: Picture, purpose: 'preview' |
 /* Timeline artwork                                                    */
 /* ------------------------------------------------------------------ */
 
-function stripCell(width: number, height: number): { width: number; height: number } {
-  return { width: clamp(Math.round((STRIP_HEIGHT * width) / height), 24, 320), height: STRIP_HEIGHT };
-}
-
 async function makeCover(picture: Sharp, directory: string): Promise<void> {
   await picture
-    .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true })
-    .flatten({ background: '#1c1c1f' })
+    .resize({ width: COVER_LONG_SIDE, height: COVER_LONG_SIDE, fit: 'inside', withoutEnlargement: true })
+    .flatten({ background: BACKGROUND })
     .jpeg({ quality: 80 })
     .toFile(path.join(directory, 'cover.jpg'));
 }
@@ -409,7 +367,7 @@ async function makeStrip(
   signal: AbortSignal | undefined,
 ): Promise<PreparedMedia['strip']> {
   const cell = stripCell(picture.width, picture.height);
-  const wanted = clamp(Math.round(duration), 1, MAX_STRIP_CELLS);
+  const wanted = stripCells(duration);
   const frames = path.join(directory, 'strip-frames');
   await remove(frames);
   await mkdir(frames);
@@ -433,7 +391,7 @@ async function makeStrip(
         width: columns * cell.width,
         height: Math.ceil(names.length / columns) * cell.height,
         channels: 3,
-        background: '#1c1c1f',
+        background: BACKGROUND,
       },
     })
       .composite(
