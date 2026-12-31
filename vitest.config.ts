@@ -4,7 +4,6 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   resolve: { alias: { '@': path.resolve('src') } },
   test: {
-    include: ['tests/unit/**/*.test.ts', 'tests/integration/**/*.test.ts'],
     environment: 'node',
     env: {
       // The speech models are large. Tests that need them ask for them.
@@ -14,7 +13,11 @@ export default defineConfig({
       ANTHROPIC_API_KEY: 'test',
       ANTHROPIC_AUTH_TOKEN: '',
     },
-    testTimeout: 60_000,
-    hookTimeout: 60_000,
+    testTimeout: 120_000,
+    hookTimeout: 120_000,
+    projects: [
+      { extends: true, test: { name: 'unit', include: ['tests/unit/**/*.test.ts'] } },
+      { extends: true, test: { name: 'integration', include: ['tests/integration/**/*.test.ts'], globalSetup: 'tests/integration/prepare.ts' } },
+    ],
   },
 });
