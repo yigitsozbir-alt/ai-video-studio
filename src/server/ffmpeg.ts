@@ -163,6 +163,7 @@ export interface ProbeStream {
   sample_aspect_ratio?: string;
   avg_frame_rate?: string;
   r_frame_rate?: string;
+  time_base?: string;
   channels?: number;
   duration?: string;
   color_transfer?: string;
@@ -188,6 +189,8 @@ export interface ProbeResult {
   streams: ProbeStream[];
   /** Only with the option -show_stream_groups, which FFmpeg knows from version 7.1 on. */
   stream_groups?: ProbeStreamGroup[];
+  /** Only with options that ask for them. */
+  packets?: Array<{ pts?: number }>;
   format: { format_name?: string; duration?: string; tags?: Record<string, string | undefined> };
 }
 

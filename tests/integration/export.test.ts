@@ -25,7 +25,7 @@ import { preparationIdle } from '../../src/server/assets.ts';
 import { exportsIdle } from '../../src/server/exports.ts';
 import { sharp } from '../../src/server/sharp.ts';
 import { call, createProject, expectFailure, listMedia, upload } from '../support/api.ts';
-import { ffmpegBundled, makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';
+import { ffmpegBundled, makeVideo, pictureTimes, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';
 
 const BROWSER = installedHeadlessShell();
 let root: string;
@@ -104,6 +104,7 @@ async function download(job: ExportJob): Promise<string> {
   expect(content.length).toBe(finished.size);
   const file = path.join(root, `${job.id}.mp4`);
   await writeFile(file, content);
+  expect(await pictureTimes(file)).toEqual(Array.from({ length: Math.round(job.duration * job.fps) }, (_, index) => index));
   return file;
 }
 
@@ -193,10 +194,19 @@ describe('exporting', () => {
     const [{ until }] = partsOf(changed) as [Part];
     const { name } = (JSON.parse(await readFile(path.join(root, 'data/projects', projectId, 'exports', whole.id, 'parts.json'), 'utf8')) as Array<{ name: string }>)[0]!;
     expect(kept).toContain(`${name}.mp4`);
-    await makeVideo(path.join(parts, `${name}.mp4`), { id: 9, frames: until, width: 1280, height: 720 });
+    const likeRemotion = ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-video_track_timescale', '90000'];
+    const planted = { id: 9, width: 1280, height: 720, encode: likeRemotion };
+    await makeVideo(path.join(parts, `${name}.mp4`), { ...planted, frames: until });
     const finished = await download(await render(changed));
     expect(await readFrames(finished)).toEqual([...numbered(9, 0, until), ...framesOf(changed).slice(until)]);
     await expect(readdir(parts)).rejects.toThrow();
+
+    // A part that lacks a picture is not used.
+    await mkdir(parts);
+    await makeVideo(path.join(parts, `${name}.mp4`), { ...planted, id: 8, frames: until - 1 });
+    const frames = await readFrames(await download(await render(changed)));
+    expect(frames.filter((frame) => frame.startsWith('8:'))).toEqual([]);
+    expect(frames.slice(until)).toEqual(framesOf(changed).slice(until));
   }, 240_000);
 
   it('keeps colours, fits pictures and fades to the background', async () => {

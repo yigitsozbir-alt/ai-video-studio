@@ -7,9 +7,10 @@ import { createId } from '../core/ids.ts';
 import { partsOf, sceneOf, type Part, type Scene } from '../core/scene.ts';
 import { clamp } from '../core/time.ts';
 import { ffmpeg, type Toolchain } from '../server/ffmpeg.ts';
-import { listDirectory, putInPlace, readJson } from '../server/files.ts';
+import { listDirectory, putInPlace, readJson, remove } from '../server/files.ts';
 import { mapLimited } from '../server/parallel.ts';
 import { compositionFingerprint } from './bundle.ts';
+import { faultOf } from './check.ts';
 import type { RenderJob } from './messages.ts';
 import { reducePhotos } from './photos.ts';
 import { openStudio, VIDEO_FORMAT } from './studio.ts';
@@ -23,6 +24,9 @@ import { openStudio, VIDEO_FORMAT } from './studio.ts';
 
 /** Parts of a finished video, written next to it. */
 export const PARTS_FILE = 'parts.json';
+
+/** Steps in a second, as Remotion writes them. Joined parts all have to count time the same way. */
+const TIME_SCALE = 90_000;
 
 export interface NamedPart extends Part {
   name: string;
@@ -44,11 +48,29 @@ interface Setup {
 export async function drawParts(job: RenderJob, setup: Setup): Promise<DrawnPart[]> {
   const parts = await planParts(job);
   await mkdir(job.parts, { recursive: true });
-  await takeFromEarlier(job, parts, setup);
   const present = new Set(await listDirectory(job.parts));
-  const missing = unique(parts).filter(({ file }) => !present.has(path.basename(file)));
+  const ways = [
+    async ({ file }: PlannedPart) => present.has(path.basename(file)),
+    await takingFromEarlier(job, setup),
+  ];
+  let missing = unique(parts);
+  for (const isThere of ways) {
+    const found = await mapLimited(missing, 4, async (part) => (await isThere(part)) && isWhole(part, job, setup));
+    missing = missing.filter((_, index) => !found[index]);
+  }
   if (missing.length > 0) await draw(job, missing, setup);
   return parts;
+}
+
+/** A damaged part is removed, so that it is drawn again. */
+async function isWhole({ file, from, until }: PlannedPart, { document }: RenderJob, { tools, signal }: Setup): Promise<boolean> {
+  const plan = { frames: until - from, fps: document.settings.fps, tools, signal };
+  const fault = await faultOf(file, plan).catch((error: unknown) => String(error));
+  signal.throwIfAborted();
+  if (fault === null) return true;
+  console.warn(`A part of the film cannot be used, ${fault}: ${file}`);
+  await remove(file);
+  return false;
 }
 
 interface PlannedPart extends DrawnPart {
@@ -64,7 +86,7 @@ async function planParts({ document, files, parts: folder, crf, shortSide }: Ren
       const file = assetId === null ? undefined : files[assetId];
       return file && [assetId, path.basename(file.picture ?? ''), file.media, file.turn];
     });
-    const look = JSON.stringify([composition, VIDEO_FORMAT, crf, shortSide, scene, sources]);
+    const look = JSON.stringify([composition, VIDEO_FORMAT, TIME_SCALE, crf, shortSide, scene, sources]);
     const name = createHash('sha256').update(look).digest('hex').slice(0, 32);
     return { ...part, scene, name, file: path.join(folder, `${name}.mp4`) };
   });
@@ -73,26 +95,28 @@ async function planParts({ document, files, parts: folder, crf, shortSide }: Ren
 /** A film can show the same twice. */
 const unique = <P extends NamedPart>(parts: P[]): P[] => Array.from(new Map(parts.map((part) => [part.name, part])).values());
 
-/** Takes the parts out of earlier videos of the project that already show them. */
-async function takeFromEarlier({ document, earlier, parts: folder }: RenderJob, parts: PlannedPart[], setup: Setup): Promise<void> {
+/** Takes a part out of an earlier video of the project that already shows it, if there is one. */
+async function takingFromEarlier({ document, earlier }: RenderJob, setup: Setup): Promise<(part: PlannedPart) => Promise<boolean>> {
   const known = new Map<string, Part & { video: string }>();
   for (const directory of earlier) {
     const made = await readJson<NamedPart[]>(path.join(directory, PARTS_FILE)).catch(() => null);
     for (const part of made ?? []) known.set(part.name, { ...part, video: path.join(directory, 'video.mp4') });
   }
-  const present = new Set(await listDirectory(folder));
-  const wanted = unique(parts).filter(({ name, file }) => known.has(name) && !present.has(path.basename(file)));
-  await mapLimited(wanted, 4, async ({ name, file }) => {
+  return async ({ name, file }) => {
+    const source = known.get(name);
+    if (!source) return false;
     const temporary = temporaryName(file);
     try {
-      await takeOut(known.get(name)!, temporary, { ...setup, fps: document.settings.fps });
+      await takeOut(source, temporary, { ...setup, fps: document.settings.fps });
       await putInPlace(temporary, file);
+      return true;
     } catch (error) {
       setup.signal.throwIfAborted();
       // It may have been deleted in the meantime. Then the part is drawn.
-      console.warn(`Could not take a part out of ${known.get(name)!.video}:`, error);
+      console.warn(`Could not take a part out of ${source.video}:`, error);
+      return false;
     }
-  });
+  };
 }
 
 /** A part begins with a complete picture, so it can be copied out of a video as it is. */
@@ -101,7 +125,12 @@ export async function takeOut(
   output: string,
   { tools, signal, fps }: { tools: Toolchain; signal: AbortSignal; fps: number },
 ): Promise<void> {
-  const outputs = ['-map', '0:v:0', '-c', 'copy', '-frames:v', String(until - from), '-f', 'mp4', output];
+  const outputs = [
+    ...['-map', '0:v:0', '-c', 'copy', '-frames:v', String(until - from)],
+    // Joined videos have few steps in a second, and FFmpeg takes each picture of such a video for one step long.
+    ...['-bsf:v', `setts=pts=PTS:dts=DTS:duration=1/(${fps}*TB)`, '-video_track_timescale', String(TIME_SCALE)],
+    ...['-f', 'mp4', output],
+  ];
   await ffmpeg(tools, video, outputs, { signal, inputOptions: ['-ss', (from / fps).toFixed(6)] });
 }
 

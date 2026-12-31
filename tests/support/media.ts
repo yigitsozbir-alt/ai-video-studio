@@ -1,6 +1,7 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type { Region } from 'sharp';
 import { numberedFiles, toolchains } from '../../src/server/ffmpeg.ts';
 import { remove } from '../../src/server/files.ts';
@@ -126,6 +127,16 @@ export async function readFrames(file: string, options: { rotate?: number; crop?
   } finally {
     await remove(directory);
   }
+}
+
+/** When each picture is shown, counted in pictures: 0, 1, 2 and so on if none is early or late. */
+export async function pictureTimes(file: string, fps = 30): Promise<number[]> {
+  const [tools] = await toolchains();
+  const question = ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=time_base:packet=pts', '-of', 'json', file];
+  const { stdout } = await promisify(execFile)(tools!.ffprobe, question, { env: tools!.env, maxBuffer: 1e9 });
+  const { packets, streams } = JSON.parse(stdout) as { packets: Array<{ pts: number }>; streams: [{ time_base: string }] };
+  const steps = Number(streams[0].time_base.split('/')[1]);
+  return packets.map(({ pts }) => (pts * fps) / steps).toSorted((a, b) => a - b);
 }
 
 export async function decodeBarcode(image: Buffer): Promise<string> {

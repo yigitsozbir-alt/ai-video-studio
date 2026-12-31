@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { ExportStage } from '../core/export.ts';
 import { toolchains } from '../server/ffmpeg.ts';
 import { remove, writeJson } from '../server/files.ts';
+import { faultOf } from './check.ts';
 import { hostJob } from './host.ts';
 import type { RenderJob, RenderReport } from './messages.ts';
 import { joinVideo, mixSound } from './mixdown.ts';
@@ -51,6 +52,8 @@ async function render(job: RenderJob, cancelled: AbortSignal, report: Report): P
     report('finishing', 1);
     const { fps, loudness } = job.document.settings;
     await joinVideo(parts.map(({ file }) => file), mix, job.output, { tools, signal, fps, loudness });
+    const fault = await faultOf(job.output, { frames: parts.at(-1)!.until, fps, tools, signal });
+    if (fault) throw new Error(`The finished video is not what was planned: ${fault}`);
     const made: NamedPart[] = parts.map(({ name, from, until }) => ({ name, from, until }));
     await writeJson(path.join(path.dirname(job.output), PARTS_FILE), made);
   } finally {
