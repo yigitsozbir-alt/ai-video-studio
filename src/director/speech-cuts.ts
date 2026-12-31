@@ -1,4 +1,4 @@
-import type { SpokenWord } from '../core/analysis.ts';
+import type { Listening, SpokenWord } from '../core/analysis.ts';
 import { wordsOf, type Source } from './source.ts';
 
 /** Where footage of people who talk can be cut. All times are seconds in the source. */
@@ -77,6 +77,8 @@ export function tighten(source: Source, [from, to]: Span, longest: number): Span
 
 /** Seconds around a written line in which speech that was heard belongs to it. */
 const NEAR = 1.5;
+/** How sure a program has to be of what it heard. */
+const LIKELY = 0.5;
 
 /**
  * When somebody speaks or may be speaking. What was heard as speech but could not
@@ -84,19 +86,26 @@ const NEAR = 1.5;
  */
 function spokenSpans({ listening }: Source): Span[] {
   if (!listening) return [];
-  const { lines, events } = listening;
-  const spans: Span[] = lines.flatMap((line) => line.words.map((word): Span => [word.start, word.end]));
+  const spans: Span[] = listening.lines.flatMap((line) => line.words.map((word): Span => [word.start, word.end]));
   if (spans.length === 0) return [];
+  spans.push(...unwrittenSpeech(listening));
+  for (const { name, start, end, certainty } of listening.events) {
+    if (certainty >= LIKELY && /laugh|giggle|chuckle/i.test(name)) spans.push([start, end]);
+  }
+  return spans.toSorted((a, b) => a[0] - b[0]);
+}
+
+/** Seconds in which somebody seems to speak although the transcript has nothing there. */
+export function unwrittenSpeech({ lines, events }: Listening): Span[] {
+  const spans: Span[] = [];
   for (const { name, start, end, certainty } of events) {
-    if (certainty < 0.5) continue;
-    if (/laugh|giggle|chuckle/i.test(name)) spans.push([start, end]);
-    if (!/speech|conversation|monologue|singing/i.test(name)) continue;
+    if (certainty < LIKELY || !/speech|conversation|monologue|singing/i.test(name)) continue;
     for (let at = start; at < end; at += 1) {
       const until = Math.min(end, at + 1);
       if (lines.every((line) => line.end < at - NEAR || line.start > until + NEAR)) spans.push([at, until]);
     }
   }
-  return spans.toSorted((a, b) => a[0] - b[0]);
+  return spans;
 }
 
 /** What is said in a range, as text. */

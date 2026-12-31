@@ -20,7 +20,7 @@ import { directingPrompt } from './prompts.ts';
 import { filmReport } from './report.ts';
 import { describeReview, reviewFilm } from './review.ts';
 import type { Source, SourceMap } from './source.ts';
-import { cutFrames, drawStory, storyFrames, type DrawStills, type StoryFrame } from './storyboard.ts';
+import { cutFrames, drawStory, onScreen, storyFrames, type DrawStills, type StoryFrame } from './storyboard.ts';
 
 /**
  * The director: a conversation in which the model looks at footage, writes the
@@ -174,8 +174,8 @@ class Director {
   readonly #music: Map<string, Composition>;
   /** The plan as it was written last. It may still have problems. */
   #draft: Record<string, unknown> | null = null;
-  /** The last plan that became a film. */
-  #version: { plan: Plan; compiled: Compiled } | null = null;
+  /** The last plan that became a film, with the music as it was then. */
+  #version: { plan: Plan; compiled: Compiled; music: ReadonlyMap<string, Composition> } | null = null;
   #isBroken = false;
   #versions = 0;
   /** What was said about the version before. */
@@ -191,7 +191,7 @@ class Director {
 
   async run(): Promise<Edit> {
     const { claude, effort, language, onWriting } = this.#options;
-    const system = directingPrompt(language);
+    const system = directingPrompt(language, MOST_VERSIONS);
     const tools = definitions();
     const messages: Message[] = [{ role: 'user', content: await this.#opening() }];
     let idle = 0;
@@ -215,11 +215,12 @@ class Director {
       if (content.length > 0) messages.push({ role: 'user', content: text });
     }
     if (!this.#version) throw new ClaudeError('Claude bu çekimlerden bir kurgu çıkaramadı.');
-    const { summary, decisions, missing } = this.#finished ?? { summary: this.#version.plan.story, decisions: [] };
-    const played = new Map(this.#version.compiled.sounds.map(({ source }) => [source.label, source]));
-    const compositions = [...this.#music.values()].filter(({ label }) => played.has(label));
+    const { plan, compiled, music } = this.#version;
+    const { summary, decisions, missing } = this.#finished ?? { summary: plan.story, decisions: [] };
+    const played = new Map(compiled.sounds.map(({ source }) => [source.label, source]));
+    const compositions = [...music.values()].filter(({ label }) => played.has(label));
     const effects = [...played.values()].filter(({ hit }) => hit !== undefined).map(({ label }) => label);
-    return { ...this.#version, summary, decisions, missing: missing?.trim() || null, compositions, effects };
+    return { plan, compiled, summary, decisions, missing: missing?.trim() || null, compositions, effects };
   }
 
   async #opening(): Promise<Content[]> {
@@ -247,7 +248,7 @@ class Director {
 
   async #runTools(calls: BetaToolUseBlockParam[], { stop_reason: reason }: BetaMessage): Promise<Content[]> {
     const results: BetaToolResultBlockParam[] = [];
-    for (const { id, name, input } of calls) {
+    for (const [index, { id, name, input }] of calls.entries()) {
       const answer = (content: BetaToolResultBlockParam['content'], isError = false) =>
         results.push({ type: 'tool_result', tool_use_id: id, content, ...(isError && { is_error: true }) });
       if (reason !== 'tool_use') {
@@ -255,17 +256,23 @@ class Director {
         answer('This call was cut off because the message became too long. Send it again in smaller parts: a shorter plan first, then change_plan.', true);
         continue;
       }
+      const later = calls.slice(index + 1).map((call) => call.name);
       try {
-        answer(await this.#call(name, input));
+        answer(await this.#call(name, input, later));
       } catch (error) {
         if (!(error instanceof Mistake)) throw error;
         answer(error.message, true);
       }
     }
-    return results;
+    const { plan, compiled } = this.#version ?? {};
+    const isOutdated = compiled?.sounds.some(({ source: { label, assetId } }) => this.#music.has(label) && this.#music.get(label)!.assetId !== assetId);
+    if (!plan || !isOutdated || this.#isBroken || this.#versions >= MOST_VERSIONS) return results;
+    // The plan that should have brought the new music into the film was not accepted.
+    return [...results, { type: 'text', text: 'The film was built again with the new music:' }, ...(await this.#build(plan))];
   }
 
-  async #call(name: string, input: unknown): Promise<Array<Extract<Content, { type: 'text' | 'image' }>>> {
+  /** `later` are the tools that are called after this one in the same message. */
+  async #call(name: string, input: unknown, later: string[]): Promise<Array<Extract<Content, { type: 'text' | 'image' }>>> {
     const tool = Object.hasOwn(TOOLS, name) ? TOOLS[name as ToolName] : null;
     if (!tool) throw new Mistake(`There is no tool "${name}".`);
     const cleaned = withoutNullsExceptChanges(name, input);
@@ -287,7 +294,7 @@ class Director {
       case 'read_words':
         return [this.#readWords(parsed.data as z.infer<typeof wordsSchema>)];
       case 'compose_music':
-        return this.#compose(parsed.data as z.infer<typeof composeSchema>);
+        return this.#compose(parsed.data as z.infer<typeof composeSchema>, { isFollowed: later.some((tool) => tool === 'submit_plan' || tool === 'change_plan') });
       case 'submit_plan':
         return this.#build((parsed.data as z.infer<typeof submitSchema>).plan);
       case 'change_plan':
@@ -385,10 +392,7 @@ class Director {
     const { fps } = compiled.document.settings;
     const last = compiled.shots.at(-1)!.end - 1;
     const moments = [...new Set(seconds.map((at) => Math.min(last, Math.round(at * fps))))].toSorted((a, b) => a - b);
-    const frames: StoryFrame[] = moments.map((frame) => {
-      const { shot } = compiled.shots.find(({ end }) => frame < end)!;
-      return { frame, label: `${(frame / fps).toFixed(2)} ${shot.id}` };
-    });
+    const frames: StoryFrame[] = moments.map((frame) => ({ frame, label: `${(frame / fps).toFixed(2)} ${onScreen(compiled, frame).join('+')}` }));
     for (const id of cuts) {
       const pair = cutFrames(compiled, id);
       if (!pair) throw new Mistake(`There is no cut before a shot "${id}".`);
@@ -402,7 +406,7 @@ class Director {
   /* Music                                                             */
   /* ---------------------------------------------------------------- */
 
-  async #compose({ replaces, score }: z.infer<typeof composeSchema>): Promise<Array<Extract<Content, { type: 'text' | 'image' }>>> {
+  async #compose({ replaces, score }: z.infer<typeof composeSchema>, { isFollowed }: { isFollowed: boolean }): Promise<Array<Extract<Content, { type: 'text' | 'image' }>>> {
     if (replaces !== undefined && !this.#music.has(replaces)) throw new Mistake(`There is no piece "${replaces}" to replace.`);
     const label = replaces ?? `M${1 + Math.max(0, ...[...this.#music.keys()].map((name) => Number(name.slice(1))))}`;
     let composition: Composition;
@@ -415,10 +419,12 @@ class Director {
     this.#music.set(label, composition);
     const use = `Play it in the film with music: [{"id": "music", "source": "${label}"}].`;
     const answer = { type: 'text' as const, text: `The piece is ready. ${label} ${composition.report}\n${use}` };
-    // A film that plays the old version is built again with the new one.
+    // A film that plays the old version is built again with the new one, unless that happens anyway.
     const plan = this.#version?.plan;
     const isPlayed = [...(plan?.music ?? []), ...(plan?.sounds ?? [])].some(({ source }) => source === label);
-    return plan && isPlayed && !this.#isBroken && this.#versions < MOST_VERSIONS ? [answer, ...(await this.#build(plan))] : [answer];
+    if (!plan || !isPlayed || isFollowed || this.#isBroken) return [answer];
+    if (this.#versions >= MOST_VERSIONS) return [{ type: 'text', text: `The piece is ready, but no more versions can be built, so the film keeps the one from before.` }];
+    return [answer, ...(await this.#build(plan))];
   }
 
   get #sources(): SourceMap {
@@ -464,7 +470,7 @@ class Director {
       throw new Mistake(listOf('The film cannot be built from this plan yet. Correct it with change_plan', error.problems));
     }
     const before = this.#version?.plan;
-    this.#version = { plan, compiled };
+    this.#version = { plan, compiled, music: new Map(this.#music) };
     this.#isBroken = false;
     if (isNew) {
       this.#versions += 1;
@@ -477,13 +483,13 @@ class Director {
     const { text, remarks } = filmReport(plan, compiled, { wanted: brief.seconds, known: this.#remarks });
     this.#remarks = new Set(remarks);
     const left = MOST_VERSIONS - this.#versions;
-    const limit = left === 0 ? 'This was the last version that could be built.' : `Only ${left} more ${left === 1 ? 'version' : 'versions'} can be built.`;
+    const limit = left === 0 ? 'This was the last version that can be built.' : `${left} more ${left === 1 ? 'version' : 'versions'} can be built.`;
     const shown = [
       isWhole ? 'Pictures from the film. The labels give the second of the film and what is on screen.' : 'Pictures of what has changed:',
       `Their light with all colours applied, from 0 to 255: ${frames.map(({ label }, index) => `${label} = ${light[index]}`).join(', ')}`,
     ];
     return [
-      { type: 'text' as const, text: left <= 2 ? `${text}\n\n${limit}` : text },
+      { type: 'text' as const, text: `${text}\n\n${limit}` },
       ...(sheets.length > 0 ? [{ type: 'text' as const, text: shown.join('\n') }] : []),
       ...sheets.map(imageOf),
     ];

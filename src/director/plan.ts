@@ -96,14 +96,14 @@ const pictureFields = {
     .max(160)
     .optional()
     .describe(
-      'What has to stay in the frame when the picture is cropped, in words. It is found in the pictures and followed. Name the thing itself and not what flies around it. Left out: the subject from the notes.',
+      'What has to stay in the frame when the picture is cropped, in words, such as "the woman in the red coat". It is looked for in the pictures of exactly this shot and followed, which is more reliable than points that are set by hand. Name the thing itself and not what flies around it. Left out: the subject from the notes.',
     ),
   zoom: z.number().min(1).max(5).optional().describe('Closer crop: 1.3 shows about three quarters of the width.'),
   focus: z
     .strictObject({ x: part, y: part })
     .optional()
     .describe(
-      'Crops by hand instead of following the subject: the point of the source picture that goes to the middle of the frame. 0, 0 is its top left corner, 1, 1 its bottom right corner.',
+      'Crops by hand instead of following the subject, for shots in which subject has not found the right thing: the point of the source picture that goes to the middle of the frame. 0, 0 is its top left corner, 1, 1 its bottom right corner.',
     ),
   rotate: z.number().min(-180).max(180).optional().describe('Degrees, to level a horizon. Needs some zoom to hide the corners.'),
   move: z
@@ -154,13 +154,19 @@ const soundFields = {
     .min(0)
     .max(MOST_VOLUME)
     .optional()
-    .describe('Speech and music are brought to a common loudness first, so 1 is normal, 0.5 is clearly quieter and 0 is silent.'),
-  duck: part.optional().describe('Volume that is left while somebody speaks in another part of the edit. 1 does not go down.'),
+    .describe(
+      '1 is normal, 0.5 clearly quieter, 2 clearly louder and 0 silent. Before that, music and speech that is in the transcript are brought to the same loudness, and everything else to about half of it.',
+    ),
+  duck: part
+    .optional()
+    .describe(
+      'Volume that is left while somebody speaks in another part of the edit. 1 does not go down. It is down when the voice begins, comes back within a second after it and stays down in pauses of up to 1.4 seconds.',
+    ),
 };
 
-const fadeFields = {
-  fadeIn: second.optional().describe('Seconds.'),
-  fadeOut: second.optional().describe('Seconds.'),
+const soundFades = {
+  fadeIn: second.optional().describe('Seconds in which it swells up from silence.'),
+  fadeOut: second.optional().describe('Seconds in which it dies away.'),
 };
 
 const layer = z
@@ -191,7 +197,9 @@ const shotSchema = z.strictObject({
     .min(0.25)
     .max(512)
     .optional()
-    .describe('Instead of out: lasts this many beats of the music that is playing and ends exactly on a beat.'),
+    .describe(
+      'Instead of out: lasts this many beats of the music that is playing and ends exactly on a beat. Lengths in seconds are rounded to whole pictures and drift away from the beat after a few shots, so use this wherever cuts follow music.',
+    ),
   why: z.string().max(400).describe('Why this moment is in the film. The person reads it.'),
   transition: z
     .strictObject({
@@ -219,13 +227,13 @@ const shotSchema = z.strictObject({
     .boolean()
     .optional()
     .describe('True keeps in and out as they are. Otherwise a cut inside of a spoken word moves to the edge of that word.'),
-  soundLead: z.number().min(0).max(10).optional().describe('Seconds its sound starts before its picture.'),
+  soundLead: z.number().min(0).max(10).optional().describe('Seconds its sound starts before its picture. A voice is there at once, everything else swells up.'),
   soundTail: z
     .number()
     .min(0)
     .max(10)
     .optional()
-    .describe('Seconds its sound goes on after its picture. Neither is needed at a transition, which blends the sound already.'),
+    .describe('Seconds its sound goes on after its picture. A voice stays as it is, everything else dies away. Neither is needed at a transition, which blends the sound already.'),
   naturalSound: z
     .boolean()
     .optional()
@@ -234,7 +242,12 @@ const shotSchema = z.strictObject({
     ),
   ...pictureFields,
   ...soundFields,
-  ...fadeFields,
+  fadeIn: second
+    .optional()
+    .describe('Seconds in which the picture comes out of the background colour, together with its sound. For the start of the film or of a chapter. soundLead lets the sound alone swell up.'),
+  fadeOut: second
+    .optional()
+    .describe('Seconds in which the picture goes into the background colour, together with its sound. For the end of the film or of a chapter. soundTail lets the sound alone die away.'),
 });
 export type Shot = z.infer<typeof shotSchema>;
 
@@ -250,7 +263,8 @@ const overlaySchema = z.strictObject({
   ...pictureFields,
   ...soundFields,
   volume: soundFields.volume.describe('0 by default: the sound of the shots below goes on.'),
-  ...fadeFields,
+  fadeIn: second.optional().describe('Seconds in which it appears in front of the shots.'),
+  fadeOut: second.optional().describe('Seconds in which it disappears and shows the shots again.'),
 });
 export type Overlay = z.infer<typeof overlaySchema>;
 
@@ -295,8 +309,8 @@ const titleSchema = z.strictObject({
   opacity: part.optional(),
   rotate: z.number().min(-180).max(180).optional(),
   layer,
-  fadeIn: fadeFields.fadeIn.describe('Seconds, in addition to the animation. 0 by default.'),
-  fadeOut: fadeFields.fadeOut.describe('Seconds. 0.3 by default, 0 with animation none and for titles that stay until the film ends.'),
+  fadeIn: second.optional().describe('Seconds, in addition to the animation. 0 by default.'),
+  fadeOut: second.optional().describe('Seconds. 0.3 by default, 0 with animation none and for titles that stay until the film ends.'),
 });
 export type Title = z.infer<typeof titleSchema>;
 
@@ -314,7 +328,7 @@ const captionsSchema = z.strictObject({
     .max(5000)
     .optional()
     .describe(
-      'Your own wording for lines of the transcript, by their number: to correct what was misheard, or to translate. An empty text leaves the line out.',
+      'Your own wording for lines of the transcript, by their number: to correct what was misheard, to translate, or to show a line that is marked as uncertain. An empty text leaves the line out.',
     ),
   translated: z.boolean().optional().describe('True when lines holds a translation. Lines without one are left out.'),
 });
@@ -333,7 +347,7 @@ const soundSchema = z.strictObject({
   start: anchor.optional().describe('Left out: with the film. The hit of a sound effect falls on this moment, and what leads up to it comes before.'),
   speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional(),
   ...soundFields,
-  ...fadeFields,
+  ...soundFades,
 });
 export type PlanSound = z.infer<typeof soundSchema>;
 
@@ -370,7 +384,11 @@ export const planSchema = z.strictObject({
   shots: z.array(shotSchema).min(1).max(1000).describe('The film, shot after shot without gaps.'),
   overlays: z.array(overlaySchema).max(1000).optional().describe('Pictures in front of the shots.'),
   titles: z.array(titleSchema).max(500).optional(),
-  music: z.array(soundSchema).max(50).optional().describe('Goes down to 0.3 while somebody speaks, unless duck says otherwise.'),
+  music: z
+    .array(soundSchema)
+    .max(50)
+    .optional()
+    .describe('Goes down to 0.3 while somebody speaks, unless duck says otherwise, and dies away in 1.5 s where it is cut off, unless fadeOut does.'),
   sounds: z
     .array(soundSchema)
     .max(500)

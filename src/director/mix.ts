@@ -1,8 +1,7 @@
 import { isPlayingClip } from '../core/document.ts';
-import { soundLevel, soundPieces, speechIntervals, type SpeechMap } from '../core/sound.ts';
+import { soundLevel, soundPieces, speechIntervals, speechRanges } from '../core/sound.ts';
 import { clamp } from '../core/time.ts';
 import { mediaOf, type Compiled } from './compile.ts';
-import { wordsOf } from './source.ts';
 
 /** How loud everything in the film is, worked out from what was measured in the sources. */
 
@@ -37,9 +36,8 @@ export class Mix {
     const { fps } = document.settings;
     this.#step = fps / RATE;
     const byAsset = new Map([...sources.values()].map((source) => [source.assetId, source]));
-    const speech: SpeechMap = Object.fromEntries(
-      [...byAsset].map(([assetId, source]) => [assetId, wordsOf(source).map(({ start, end }) => [start, end] as const)]),
-    );
+    // The same ranges as in the preview and the export, so music goes down here where it does there.
+    const speech = Object.fromEntries([...byAsset].map(([assetId, { listening }]) => [assetId, speechRanges(listening?.lines ?? [])]));
     const spoken = speechIntervals(document, speech);
     for (const piece of soundPieces(document, mediaOf(sources))) {
       const { clip, from, until } = piece;

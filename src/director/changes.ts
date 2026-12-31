@@ -13,9 +13,9 @@ export const changeSchema = z.discriminatedUnion('action', [
     .strictObject({
       action: z.literal('set'),
       id: z.string(),
-      fields: z.record(z.string(), z.unknown()).describe('Fields with their new values. null removes a field.'),
+      fields: z.record(z.string(), z.unknown()).describe('Fields with their whole new values. null removes a field.'),
     })
-    .describe('Changes some fields of an item and leaves the others as they are.'),
+    .describe('Changes some fields of an item and leaves the others as they are. The parts of a field are not kept: a new color replaces the old one completely.'),
   z.strictObject({ action: z.literal('remove'), ids: z.array(z.string()).min(1) }),
   z
     .strictObject({
@@ -31,12 +31,35 @@ export const changeSchema = z.discriminatedUnion('action', [
       action: z.literal('plan'),
       fields: z.record(z.string(), z.unknown()),
     })
-    .describe('Replaces fields of the plan itself, such as look, captions, format, story or a whole list. null removes a field.'),
+    .describe(
+      'Changes fields of the plan itself, such as story, look, captions and format, or replaces a whole list. null removes a field. Of look, captions, their style and format only the parts that you name change, and of captions.lines only the lines that you name.',
+    ),
 ]);
 export type Change = z.infer<typeof changeSchema>;
 
 type Item = { id: string };
 type Draft = Omit<Record<string, unknown>, PlanList> & { [List in PlanList]?: Item[] };
+type Fields = Record<string, unknown>;
+
+/** Fields of the plan that consist of many small settings. */
+const SETTINGS = ['look', 'format', 'captions'];
+
+const isFields = (value: unknown): value is Fields => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Settings with some of them changed. */
+function merged(known: unknown, after: unknown): unknown {
+  if (!isFields(after)) return after;
+  const before = isFields(known) ? known : {};
+  const result: Fields = { ...before, ...after };
+  if (isFields(after.style)) result.style = merged(before.style, after.style);
+  if (Array.isArray(after.lines)) {
+    const nameOf = (line: unknown) => (isFields(line) ? `${String(line.source)}/${String(line.line)}` : '');
+    const changed = new Set(after.lines.map(nameOf));
+    const kept = (Array.isArray(before.lines) ? before.lines : []).filter((line) => !changed.has(nameOf(line)));
+    result.lines = [...kept, ...after.lines.filter((line) => !isFields(line) || line.text !== null)];
+  }
+  return result;
+}
 
 /** The changed plan, still unchecked, and what could not be done. The plan that is given stays as it is. */
 export function changePlan(plan: object, changes: readonly Change[]): { plan: unknown; problems: string[] } {
@@ -57,7 +80,7 @@ export function changePlan(plan: object, changes: readonly Change[]): { plan: un
 
   for (const change of changes) {
     if (change.action === 'plan') {
-      Object.assign(draft, change.fields);
+      for (const [name, value] of Object.entries(change.fields)) draft[name] = SETTINGS.includes(name) ? merged(draft[name], value) : value;
     } else if (change.action === 'set') {
       const list = listOf(change.id);
       if (!list) missing(change.id);

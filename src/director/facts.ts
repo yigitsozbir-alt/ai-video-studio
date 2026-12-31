@@ -1,7 +1,17 @@
 import type { PictureMeasures, SoundEvent, SoundMeasures } from '../core/analysis.ts';
 import { SURE, type Source } from './source.ts';
+import { unwrittenSpeech } from './speech-cuts.ts';
 
 /** Measured facts about a part of a source, in the short words that go to the model. */
+
+/** Width of an upright film next to its height. */
+const UPRIGHT = 9 / 16;
+
+/** How much of a wide picture is left when it fills an upright film. */
+export function uprightShare({ width, height }: { width: number; height: number }): string[] {
+  const share = (UPRIGHT * height) / width;
+  return share >= 0.95 ? [] : [`an upright 9:16 crop shows ${Math.round(share * 100)}% of the width`];
+}
 
 export interface PictureFacts {
   /** Brightness from 0 to 255 of the middle, the darkest and the brightest parts. */
@@ -54,6 +64,8 @@ export function describePicture(facts: PictureFacts): string {
 }
 
 function lightWord({ light, bright }: PictureFacts): string {
+  // A stage, a fire or lamps at night: what matters is lit, only the rest is not.
+  if (light < 50 && bright > 150) return ' (dark around bright parts)';
   if (light < 30) return ' (very dark)';
   if (light < 50) return ' (dark)';
   if (light > 190 || (bright >= 252 && light > 150)) return ' (blown out)';
@@ -82,11 +94,18 @@ function castWords({ u, v }: PictureFacts): string | null {
 export const cutsIn = ({ analysis }: Source, from: number, to: number): number[] =>
   (analysis?.picture?.cuts ?? []).filter((cut) => cut > from + 0.05 && cut < to - 0.05);
 
+/** Below the first, the name of a sound is wrong too often to be of use. Below the second, it is only a guess. */
+const WORTH_SAYING = 0.4;
+const LIKELY = 0.6;
+
+/** What a sound is called, such as "Applause" or "maybe Horse". */
+export const nameOfSound = ({ name, certainty }: SoundEvent): string => (certainty < LIKELY ? `maybe ${name}` : name);
+
 /** What can be heard in a range, the most certain first. */
 export function eventsIn({ listening }: Source, from: number, to: number): SoundEvent[] {
   const best = new Map<string, SoundEvent>();
   for (const event of listening?.events ?? []) {
-    if (event.end <= from || event.start >= to) continue;
+    if (event.end <= from || event.start >= to || event.certainty < WORTH_SAYING) continue;
     const known = best.get(event.name);
     if (!known || known.certainty < event.certainty) best.set(event.name, event);
   }
@@ -115,11 +134,11 @@ export function pictureTimeline(picture: PictureMeasures, from: number, to: numb
   return stretches.map((stretch) => `${stretch.from.toFixed(1)}–${stretch.to.toFixed(1)} ${stretch.words}`);
 }
 
-/** Sounds on one line each, such as "Applause 12–18 (80%)". Speech is left out where it was written down. */
+/** Sounds with the seconds in which they can be heard. */
 export function describeSounds({ listening }: Pick<Source, 'listening'>, from: number, to: number): string[] {
   return (listening?.events ?? [])
-    .filter((event) => event.end > from && event.start < to)
-    .map(({ name, start, end, certainty }) => `${name} ${start.toFixed(0)}–${end.toFixed(0)} (${Math.round(certainty * 100)}%)`);
+    .filter((event) => event.end > from && event.start < to && event.certainty >= WORTH_SAYING)
+    .map((event) => `${nameOfSound(event)} ${event.start.toFixed(0)}–${event.end.toFixed(0)}`);
 }
 
 /** What is not known about the sound of a source. Without it, silence in the notes would be taken for silence in the footage. */
@@ -127,7 +146,23 @@ export function hearingNote({ media, listening }: Pick<Source, 'media' | 'listen
   if (!media.hasAudio) return ['It has no sound.'];
   if (!listening) return ['Nobody could listen to it, so it is not known what can be heard and whether somebody speaks.'];
   const isSpoken = listening.events.some(({ name }) => /speech|conversation|narration|monologue/i.test(name));
-  return isSpoken && listening.lines.length === 0 ? ['Somebody speaks in it, but the words could not be understood.'] : [];
+  if (listening.lines.length === 0) return isSpoken ? ['Somebody speaks in it, but the words could not be understood.'] : [];
+  const missing = joined(unwrittenSpeech(listening)).filter(([from, to]) => to - from >= WORTH_NAMING);
+  if (missing.length === 0) return [];
+  return [`Somebody also seems to speak at ${missing.map(([from, to]) => `${from.toFixed(0)}–${to.toFixed(0)}`).join(', ')}, but the words could not be understood.`];
+}
+
+/** Seconds of speech without a transcript that are worth a word. */
+const WORTH_NAMING = 2;
+
+function joined(spans: ReadonlyArray<readonly [number, number]>): Array<[number, number]> {
+  const result: Array<[number, number]> = [];
+  for (const [from, to] of spans.toSorted((a, b) => a[0] - b[0])) {
+    const last = result.at(-1);
+    if (last && from <= last[1] + 0.5) last[1] = Math.max(last[1], to);
+    else result.push([from, to]);
+  }
+  return result;
 }
 
 /** Values that fit on one line. */

@@ -212,6 +212,61 @@ describe('footage of people who talk', () => {
     expect(tail!.start).toBe(clipEnd(shot));
     expect(tail!.sourceStart).toBe(shot.sourceStart + shot.duration);
   });
+
+  it('lets the sound of a place swell up and die away, but a voice is there at once', () => {
+    const plan = planOf([{ source: 'V1', out: 3 }, { source: 'V2', in: 6, out: 9, soundLead: 1, soundTail: 1.2 }, { source: 'V1', in: 5, out: 8 }]);
+    const [lead, tail] = audioOf(compile(plan));
+    expect(lead).toMatchObject({ duration: 25, fadeIn: 25, fadeOut: 0 });
+    expect(tail).toMatchObject({ duration: 30, fadeIn: 0, fadeOut: 30 });
+    const speaking = video('V2', { lines: [line(5, 'bir iki üç dört beş altı yedi sekiz dokuz on on bir')] });
+    const [before, after] = audioOf(compile(plan, mapOf(V1, speaking)));
+    expect([before!.fadeIn, after!.fadeOut]).toEqual([2, 2]);
+  });
+
+  it('only calls a word cut off when its sound does not go on', () => {
+    const words = video('V3', { lines: [line(3.9, 'yarım kelime')] });
+    const noteOf = (...shots: Array<Record<string, unknown>>) => {
+      const plan = planOf([{ source: 'V3', in: 2, beats: 4 }, ...shots.map((shot) => ({ source: 'V1', out: 3, ...shot }))], { music: [{ id: 'song', source: 'S1' }] });
+      return compile(plan, mapOf(V1, words, music('S1'))).shots[0]!.notes.join();
+    };
+    // Four beats are two seconds.
+    expect(noteOf({})).toMatch(/the word "yarım" is cut off at 4\.00/);
+    expect(noteOf({ source: 'V3', in: 4, out: 6 })).toBe('');
+    const plan = planOf([{ source: 'V3', in: 2, beats: 4, soundTail: 1 }, { source: 'V1', out: 3 }], { music: [{ id: 'song', source: 'S1' }] });
+    expect(compile(plan, mapOf(V1, words, music('S1'))).shots[0]!.notes).toEqual([]);
+  });
+});
+
+describe('words that were not certain', () => {
+  const unsure = video('V3', { lines: [line(2, 'bir iki üç', 0.95), line(6, 'yanlış duyulan', 0.2)], speech: -32 });
+  const shots = [{ source: 'V3', in: 5.9, out: 7 }];
+  const wording = { lines: [{ source: 'V3', line: 2, text: 'doğru yazılan söz' }] };
+  const reportOf = (plan: Plan) => filmReport(plan, compile(plan, mapOf(unsure))).text;
+
+  it('count as said once somebody writes down what they are', () => {
+    expect(reportOf(planOf(shots, { captions: {} }))).toMatch(/left out, because it is not certain what was said: V3 line 2/);
+    expect(reportOf(planOf(shots))).not.toMatch(/says:/);
+    const text = reportOf(planOf(shots, { captions: wording }));
+    expect(text).toMatch(/says: "doğru yazılan söz"/);
+    expect(text).not.toMatch(/not certain/);
+    // The voice is brought to the level of a voice, and not left as a noise in the background.
+    const [guessed, known] = [planOf(shots), planOf(shots, { captions: wording })].map((plan) => mainOf(compile(plan, mapOf(unsure)))[0]!.volume);
+    expect(known).toBeCloseTo(10 ** (12 / 20), 1);
+    expect(guessed).toBeLessThan(known!);
+  });
+
+  it('stay the original ones when the captions translate them', () => {
+    const text = reportOf(planOf(shots, { captions: { ...wording, translated: true } }));
+    expect(text).toMatch(/says: "yanlış duyulan"/);
+    expect(text).toMatch(/captions: [\d.]+ "doğru yazılan söz"/);
+  });
+
+  it('are cut around like any others', () => {
+    const startOf = (captions?: Plan['captions']) => mainOf(compile(planOf([{ source: 'V3', in: 6.12, out: 7.5 }], captions && { captions }), mapOf(unsure)))[0]!.sourceStart / 25;
+    expect(startOf()).toBeCloseTo(6.12, 2);
+    // The second word starts there now.
+    expect(startOf(wording)).toBeCloseTo(6.24, 2);
+  });
 });
 
 describe('pictures in front of the shots', () => {

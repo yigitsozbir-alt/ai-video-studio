@@ -1,6 +1,6 @@
 import { MIN_SPEED } from '../core/document.ts';
 import { STEADY } from './beats.ts';
-import { describeLines, describePicture, describeSounds, eventsIn, hearingNote, loudMoments, pictureFacts } from './facts.ts';
+import { describeLines, describePicture, describeSounds, eventsIn, hearingNote, loudMoments, nameOfSound, pictureFacts, uprightShare } from './facts.ts';
 import type { Footage } from './footage.ts';
 import type { WantedFrame } from './frames.ts';
 import { isMusic } from './levels.ts';
@@ -12,6 +12,8 @@ import type { Moment } from './observe.ts';
 const MANY = 150;
 /** Fewer pictures per second than this do not look like movement. */
 const FLUENT = 24;
+/** Pictures with fewer lines than this have to be enlarged to fill a film. */
+const SMALL = 700;
 
 const s = (second: number) => second.toFixed(1);
 
@@ -23,7 +25,7 @@ export function describeFootage(footage: readonly Footage[]): string {
 function heading({ label, name, kind, media, recordedAt }: Footage): string {
   const facts = [
     kind === 'image' ? 'photo' : kind === 'video' ? `video, ${s(media.duration)} s` : `sound, ${s(media.duration)} s`,
-    ...(kind === 'audio' ? [] : [`${media.width}×${media.height}`]),
+    ...(kind === 'audio' ? [] : [`${media.width}×${media.height}${Math.min(media.width, media.height) < SMALL ? ' (small, so every zoom makes it softer)' : ''}`, ...uprightShare(media)]),
     ...(kind === 'video' ? [slowness(media.fps)] : []),
     ...(recordedAt ? [`recorded ${recordedAt.replace('T', ' ')}`] : []),
   ];
@@ -63,7 +65,7 @@ function momentLine(item: Footage, moment: Moment): string {
   const heard = eventsIn(item, start, end)
     .filter(({ name }) => (listening?.lines.length ?? 0) === 0 || !/speech|conversation|narration/i.test(name))
     .slice(0, 3)
-    .map(({ name, certainty }) => `${name} ${Math.round(certainty * 100)}%`);
+    .map(nameOfSound);
   const loud = analysis?.sound ? loudMoments(analysis.sound, start, end).slice(0, 3).toSorted((a, b) => a - b) : [];
   const facts = [
     ...(analysis?.picture ? [describePicture(pictureFacts(analysis.picture, start, end))] : []),

@@ -26,7 +26,7 @@ import { overlaps } from '../core/transition.ts';
 import { isSoundEffect, soundEffectSource } from '../music/sound-effects.ts';
 import { beatAt, gridOf, timeOfBeat, type BeatGrid } from './beats.ts';
 import { cameraFor, type Sighting } from './camera.ts';
-import { captionsFor } from './caption-lines.ts';
+import { captionsFor, withWordings } from './caption-lines.ts';
 import { cutsIn } from './facts.ts';
 import { levelGain, roleOf } from './levels.ts';
 import {
@@ -165,6 +165,8 @@ const seconds = (value: number) => value.toFixed(2);
 
 class Compiler {
   readonly #plan: Plan;
+  /** As they were heard. */
+  readonly #heard: SourceMap;
   readonly #sources: Map<string, Source>;
   readonly #sightings: ReadonlyMap<string, readonly Sighting[]>;
   readonly #fps: number;
@@ -182,7 +184,8 @@ class Compiler {
 
   constructor(plan: Plan, { sources, sightings }: CompileContext) {
     this.#plan = plan;
-    this.#sources = new Map(sources);
+    this.#heard = sources;
+    this.#sources = withWordings(sources, plan.captions);
     this.#sightings = sightings ?? new Map();
     this.#fps = plan.format.fps;
     this.#canvas = ASPECT_RATIOS[plan.format.aspect];
@@ -235,7 +238,7 @@ class Compiler {
         ...lanes('music', music),
       ],
     };
-    const { captions, notes, problems } = captionsFor(this.#plan, document, this.#sources);
+    const { captions, notes, problems } = captionsFor(this.#plan, document, this.#heard);
     document.captions = captions;
     this.#notes.push(...notes);
     this.#problems.push(...problems);
@@ -358,7 +361,9 @@ class Compiler {
         const wanted = `needs ${seconds(to - from)} s of ${shot.source} from ${seconds(from)} on`;
         return problem(`${wanted}, but it ends at ${seconds(limit)}`);
       }
-      const word = this.#volumeOf(shot) > 0 && source ? wordAt(wordsOf(source), to) : undefined;
+      const next = this.#plan.shots[this.#plan.shots.indexOf(shot) + 1];
+      const goesOn = next && ((shot.soundTail && !next.transition) || (next.source === shot.source && Math.abs((next.in ?? 0) - to) < CONTINUES));
+      const word = this.#volumeOf(shot) > 0 && source && !goesOn ? wordAt(wordsOf(source), to) : undefined;
       if (word) notes.push(`the word "${word.text}" is cut off at ${seconds(to)}`);
       return [[from, Math.min(to, limit)]];
     }
@@ -447,11 +452,13 @@ class Compiler {
     return playing.toSorted((a, b) => b.start - a.start)[0]?.grid ?? null;
   }
 
+  /** Smaller parts of a beat only count when they were asked for, because every cut is near one by chance. */
   #beatHere(): number | null {
     const grid = this.#gridHere();
     if (!grid) return null;
+    if (this.#beat?.grid === grid) return this.#beat.at;
     const at = beatAt(grid, this.#cursor / this.#fps);
-    const nearest = Math.round(at * 4) / 4;
+    const nearest = Math.round(at * 2) / 2;
     return Math.abs(at - nearest) * (60 / grid.tempo) <= 1 / this.#fps ? nearest : null;
   }
 
@@ -775,7 +782,9 @@ class Compiler {
     const words = wordsOf(source);
     const range: Span = [pieces[0]!.from, pieces.at(-1)!.to];
     const base = { ...this.#sound(source, range, volume), assetId: source.assetId, speed, duck: shot.duck ?? 1 };
-    const [soft, clips]: [number, AudioClip[]] = [Math.round(this.#fps * SOFT), []];
+    const clips: AudioClip[] = [];
+    // A voice is there at once. Everything else swells up to the picture and dies away after it.
+    const softly = (frames: number, span: Span) => (roleOf(source, span) === 'speech' ? Math.min(frames, Math.round(this.#fps * SOFT)) : frames);
     const blends = 'is left out, because the transition blends the sound already';
 
     if (soundLead > 0 && index > 0) {
@@ -787,7 +796,7 @@ class Compiler {
         clips.push({
           kind: 'audio',
           ...{ id: this.#clipId(shot.id, 'lead'), ...base, start: start - frames, duration: frames },
-          ...{ sourceStart: Math.max(0, sourceStart), fadeIn: Math.min(frames, soft), fadeOut: 0 },
+          ...{ sourceStart: Math.max(0, sourceStart), fadeIn: softly(frames, [wished, range[0]]), fadeOut: 0 },
         });
       }
     }
@@ -802,7 +811,7 @@ class Compiler {
         clips.push({
           kind: 'audio',
           ...{ id: this.#clipId(shot.id, 'tail'), ...base, start: end, duration: frames },
-          ...{ sourceStart, fadeIn: 0, fadeOut: Math.min(frames, soft) },
+          ...{ sourceStart, fadeIn: 0, fadeOut: softly(frames, [last.to, wished]) },
         });
       }
     }

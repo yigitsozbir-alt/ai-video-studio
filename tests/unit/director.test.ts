@@ -6,6 +6,7 @@ import { changedItems, changePlan } from '../../src/director/changes.ts';
 import { ClaudeError, CostMeter, echoOf, explain } from '../../src/director/claude.ts';
 import { compilePlan } from '../../src/director/compile.ts';
 import { describeFootage, overviewFrames } from '../../src/director/dossier.ts';
+import { describeSounds } from '../../src/director/facts.ts';
 import { labelAll, type Footage } from '../../src/director/footage.ts';
 import { groupCells, sizeWithin } from '../../src/director/frames.ts';
 import { joinNotes, partsOf, type Moment, type Observation } from '../../src/director/observe.ts';
@@ -13,7 +14,7 @@ import { describeIssues, planSchema, withoutNulls, type Plan } from '../../src/d
 import { chooseSeconds } from '../../src/director/sampling.ts';
 import { drawSheet, type RawPicture } from '../../src/director/sheet.ts';
 import type { Source } from '../../src/director/source.ts';
-import { cutFrames, drawStory, regularFrames, storyFrames } from '../../src/director/storyboard.ts';
+import { cutFrames, drawStory, onScreen, regularFrames, storyFrames } from '../../src/director/storyboard.ts';
 import { drawSoundEffect, isSoundEffect, SOUND_EFFECTS, soundEffectSource } from '../../src/music/sound-effects.ts';
 import { line, mapOf, music, photo, planOf, video } from '../support/director.ts';
 
@@ -53,6 +54,24 @@ describe('changes to a plan', () => {
     // The plan that was given is still the old one.
     expect(plan.shots[0]!.out).toBe(2);
     expect([...changedItems(planSchema.parse(plan), planSchema.parse(changed))]).toEqual(['s1', 'new', 'x']);
+  });
+
+  it('keep the settings beside the ones they name', () => {
+    const before = {
+      ...plan,
+      look: { grain: 0.2, contrast: 0.1 },
+      captions: { style: { font: 'oswald', size: 0.06 }, lines: [{ source: 'V1', line: 1, text: 'Bir' }, { source: 'V1', line: 2, text: 'İki' }] },
+    };
+    const fieldsAfter = (fields: Record<string, unknown>) => withoutNulls(changePlan(before, [{ action: 'plan', fields }]).plan) as Plan;
+    expect(fieldsAfter({ look: { grain: null, contrast: 0.3 }, format: { aspect: '9:16' } })).toMatchObject({ look: { contrast: 0.3 }, format: { aspect: '9:16', fps: 25 } });
+    expect(fieldsAfter({ look: { grain: null } }).look).toEqual({ contrast: 0.1 });
+    expect(fieldsAfter({ look: null })).not.toHaveProperty('look');
+    expect(fieldsAfter({ captions: { style: { size: 0.08 } } }).captions).toEqual({ ...before.captions, style: { font: 'oswald', size: 0.08 } });
+    // One line gets other words, one goes back to what was heard, one is new.
+    const lines = [{ source: 'V1', line: 1, text: 'Biir' }, { source: 'V1', line: 2, text: null }, { source: 'V2', line: 2, text: 'Üç' }];
+    expect(fieldsAfter({ captions: { lines } }).captions!.lines).toEqual([lines[0], lines[2]]);
+    expect(fieldsAfter({ captions: null })).not.toHaveProperty('captions');
+    expect(withoutNulls(changePlan(plan, [{ action: 'plan', fields: { captions: { lines } } }]).plan)).toMatchObject({ captions: { lines: [lines[0], lines[2]] } });
   });
 
   it('say what they could not find', () => {
@@ -131,14 +150,23 @@ describe('the dossier', () => {
 
   it('tells what can be done with every source', () => {
     const text = describeFootage([dog, talk, footageOf(photo('P1'), null), footageOf(music('S1'), null)]);
-    expect(text).toMatch(/## V1 "V1\.mp4": video, 20\.0 s, 1920×1080, 50 pictures per second, slow motion down to speed 0\.5/);
+    expect(text).toMatch(/## V1 "V1\.mp4": video, 20\.0 s, 1920×1080, an upright 9:16 crop shows 32% of the width, 50 pictures per second, slow motion down to speed 0\.5/);
     expect(text).toMatch(/6\.0–12\.0, best 6\.0–12\.0, peak 7\.4; quality 3, interest 5; wide; .* Upright crop tight\. Problems: soft\. At 7\.2 lands in the water\. \[.*loudest at 7\./);
     expect(text).toMatch(/## V2 .*30 pictures per second, slow motion down to speed 0\.8/);
     // It is upright already.
-    expect(text.split('## V2')[1]!.split('## P1')[0]).not.toMatch(/Upright crop/);
+    expect(text.split('## V2')[1]!.split('## P1')[0]).not.toMatch(/upright .*crop/i);
     expect(text).toMatch(/Transcript:\n1\. 1\.00–1\.70 "merhaba dünya"/);
-    expect(text).toMatch(/## P1 .*photo, 3000×2000\nNobody watched this one/);
+    expect(text).toMatch(/## P1 .*photo, 3000×2000, an upright 9:16 crop shows 38% of the width\nNobody watched this one/);
     expect(text).toMatch(/Music at 120 beats per minute\. A bar lasts 2\.00 s/);
+  });
+
+  it('warns of footage that is too small to be enlarged, and only names sounds that are likely', () => {
+    const small = footageOf(video('V3', { width: 640, height: 360 }), [moment(0, 20)]);
+    const events = [['Applause', 0.8], ['Horse', 0.53], ['Mechanical fan', 0.38]].map(([name, certainty]) => ({ name: String(name), start: 2, end: 6, certainty: Number(certainty) }));
+    const text = describeFootage([{ ...small, listening: { ...small.listening!, events } }]);
+    expect(text).toMatch(/640×360 \(small, so every zoom makes it softer\)/);
+    expect(text).toMatch(/heard: Applause, maybe Horse[\];]/);
+    expect(describeSounds({ listening: { ...small.listening!, events } }, 0, 20)).toEqual(['Applause 2–6', 'maybe Horse 2–6']);
   });
 
   it('only mentions what is dull when there is a lot of footage', () => {
@@ -176,6 +204,12 @@ describe('pictures of the film', () => {
     expect(frames.map(({ label }) => label)).toEqual(['1.1 t1+s1', '3.2 s2', '6.8 s2', '9.0 s3']);
     expect(storyFrames(compiled, 36, new Set(['s3'])).map(({ label }) => label)).toEqual(['9.0 s3']);
     expect(storyFrames(compiled, 3)).toHaveLength(3);
+  });
+
+  it('name everything that can be seen in them', () => {
+    expect(onScreen(compiled, 10)).toEqual(['s1', 't1']);
+    expect(onScreen(compiled, 48)).toEqual(['s1']);
+    expect(onScreen(compiled, 9999)).toEqual(['s3']);
   });
 
   it('show both sides of a cut and the middle of its transition', () => {

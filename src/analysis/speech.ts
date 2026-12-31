@@ -1,7 +1,6 @@
 import { availableParallelism } from 'node:os';
 import sherpa from 'sherpa-onnx-node';
 import type { SoundMeasures, SpokenLine, SpokenWord, Transcriber } from '../core/analysis.ts';
-import type { SpeechRange } from '../core/sound.ts';
 import { alignWords, type AlignedWord, type HeardToken } from './align.ts';
 import { modelFile } from './models.ts';
 import type { Span } from './sound-events.ts';
@@ -282,15 +281,4 @@ function placeWords(words: AlignedWord[], window: SpeechWindow): SpokenWord[] {
     reached = to;
     return { text: words[index]!.text, start: Math.round(from * 1000) / 1000, end: Math.round(to * 1000) / 1000 };
   });
-}
-
-/** When somebody speaks, for music that steps back. */
-export function speechRanges(spans: readonly Span[]): SpeechRange[] {
-  const ranges: Array<[number, number]> = [];
-  for (const { start, end } of spans) {
-    const last = ranges.at(-1);
-    if (last && start - last[1] < 0.6) last[1] = Math.max(last[1], end);
-    else ranges.push([start, end]);
-  }
-  return ranges;
 }

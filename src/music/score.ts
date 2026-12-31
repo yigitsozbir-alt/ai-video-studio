@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { DRUM_NAMES, INSTRUMENT_NAMES, INSTRUMENTS, KIT_NAMES, KITS } from './instruments.ts';
 import { METERS, type Meter } from './pattern.ts';
+import { nameOfNote } from './theory.ts';
 
 /** A piece of music as the composer writes it. The descriptions are read by the model that composes. */
 
@@ -66,7 +67,11 @@ export const scoreSchema = z.strictObject({
 });
 export type Score = z.infer<typeof scoreSchema>;
 
-const catalogue = () => INSTRUMENT_NAMES.map((name) => `${name}: ${INSTRUMENTS[name].about}`).join('\n');
+const catalogue = () =>
+  INSTRUMENT_NAMES.map((name) => {
+    const { about, role, base, centre } = INSTRUMENTS[name];
+    return `${name}: ${about}${role === 'effect' ? '' : ` [${nameOfNote(base)} ${nameOfNote(centre)}]`}`;
+  }).join('\n');
 
 /** How to write a score, for the description of the tool. */
 export const COMPOSING = `Records a piece of music that you write for the film, played by recorded and electronic instruments. Answers with the time of every section. The piece can then be used in the plan like any other sound, and its beats are known exactly.
@@ -102,5 +107,5 @@ kick "x...x...x...x..."
 snare "....x.......x..."
 hat "..x...x...x...x. | % | % | ..x...x...x.x.44"
 
-Instruments:
+Instruments. In brackets are the note from which 1 is counted upwards and the note around which c lies, and octave moves both:
 ${catalogue()}`;

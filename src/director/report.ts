@@ -3,7 +3,7 @@ import { ASPECT_RATIOS, isVisualClip, type Clip, type FontId, type ImageClip, ty
 import { fittedSize } from '../core/framing.ts';
 import { handlesOf } from '../core/source-time.ts';
 import { transitionWindow } from '../core/transition.ts';
-import { nameOfBeat } from './beats.ts';
+import { beatAt, nameOfBeat, timeOfBeat, type BeatGrid } from './beats.ts';
 import { mediaOf, type Compiled, type Piece, type PlacedShot } from './compile.ts';
 import { cutsIn, describePicture, pictureFacts } from './facts.ts';
 import { Mix } from './mix.ts';
@@ -28,6 +28,14 @@ const READABLE = 25;
 const QUOTED = 14;
 /** Pictures that are enlarged more than this look soft. */
 const SOFT = 2.5;
+/** Closer than this is a crop that somebody chose. Below it, small footage is only as soft as it has to be. */
+const CLOSER = 1.1;
+/** Seconds beside a beat that look like a miss. */
+const MISSED = 0.12;
+/** Captions that are written down one by one. */
+const MOST_CAPTIONS = 60;
+/** Letters of a remark that is only repeated. */
+const REPEATED = 110;
 /** Decibels that a voice needs above everything else to be understood without effort. */
 const CLEAR = 6;
 /** A change of loudness at a cut, in decibels, that is heard as a mistake. The seconds on both sides are compared. */
@@ -36,14 +44,17 @@ const JUMP_SECONDS = 0.6;
 
 export function filmReport(plan: Plan, compiled: Compiled, { wanted, known }: ReportOptions = {}): { text: string; remarks: string[] } {
   const { shots, notes, document } = compiled;
-  const { fps } = document.settings;
+  const { fps, aspect } = document.settings;
+  const { width, height } = ASPECT_RATIOS[aspect];
   const mix = new Mix(compiled);
   const total = shots.at(-1)!.end / fps;
+  const others = otherLines(compiled);
   const lines = [
-    `The film is ${round(total)} s long${wanted ? `, asked for: ${round(wanted)} s` : ''}. ${shots.length} shots, ${round(total / shots.length)} s on average.`,
+    `The film is ${round(total)} s long${wanted ? `, asked for: ${round(wanted)} s` : ''}. ${shots.length} shots, ${round(total / shots.length)} s on average. It is drawn in ${width}×${height}.`,
     '',
     'Shots, as film seconds | source seconds | what was measured there. "heard" is how loud everything is in the mix:',
     ...shots.map((shot) => shotLine(shot, compiled, mix)),
+    ...(others.length > 0 ? ['', 'Everything else, as film seconds:', ...others] : []),
   ];
   const remarks = [...notes, ...remarksOn(plan, compiled, mix)];
   const fresh = remarks.filter((text) => !known?.has(text));
@@ -53,13 +64,17 @@ export function filmReport(plan: Plan, compiled: Compiled, { wanted, known }: Re
   return { text: lines.join('\n'), remarks };
 }
 
-const brief = (text: string) => (text.length <= 70 ? text : `${text.slice(0, 66).trimEnd()} …`);
+/** The first sentence of a remark, which says what it is about. */
+function brief(text: string): string {
+  const first = text.split('. ')[0]!;
+  return first.length <= REPEATED ? first : `${first.slice(0, first.lastIndexOf(' ', REPEATED))} …`;
+}
 
 function shotLine(placed: PlacedShot, { sounds, document }: Compiled, mix: Mix): string {
   const { shot, source, speed, pieces, start, end, beat, notes } = placed;
   const { fps } = document.settings;
   const [first, last] = [pieces[0]!, pieces.at(-1)!];
-  const parts = [`${shot.id}: ${round(start / fps)}–${round(end / fps)}`];
+  const parts = [`${shot.id}: ${exact(start / fps)}–${exact(end / fps)}`];
   if (!source) parts.push('empty screen');
   else if (source.kind === 'image') parts.push(source.label);
   else parts.push(`${source.label} ${first.from.toFixed(2)}–${last.to.toFixed(2)}${speed === 1 ? '' : ` at speed ${speed}`}`);
@@ -71,7 +86,7 @@ function shotLine(placed: PlacedShot, { sounds, document }: Compiled, mix: Mix):
     if (cuts.length > 0) facts.push(`the source itself cuts at ${cuts.map((cut) => cut.toFixed(2)).join(', ')}`);
   }
   const grid = sounds.findLast(({ grid: beats, start: from }) => beats && from <= start)?.grid;
-  if (grid && beat !== null) facts.push(`starts on ${beat % 1 === 0 ? nameOfBeat(grid, beat) : `beat ${beat % 1} after ${nameOfBeat(grid, Math.floor(beat))}`}`);
+  if (grid) facts.push(...beatWords(grid, beat, start / fps));
   if (facts.length > 0) parts.push(facts.join('; '));
 
   const layers = mix.layers(start, end);
@@ -85,6 +100,49 @@ function shotLine(placed: PlacedShot, { sounds, document }: Compiled, mix: Mix):
   ].join('\n');
 }
 
+function beatWords(grid: BeatGrid, beat: number | null, second: number): string[] {
+  if (beat !== null) {
+    const whole = Math.floor(beat);
+    const rest = beat - whole;
+    return [`starts ${rest === 0 ? 'on' : rest === 0.5 ? 'half a beat after' : `${exact(rest)} beats after`} ${nameOfBeat(grid, whole)}`];
+  }
+  const nearest = Math.round(beatAt(grid, second));
+  const late = second - timeOfBeat(grid, nearest);
+  return Math.abs(late) > MISSED ? [] : [`starts ${Math.abs(late).toFixed(2)} s ${late > 0 ? 'after' : 'before'} ${nameOfBeat(grid, nearest)}`];
+}
+
+/** When everything comes and goes that is not a shot. */
+function otherLines({ document, items, shots, overlays, sounds }: Compiled): string[] {
+  const { fps } = document.settings;
+  const when = (from: number, until: number) => `${exact(from / fps)}–${exact(until / fps)}`;
+  const titles = document.tracks.flatMap((track) => track.clips).flatMap((clip) => (clip.kind === 'text' && clip.text.trim() !== '' ? [clip] : []));
+  const lines = [
+    ...overlays.map(({ overlay, source, from, to, start, end }) => {
+      const below = shots.filter((shot) => shot.start < end && shot.end > start).map(({ shot }) => shot.id);
+      const range = source.kind === 'image' ? '' : ` ${from.toFixed(2)}–${to.toFixed(2)}`;
+      return { at: start, text: `${overlay.id}: ${when(start, end)} | ${source.label}${range} | in front of ${below.join(', ')}` };
+    }),
+    ...titles.map(({ id, text, start, duration }) => ({ at: start, text: `${items[id]!}: ${when(start, start + duration)} | "${text.replaceAll('\n', ' / ')}"` })),
+    ...sounds.map(({ sound, source, from, start, end }) => {
+      const hit = source.hit === undefined || source.hit <= from ? '' : `, hits at ${exact(start / fps + (source.hit - from) / (sound.speed ?? 1))}`;
+      return { at: start, text: `${sound.id}: ${when(start, end)} | ${source.label}${from > 0 ? ` from ${from.toFixed(2)} on` : ''}${hit}` };
+    }),
+  ];
+  return [...lines.toSorted((a, b) => a.at - b.at).map(({ text }) => text), ...captionTimes(document)];
+}
+
+/** When every caption comes, or only how many there are when there are too many. */
+export function captionTimes(document: Compiled['document']): string[] {
+  const { settings, captions } = document;
+  if (!captions || captions.hidden) return [];
+  const cues = captionCues(document);
+  const [first, last] = [cues[0], cues.at(-1)];
+  if (!first || !last) return ['captions: none, because no words of the transcript can be heard'];
+  const time = (frame: number) => exact(frame / settings.fps);
+  if (captions.style.wordsAtOnce !== null || cues.length > MOST_CAPTIONS) return [`captions: ${cues.length} of them from ${time(first.from)} to ${time(last.to)}`];
+  return [`captions: ${cues.map(({ from, words }) => `${time(from)} "${words.map(({ text }) => text).join(' ')}"`).join(' | ')}`];
+}
+
 /* ------------------------------------------------------------------ */
 /* What does not look intended                                         */
 /* ------------------------------------------------------------------ */
@@ -93,6 +151,7 @@ function remarksOn(plan: Plan, compiled: Compiled, mix: Mix): string[] {
   return [
     ...transitionRemarks(compiled),
     ...shotRemarks(compiled),
+    ...fadeRemarks(compiled),
     ...repeatRemarks(compiled),
     ...backgroundRemarks(compiled),
     ...sharpnessRemarks(compiled),
@@ -136,6 +195,18 @@ function shotRemarks({ shots, document }: Compiled): string[] {
       );
     }
     return remarks;
+  });
+}
+
+/** Fades between two pictures. Many think of the sound when they write them. */
+function fadeRemarks({ shots }: Compiled): string[] {
+  return shots.slice(1).flatMap(({ shot, source }, index) => {
+    const before = shots[index]!;
+    const [isRising, isFalling] = [(shot.fadeIn ?? 0) > 0, (before.shot.fadeOut ?? 0) > 0];
+    if (!source || !before.source || isRising === isFalling) return [];
+    return isRising
+      ? [`${shot.id}: fadeIn lets the picture come out of the dark, not only the sound. soundLead lets the sound alone swell up`]
+      : [`${before.shot.id}: fadeOut makes the picture go dark, not only the sound. soundTail lets the sound alone die away`];
   });
 }
 
@@ -220,26 +291,23 @@ function openPart(clips: readonly PictureClip[]): number {
   return open / POINTS ** 2;
 }
 
-/** Crops of small pictures. One line for all of them, because often it cannot be helped. */
+/** Crops that enlarge a picture too much. One line for all of them. */
 function sharpnessRemarks({ document, items, sources }: Compiled): string[] {
   const canvas = ASPECT_RATIOS[document.settings.aspect];
   const media = mediaOf(sources);
   const enlarged = new Map<string, number>();
-  let count = 0;
   for (const clip of document.tracks.flatMap((track) => track.clips)) {
     if (!isPicture(clip)) continue;
     const source = media[clip.assetId];
     if (!source || source.width === 0) continue;
-    count += 1;
     const area = { width: canvas.width * (clip.pane?.width ?? 1), height: canvas.height * (clip.pane?.height ?? 1) };
-    const closest = Math.max(1, ...(clip.motion?.keys ?? []).map(({ scale }) => scale));
-    const times = (fittedSize(source, area, clip.layout.fit).width * clip.layout.scale * closest) / source.width;
-    if (times > SOFT) enlarged.set(items[clip.id]!, Math.max(enlarged.get(items[clip.id]!) ?? 0, times));
+    const closer = clip.layout.scale * Math.max(1, ...(clip.motion?.keys ?? []).map(({ scale }) => scale));
+    const times = (fittedSize(source, area, clip.layout.fit).width * closer) / source.width;
+    if (times > SOFT && closer > CLOSER) enlarged.set(items[clip.id]!, Math.max(enlarged.get(items[clip.id]!) ?? 0, times));
   }
   if (enlarged.size === 0) return [];
-  const [worst, times] = [...enlarged].toSorted((a, b) => b[1] - a[1])[0]!;
-  const which = enlarged.size >= count * 0.7 ? 'most pictures' : [...enlarged.keys()].join(', ');
-  return [`${which}: enlarged more than ${SOFT} times, so soft. The most is ${round(times)} times in ${worst}. Less zoom, whole pictures and boxes keep small footage sharper`];
+  const worst = [...enlarged].toSorted((a, b) => b[1] - a[1]).slice(0, 6);
+  return [`soft because of the zoom, which enlarges the recorded picture this many times: ${worst.map(([id, times]) => `${id} ${round(times)}`).join(', ')}`];
 }
 
 /* ------------------------------------------------------------------ */
@@ -401,3 +469,4 @@ function shorten(text: string): string {
 }
 
 const round = (value: number) => String(Math.round(value * 10) / 10);
+const exact = (value: number) => String(Math.round(value * 100) / 100);

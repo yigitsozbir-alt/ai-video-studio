@@ -24,7 +24,7 @@ import { effectLevel } from '../core/motion.ts';
 import { speedOf } from '../core/source-time.ts';
 import { soundOf } from '../core/timeline.ts';
 import { SOUND_EFFECTS, soundEffectId, soundEffectSource } from '../music/sound-effects.ts';
-import { captionIdsOf, captionStyleOf } from './caption-lines.ts';
+import { captionIdsOf, captionStyleOf, withWordings } from './caption-lines.ts';
 import { compilePlan, placeShots, PlanProblems, type Compiled, type PlacedShot } from './compile.ts';
 import { isMusic, levelGain } from './levels.ts';
 import {
@@ -123,6 +123,10 @@ class Describer {
   readonly #document: ProjectDocument;
   readonly #fps: number;
   readonly #version: MadeVersion | null;
+  /** As they were heard. */
+  readonly #heard: SourceMap;
+  readonly #captions: PlanCaptions | null;
+  /** With the words that the captions put right. */
   readonly #sources: Map<string, Source>;
   readonly #byAsset: ReadonlyMap<string, Source>;
   readonly #film: Film;
@@ -151,7 +155,9 @@ class Describer {
     this.#document = document;
     this.#fps = document.settings.fps;
     this.#version = version;
-    this.#sources = new Map(sources);
+    this.#heard = sources;
+    this.#captions = this.#captionsNow();
+    this.#sources = withWordings(sources, this.#captions);
     const clips = document.tracks.flatMap((track) => track.clips);
     const used = new Set(clips.map(assetOf));
     for (const name of SOUND_EFFECTS) if (used.has(soundEffectId(name))) this.#sources.set(name, soundEffectSource(name));
@@ -271,13 +277,15 @@ class Describer {
       ...(settings.background !== '#000000' && { background: settings.background }),
       ...(made?.shotVolume !== undefined && { shotVolume: made.shotVolume }),
       shots: this.#mainTrack(),
+      // Where words begin and end, and how loud a voice is, depends on them as well.
+      ...(this.#captions && { captions: this.#captions }),
     };
     // The beats of music that stays where it is decide how long some shots are.
     const music = (made?.music ?? []).filter(({ id }) => ['kept', 'retouched'].includes(this.#levels.get(id) ?? ''));
     const misjudged = this.#place({ ...plan, music });
     if (misjudged.length > 0) return { plan, wrong: misjudged };
 
-    const [overlays, titles, captions] = [this.#overlays(), this.#titles(), this.#captions()];
+    const [overlays, titles] = [this.#overlays(), this.#titles()];
     const heard = this.#sounds();
     const outOfStep = this.#place({ ...plan, music: heard.music });
     if (outOfStep.length > 0) return { plan, wrong: outOfStep };
@@ -285,7 +293,6 @@ class Describer {
     if (titles.length > 0) plan.titles = titles;
     if (heard.music.length > 0) plan.music = heard.music;
     if (heard.others.length > 0) plan.sounds = heard.others;
-    if (captions) plan.captions = captions;
     if (look) plan.look = changedFields({ ...look, letterbox: look.letterbox ?? undefined }, { ...NEUTRAL_LOOK, letterbox: undefined });
 
     const { result: compiled, wrong } = this.#check(plan, (parsed) => compilePlan(parsed, { sources: this.#sources }));
@@ -566,7 +573,7 @@ class Describer {
     };
   }
 
-  #captions(): PlanCaptions | null {
+  #captionsNow(): PlanCaptions | null {
     const { captions, settings } = this.#document;
     if (!captions || captions.hidden) return null;
     const made = this.#version?.plan.captions;
@@ -580,7 +587,7 @@ class Describer {
     const wordings = new Map((made?.lines ?? []).map((line) => [`${line.source}/${line.line}`, line]));
     const [texts, old] = [captions.lines, before?.lines ?? []].map((lines) => new Map(lines.map(({ id, text }) => [id, text])));
     const spoken = new Set<string>();
-    for (const source of this.#sources.values()) {
+    for (const source of this.#heard.values()) {
       for (const [index, line] of (source.listening?.lines ?? []).entries()) {
         const key = `${source.label}/${index + 1}`;
         spoken.add(key);

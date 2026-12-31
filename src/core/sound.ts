@@ -8,6 +8,20 @@ import { piecesOf, type Piece, type TransitionWindow } from './transition.ts';
 export type SpeechRange = readonly [start: number, end: number];
 export type SpeechMap = Readonly<Record<string, readonly SpeechRange[] | undefined>>;
 
+/** Seconds between two lines that are not worth a break. */
+const JOINED = 0.6;
+
+/** When somebody speaks in a source, from the lines of its transcript. */
+export function speechRanges(lines: ReadonlyArray<{ start: number; end: number }>): SpeechRange[] {
+  const ranges: Array<[number, number]> = [];
+  for (const { start, end } of lines) {
+    const last = ranges.at(-1);
+    if (last && start - last[1] < JOINED) last[1] = Math.max(last[1], end);
+    else ranges.push([start, end]);
+  }
+  return ranges;
+}
+
 /** Fade level (0 to 1) at a frame counted from the start of the clip. */
 export function fadeLevel(clip: Pick<Clip, 'duration' | 'fadeIn' | 'fadeOut'>, frame: number): number {
   let level = 1;

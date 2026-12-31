@@ -4,7 +4,7 @@ import { clamp } from '../core/time.ts';
 import { writeJson } from '../server/files.ts';
 import { mapLimited } from '../server/parallel.ts';
 import { Refusal, type Claude, type Content } from './claude.ts';
-import { describeLines, describeSounds, hearingNote, pictureTimeline } from './facts.ts';
+import { describeLines, describeSounds, hearingNote, pictureTimeline, uprightShare } from './facts.ts';
 import type { Footage } from './footage.ts';
 import { encode } from './sheet.ts';
 import { readFrame, sheetsOf, type FrameOptions, type WantedFrame } from './frames.ts';
@@ -24,13 +24,13 @@ const momentFields = {
   shot: z
     .enum(SHOTS)
     .describe(
-      'How large the subject is. wide: less than a third of the height of the picture, so the place counts as much. medium: up to two thirds, or a person from the waist up. close: it fills the picture. detail: only a part of it fills the picture. aerial: from the air. screen: a recording of a display.',
+      'How large the subject is, in the words of film makers. wide: people from head to toe or smaller, or a place. medium: a person from the knees or the waist up, or a thing with some space around it. close: head and shoulders, or a thing that fills the picture. detail: only a part, such as hands, eyes or a wheel. aerial: from the air. screen: a recording of a display.',
     ),
   subject: z.string(),
   upright: z
     .enum(CROPS)
     .describe(
-      'Whether it still works in an upright crop that shows a third of the width of a wide picture. easy: everything that matters fits. tight: parts of the subject are cut off, but it can be understood. impossible: it needs the whole width.',
+      'Whether it still works in an upright 9:16 crop, which shows as much of the width as is said with the footage. easy: everything that matters fits. tight: parts of the subject are cut off, but it can be understood. impossible: it needs the whole width.',
     ),
   quality: grade,
   interest: grade,
@@ -196,7 +196,7 @@ async function watchPart({ video, from, to, seconds, number, count }: Part, opti
   const sounds = describeSounds(video, from, to);
   const lines = describeLines(video, from, to);
   const facts = [
-    `Video ${label}, file "${name}", ${media.duration.toFixed(1)} s long, ${media.width}×${media.height}, ${Math.round(media.fps)} pictures per second.`,
+    `Video ${label}, file "${name}", ${[`${media.duration.toFixed(1)} s long`, `${media.width}×${media.height}`, `${Math.round(media.fps)} pictures per second`, ...uprightShare(media)].join(', ')}.`,
     ...(count > 1 ? [`This is part ${number} of ${count}: seconds ${from.toFixed(1)} to ${to.toFixed(1)}. Only describe these.`] : []),
     ...(analysis?.picture ? ['', 'Measured (seconds, then the camera and the picture):', ...pictureTimeline(analysis.picture, from, to)] : []),
     ...cutsNote(video, from, to),
@@ -271,7 +271,8 @@ async function describePhotos(photos: Footage[], options: WatchOptions): Promise
   const content: Content[] = [];
   for (const { file, label, name, media } of photos) {
     const picture = await readFrame(file!, 0, { width: 1000, height: 1000 }, options);
-    content.push({ type: 'text', text: `Photo ${label}, file "${name}", ${media.width}×${media.height}:` }, pictureOf(await encode(picture)));
+    const facts = [`${media.width}×${media.height}`, ...uprightShare(media)].join(', ');
+    content.push({ type: 'text', text: `Photo ${label}, file "${name}", ${facts}:` }, pictureOf(await encode(picture)));
   }
   const { photos: found } = await options.claude.ask({ system: photoPrompt(options.language), content, schema: photosSchema, effort: 'medium' });
   return photos.map(({ label }, index) => {

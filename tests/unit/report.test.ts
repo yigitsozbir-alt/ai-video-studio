@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { compilePlan, type Compiled } from '../../src/director/compile.ts';
-import { describeLoudness, hearingNote, loudMoments } from '../../src/director/facts.ts';
+import { describeLoudness, describePicture, hearingNote, loudMoments, pictureFacts, uprightShare } from '../../src/director/facts.ts';
 import { Mix } from '../../src/director/mix.ts';
 import { planSchema, type Plan } from '../../src/director/plan.ts';
 import { filmReport } from '../../src/director/report.ts';
-import { describeReview, soundtrack } from '../../src/director/review.ts';
+import { cutsOf, describeReview, soundtrack } from '../../src/director/review.ts';
 import type { SourceMap } from '../../src/director/source.ts';
 import { line, mapOf, music, photo, planOf, video } from '../support/director.ts';
 
@@ -88,12 +88,10 @@ describe('pictures that do not fill the frame', () => {
     expect(remarksOf(plan, sources)).not.toMatch(/background/);
   });
 
-  it('are named once when they are enlarged too much', () => {
+  it('are only called soft when it was somebody who chose to come closer', () => {
     const small = mapOf(video('V1', { width: 640, height: 360 }));
-    const plan = planOf([{ source: 'V1', out: 2 }, { source: 'V1', in: 4, out: 6, zoom: 2 }]);
-    const remarks = remarksOf(plan, small);
-    expect(remarks.match(/enlarged/g)).toHaveLength(1);
-    expect(remarks).toMatch(/most pictures: enlarged more than 2\.5 times, so soft\. The most is 6 times in s2/);
+    const plan = planOf([{ source: 'V1', out: 2 }, { source: 'V1', in: 4, out: 6, zoom: 2 }, { source: 'V1', in: 8, out: 10, zoom: 1.5 }]);
+    expect(remarksOf(plan, small)).toMatch(/soft because of the zoom, which enlarges the recorded picture this many times: s2 6, s3 4\.5$/m);
   });
 });
 
@@ -119,6 +117,57 @@ describe('titles', () => {
   it('count words and not signs', () => {
     expect(remarksOf(withTitles({ text: '3 – 2', seconds: 1 }), sources)).not.toMatch(/too short/);
     expect(remarksOf(withTitles({ text: 'Bunu bir saniyede kimse okuyamaz', seconds: 1 }), sources)).toMatch(/too short to read 5 words/);
+  });
+});
+
+describe('where everything lands', () => {
+  const sources = mapOf(video('V1', { lines: [line(1, 'bir iki üç'), line(6.5, 'dört beş')] }), video('V2'), music('S1'));
+  const plan = planOf([{ source: 'V1', out: 4 }, { source: 'V1', in: 6, out: 9.08 }, { source: 'V2', in: 3, out: 5 }], {
+    overlays: [{ id: 'o1', source: 'V2', in: 1, out: 2, start: { shot: 's1', second: 3.6 }, why: '' }],
+    titles: [{ id: 't1', text: 'Göç\nyolu', start: { shot: 's1', second: 1 }, seconds: 2 }],
+    ...{ music: [{ id: 'song', source: 'S1' }], sounds: [{ id: 'fx', source: 'riser', start: { shot: 's2' } }], captions: {} },
+  });
+  const linesOf = (one: Plan) => filmReport(one, compile(one, sources)).text.split('\n');
+
+  it('is told of all that is not a shot, too', () => {
+    const lines = linesOf(plan);
+    const others = lines.slice(lines.indexOf('Everything else, as film seconds:') + 1);
+    expect(others.slice(0, 5)).toEqual([
+      'song: 0–9.08 | S1',
+      't1: 1–3 | "Göç / yolu"',
+      // To the frame.
+      expect.stringMatching(/^fx: [\d.]+–[\d.]+ \| riser, hits at (3\.98|4)$/),
+      'o1: 3.6–4.6 | V2 1.00–2.00 | in front of s1, s2',
+      'captions: 1 "bir iki üç" | 4.52 "dört beş"',
+    ]);
+  });
+
+  it('only counts captions that come word by word', () => {
+    expect(linesOf({ ...plan, captions: { style: { wordsAtOnce: 1 } } }).join('\n')).toMatch(/^captions: 5 of them from 1 to [\d.]+$/m);
+  });
+
+  it('says how far a cut is beside the beat, when somebody would hear it', () => {
+    const lines = linesOf(plan);
+    // A beat lasts half a second.
+    expect(lines.find((text) => text.startsWith('s2:'))).toMatch(/starts on bar 3 beat 1/);
+    expect(lines.find((text) => text.startsWith('s3:'))).toMatch(/starts 0\.08 s after bar 4 beat 3/);
+    const third = (change: Record<string, unknown>) =>
+      linesOf({ ...plan, shots: plan.shots.map((shot) => (shot.id === 's2' ? { ...shot, ...change } : shot)) }).find((text) => text.startsWith('s3:'));
+    expect(third({ out: 9.36 })).not.toMatch(/starts/);
+    expect(third({ out: 9.24 })).toMatch(/starts half a beat after bar 4 beat 3/);
+    expect(third({ out: undefined, beats: 6.25 })).toMatch(/starts 0\.25 beats after bar 4 beat 3/);
+  });
+});
+
+describe('fades', () => {
+  const sources = mapOf(video('V1'), video('V2'));
+
+  it('are pointed out where only one side of a cut goes dark', () => {
+    expect(remarksOf(planOf([{ source: 'V1', out: 3 }, { source: 'V2', out: 3, fadeIn: 0.5 }]), sources)).toMatch(/s2: fadeIn lets the picture come out of the dark, not only the sound/);
+    expect(remarksOf(planOf([{ source: 'V1', out: 3, fadeOut: 0.5 }, { source: 'V2', out: 3 }]), sources)).toMatch(/s1: fadeOut makes the picture go dark/);
+    // Out of black at the start, into black at the end, and through black in between.
+    const usual = planOf([{ source: 'V1', out: 3, fadeIn: 1, fadeOut: 0.4 }, { source: 'V2', out: 3, fadeIn: 0.4, fadeOut: 1 }]);
+    expect(remarksOf(usual, sources)).not.toMatch(/fade/);
   });
 });
 
@@ -156,6 +205,26 @@ describe('loudness of the footage', () => {
     expect(hearingNote(mumbled).join()).toMatch(/words could not be understood/);
     expect(hearingNote(video('V1', { lines: [line(1, 'merhaba')] }))).toEqual([]);
   });
+
+  it('is not taken for silence where words are missing', () => {
+    const talk = video('V1', { duration: 40, lines: [line(35, 'bir iki üç')] });
+    const events = [...talk.listening!.events, { name: 'Speech', start: 0, end: 33, certainty: 0.8 }];
+    expect(hearingNote({ ...talk, listening: { ...talk.listening!, events } })).toEqual(['Somebody also seems to speak at 0–33, but the words could not be understood.']);
+  });
+});
+
+describe('measured facts', () => {
+  it('know the light of a stage from the light of a cellar', () => {
+    const facts = pictureFacts(video('V1').analysis!.picture!, 0, 5);
+    expect(describePicture({ ...facts, light: 30, bright: 200 })).toMatch(/light 30 \(dark around bright parts\)/);
+    expect(describePicture({ ...facts, light: 40, bright: 90 })).toMatch(/light 40 \(dark\)/);
+    expect(describePicture({ ...facts, light: 20, bright: 60 })).toMatch(/light 20 \(very dark\)/);
+  });
+
+  it('say how much of a picture an upright film shows', () => {
+    expect(uprightShare({ width: 1920, height: 1080 })).toEqual(['an upright 9:16 crop shows 32% of the width']);
+    expect(uprightShare({ width: 1080, height: 1920 })).toEqual([]);
+  });
 });
 
 describe('the second pair of eyes', () => {
@@ -173,6 +242,29 @@ describe('the second pair of eyes', () => {
       '4.0–10.0 music: "S1.mp3"',
       '4.0 sound effect: impact',
     ]);
+  });
+
+  it('is told what sounds are when they are known', () => {
+    const party = video('V2', { room: -30 });
+    const events = [{ name: 'Applause', start: 0, end: 20, certainty: 0.8 }, { name: 'Horse', start: 0, end: 20, certainty: 0.45 }];
+    const named = mapOf(video('V1', { room: -30 }), { ...party, listening: { ...party.listening!, events } });
+    const both = planOf([{ source: 'V2', out: 3 }, { source: 'V1', out: 6 }], {
+      sounds: [{ id: 'clap', source: 'V2', in: 8, seconds: 2, start: { shot: 's2', second: 1 } }, { id: 'air', source: 'V1', in: 8, seconds: 1, start: { shot: 's2', second: 4 } }],
+    });
+    expect(soundtrack(compile(both, named))).toEqual([
+      'The original sound of the pictures can be heard at 0.0–9.0',
+      '0.0–3.0 in the original sound: Applause',
+      '4.0–6.0 Applause from other footage',
+      '7.0–8.0 a sound from other footage',
+    ]);
+  });
+
+  it('knows every change of picture, also of those in front of a shot', () => {
+    const overlays: Plan['overlays'] = [
+      { id: 'o1', source: 'V2', in: 1, out: 2, start: { shot: 's1', second: 1 }, why: '' },
+      { id: 'o2', source: 'V2', in: 1, out: 2, start: { shot: 's1', second: 2.5 }, why: '', box: { x: 0.6, y: 0.1, width: 0.3, height: 0.3 } },
+    ];
+    expect(cutsOf(compile({ ...plan, overlays }, sources)).map((frame) => frame / 25)).toEqual([1, 2, 4, 7]);
   });
 
   it('speaks in seconds, and the director hears about shots', () => {

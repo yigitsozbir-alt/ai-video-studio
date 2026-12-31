@@ -58,6 +58,14 @@ export function storyFrames({ shots, document, items }: Compiled, most: number, 
   return chosen.map(({ frame, ids }) => ({ frame, label: `${(frame / fps).toFixed(1)} ${ids.join('+')}` }));
 }
 
+/** Names of everything that can be seen in a frame, the shot first. */
+export function onScreen({ shots, document, items }: Compiled, frame: number): string[] {
+  const { shot } = shots.find(({ end }) => frame < end) ?? shots.at(-1)!;
+  const clips = document.tracks.flatMap((track) => (track.hidden ? [] : track.clips));
+  const visible = clips.filter((clip) => isVisualClip(clip) && clip.start <= frame && clip.start + clip.duration > frame).map(({ id }) => items[id]!);
+  return [...new Set([shot.id, ...visible])];
+}
+
 /** What can be seen right before a shot begins and right after it, and in the middle of its transition. Null when there is no such cut. */
 export function cutFrames(compiled: Compiled, id: string): StoryFrame[] | null {
   const { shots, document, items, sources } = compiled;

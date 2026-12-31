@@ -13,7 +13,7 @@ import {
 import { stableId } from '../core/ids.ts';
 import { sourceRange } from '../core/source-time.ts';
 import { clamp } from '../core/time.ts';
-import type { Plan } from './plan.ts';
+import type { Plan, PlanCaptions } from './plan.ts';
 import { isSure, type Source, type SourceMap } from './source.ts';
 
 /** Turns the transcripts of the footage into the captions of a film. */
@@ -51,6 +51,35 @@ export function captionIdsOf(source: Source, index: number): string[] {
   return Array.from({ length: words + 10 }, (_, part) => partId(lineId(source, index), part));
 }
 
+/**
+ * The sources with the lines that the plan puts into words. Those are certain from
+ * then on, not only in the captions but also for cuts, the mix and the reports.
+ */
+export function withWordings(sources: SourceMap, captions: PlanCaptions | null | undefined): Map<string, Source> {
+  const wordings = new Map<string, Map<number, string>>();
+  for (const { source, line, text } of captions?.lines ?? []) {
+    if (text.trim() === '') continue;
+    const known = wordings.get(source);
+    if (known) known.set(line - 1, text.trim());
+    else wordings.set(source, new Map([[line - 1, text.trim()]]));
+  }
+  return new Map(
+    [...sources].map(([label, source]): [string, Source] => {
+      const worded = wordings.get(label);
+      if (!worded || !source.listening) return [label, source];
+      const lines = source.listening.lines.map((line, index): SpokenLine => {
+        const wording = worded.get(index);
+        if (wording === undefined) return line;
+        // What was said stays what it was when the captions translate it.
+        const words = captions?.translated ? line.words : timedWords(captionLine(source, index, line, wording, false));
+        return { ...line, words, certainty: 1 };
+      });
+      return [label, { ...source, listening: { ...source.listening, lines } }];
+    }),
+  );
+}
+
+/** Takes the sources as they were heard, and the plan for what is different from that. */
 export function captionsFor(plan: Plan, document: ProjectDocument, sources: SourceMap): CaptionResult {
   const { captions: wished } = plan;
   const notes: string[] = [];

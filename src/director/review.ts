@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import type { Claude, Content } from './claude.ts';
 import type { Compiled } from './compile.ts';
+import { eventsIn } from './facts.ts';
 import { Mix } from './mix.ts';
 import { pictureOf } from './observe.ts';
 import { REVIEW_PROMPT } from './prompts.ts';
+import { captionTimes } from './report.ts';
+import type { Source } from './source.ts';
 import { saidIn } from './speech-cuts.ts';
 import { drawStory, regularFrames, type DrawStills } from './storyboard.ts';
 
@@ -41,6 +44,8 @@ const MOST_FRAMES = 72;
 const APART = 0.5;
 /** Original sound that is quieter than this is not noticed. */
 const NOTICED = -45;
+/** How sure a program has to be of a sound before it is called by its name. */
+const CERTAIN = 0.5;
 
 export async function reviewFilm({ claude, compiled, drawStills, requests, settings }: ReviewOptions): Promise<Review> {
   const { document, shots } = compiled;
@@ -55,8 +60,9 @@ export async function reviewFilm({ claude, compiled, drawStills, requests, setti
     ...settings,
     '',
     `The film is ${length.toFixed(1)} s long. You see a picture for every ${(length / frames.length).toFixed(2)} s, with its second above it.`,
-    `It cuts at ${shots.slice(1).map(({ start }) => (start / document.settings.fps).toFixed(1)).join(', ') || 'no point'}.`,
+    `It cuts at ${cutsOf(compiled).map((frame) => (frame / document.settings.fps).toFixed(1)).join(', ') || 'no point'}.`,
     ...titlesIn(compiled),
+    ...captionTimes(document),
     '',
     'What can be heard:',
     ...soundtrack(compiled),
@@ -66,6 +72,13 @@ export async function reviewFilm({ claude, compiled, drawStills, requests, setti
 }
 
 const quoted = (request: string) => `<request>\n${request}\n</request>`;
+
+/** Frames at which another picture fills the screen, whether it is a shot or lies in front of one. */
+export function cutsOf({ shots, overlays }: Compiled): number[] {
+  const last = shots.at(-1)!.end;
+  const inFront = overlays.flatMap(({ overlay, start, end }) => (overlay.box ? [] : [start, end]));
+  return [...new Set([...shots.map(({ start }) => start), ...inFront])].filter((frame) => frame > 0 && frame < last).toSorted((a, b) => a - b);
+}
 
 /** The answer for the director, who thinks in shots. */
 export function describeReview({ impression, problems }: Review, { shots, document }: Compiled): string {
@@ -92,6 +105,12 @@ function titlesIn({ document }: Compiled): string[] {
   return ['Titles:', ...titles.map(({ text, start, duration }) => `${(start / fps).toFixed(1)}–${((start + duration) / fps).toFixed(1)} "${text.replaceAll('\n', ' / ')}"`)];
 }
 
+/** Sounds besides words and music, by the names that are most likely right. */
+function namesOf(source: Source, from: number, to: number): string {
+  const events = eventsIn(source, from, to).filter(({ name, certainty }) => certainty >= CERTAIN && !/speech|conversation|narration|monologue|music/i.test(name));
+  return events.slice(0, 2).map(({ name }) => name).join(' and ');
+}
+
 /** Sound in words, because it cannot be shown. */
 export function soundtrack(compiled: Compiled): string[] {
   const { shots, sounds, document } = compiled;
@@ -106,6 +125,8 @@ export function soundtrack(compiled: Compiled): string[] {
     if (!source || !isHeard(shot.id, start, end)) continue;
     const said = pieces.map(({ from, to }) => saidIn(source, [from, to])).filter(Boolean).join(' ');
     if (said) lines.push({ from: start, text: `${time(start)}–${time(end)} is said: "${said}"` });
+    const names = namesOf(source, pieces[0]!.from, pieces.at(-1)!.to);
+    if (names) lines.push({ from: start, text: `${time(start)}–${time(end)} in the original sound: ${names}` });
     const before = original.at(-1);
     if (before?.until === start) before.until = end;
     else original.push({ from: start, until: end });
@@ -113,10 +134,12 @@ export function soundtrack(compiled: Compiled): string[] {
   for (const { sound, source, isMusic, from, start, end } of sounds) {
     if (!isHeard(sound.id, start, end)) continue;
     const speed = sound.speed ?? 1;
-    const said = saidIn(source, [from, from + ((end - start) / fps) * speed]);
+    const until = from + ((end - start) / fps) * speed;
+    const said = saidIn(source, [from, until]);
     if (source.hit !== undefined) lines.push({ from: start, text: `${time(start + Math.max(0, (source.hit - from) / speed) * fps)} sound effect: ${source.label}` });
     else if (isMusic) lines.push({ from: start, text: `${time(start)}–${time(end)} music: "${source.name}"` });
-    else lines.push({ from: start, text: said ? `${time(start)}–${time(end)} a voice says: "${said}"` : `${time(start)}–${time(end)} a sound from other footage` });
+    else if (said) lines.push({ from: start, text: `${time(start)}–${time(end)} a voice says: "${said}"` });
+    else lines.push({ from: start, text: `${time(start)}–${time(end)} ${namesOf(source, from, until) || 'a sound'} from other footage` });
   }
   if (original.length > 0) {
     lines.push({ from: -1, text: `The original sound of the pictures can be heard at ${original.map(({ from, until }) => `${time(from)}–${time(until)}`).join(', ')}` });

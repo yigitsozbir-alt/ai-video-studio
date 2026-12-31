@@ -8,7 +8,8 @@ import { CutFinder } from '../../src/analysis/cuts.ts';
 import { fetchModels, ModelError, modelFile, type ModelName } from '../../src/analysis/models.ts';
 import { motionBetween } from '../../src/analysis/motion-field.ts';
 import { peaksOf } from '../../src/analysis/sound.ts';
-import { linesOf, packWindows, speechRanges } from '../../src/analysis/speech.ts';
+import { linesOf, packWindows } from '../../src/analysis/speech.ts';
+import { speechRanges } from '../../src/core/sound.ts';
 import { JobQueue } from '../../src/server/queue.ts';
 import { temporaryDirectory } from '../support/media.ts';
 
