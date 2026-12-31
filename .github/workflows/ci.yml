@@ -16,7 +16,7 @@ env:
 
 jobs:
   check:
-    name: Lint, tipler, birim testleri
+    name: Lint ve tipler
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -28,39 +28,16 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm run test:unit
 
   # Gerçek FFmpeg ve gerçek render. Chrome Headless Shell'i Remotion kendisi indirir.
-  integration:
-    name: Entegrasyon testleri
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run test:integration
-
-  # Derlenmiş uygulama, masaüstü ve telefon boyutunda, Chromium ve Safari'nin motoru WebKit ile.
-  browser:
-    name: Tarayıcı testleri (${{ matrix.engine }})
-    runs-on: ubuntu-24.04
+  test:
+    name: Birim ve entegrasyon testleri (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - engine: chromium
-            projects: --project=desktop --project=phone
-          - engine: webkit
-            projects: --project=safari --project=iphone
-    # Tarayıcılar içinde hazır. Sürümü package.json'daki @playwright/test ile aynı olmalı.
-    container:
-      image: mcr.microsoft.com/playwright:v1.63.0-noble
-      options: --ipc=host
+        os: [ubuntu-24.04, macos-15, windows-2025]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -68,12 +45,50 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm test
+
+  # Derlenmiş uygulama, masaüstü ve telefon boyutunda, Chromium ve Safari'nin motoru WebKit ile.
+  browser:
+    name: Tarayıcı testleri (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Tarayıcılar kapsayıcının içinde hazır. Sürümü package.json'daki @playwright/test ile aynı olmalı.
+          - name: Linux, Chromium
+            os: ubuntu-24.04
+            container: { image: 'mcr.microsoft.com/playwright:v1.63.0-noble', options: --ipc=host }
+            projects: --project=desktop --project=phone
+          - name: Linux, WebKit
+            os: ubuntu-24.04
+            container: { image: 'mcr.microsoft.com/playwright:v1.63.0-noble', options: --ipc=host }
+            projects: --project=safari --project=iphone
+          - name: macOS, WebKit
+            os: macos-15
+            browser: webkit
+            projects: --project=safari --project=iphone
+          - name: Windows, Chromium
+            os: windows-2025
+            browser: chromium
+            projects: --project=desktop --project=phone
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install ${{ matrix.browser }}
+        if: matrix.browser
       - run: npm run build
       - run: npm run test:e2e -- ${{ matrix.projects }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: tarayici-testleri-${{ matrix.engine }}
+          name: Tarayıcı testleri (${{ matrix.name }})
           path: |
             playwright-report
             test-results

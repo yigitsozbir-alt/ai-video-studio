@@ -61,7 +61,10 @@ export class App {
 
   async startServer(): Promise<void> {
     const { port } = new URL(this.url);
-    const server = spawn('node_modules/.bin/next', ['start', '-p', port], { env: this.#env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', port], {
+      env: this.#env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     this.#server = server;
     for (const stream of [server.stdout, server.stderr]) stream.on('data', (chunk: Buffer) => (this.#output += chunk.toString()));
     for (let attempt = 0; attempt < 300; attempt += 1) {
