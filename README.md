@@ -38,11 +38,11 @@ Kurulum ve API anahtarı gerekmez. Filmi bir sohbetteki Claude yapar: çekimleri
 
 1. Claude uygulamasında **Code** bölümünü açın, tarayıcıda [claude.ai/code](https://claude.ai/code).
 2. Bu depoyu seçip yeni bir oturum başlatın.
-3. Videoları ve fotoğrafları ekleyin veya bir Google Drive bağlantısı yapıştırın. Nasıl bir film istediğinizi yazın, örneğin “Tatilden bir dakikalık, neşeli, dikey bir video”.
+3. Videoları ve fotoğrafları ekleyin veya bir Google Drive bağlantısı yapıştırın, çok dosya varsa Drive daha rahattır. Nasıl bir film istediğinizi yazın, örneğin “Tatilden bir dakikalık, neşeli, dikey bir video”.
 4. Film bitince sohbete MP4 olarak gelir. Dosyayı açın, paylaş menüsünden **Videoyu Kaydet** deyin.
 5. Değişikliği aynı sohbete yazın: “Müzik daha sakin olsun, sondaki yazıyı kaldır.”
 
-- Oturumun makinesi geçicidir, bir süre kullanılmazsa içindekilerle birlikte silinir. Bitmiş filmi hemen kaydedin.
+- Oturumun makinesi geçicidir, bir süre kullanılmazsa içindekilerle birlikte silinir. Bitmiş filmi hemen kaydedin, değişiklikleri de aynı gün isteyin. Silindikten sonra film ancak çekimler yeniden gönderilince değişir.
 - Drive’daki klasör “Bağlantıya sahip olan herkes” ile paylaşılmış olmalıdır, Görüntüleyici yetkisi yeter. Claude hesabınızda Google Drive bağlayıcısı açık olmalı, oturumun ortamı da `drive.usercontent.google.com` adresine izin vermelidir.
 - Claude’un bulut oturumlarını içeren bir planı gerekir. Kullanım o planın kotasından düşer, çok çekim çok kota harcar.
 

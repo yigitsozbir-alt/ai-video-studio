@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { failed, film } from '../support/chat.ts';
@@ -21,7 +21,7 @@ let root: string;
 let folder: string;
 let remove: () => Promise<void>;
 let drive: Server;
-const files = new Map<string, Shared>();
+const files = new Map<string, Shared & { title: string }>();
 const requests: string[] = [];
 
 beforeEach(async () => {
@@ -39,8 +39,11 @@ beforeEach(async () => {
     const content = file.content!.subarray(from);
     response.writeHead(from > 0 ? 206 : 200, { 'content-type': 'video/mp4', 'content-length': content.length });
     if (file.breaksAt === undefined) return response.end(content);
-    response.write(content.subarray(0, file.breaksAt), () => response.destroy());
+    response.write(content.subarray(0, file.breaksAt));
     delete file.breaksAt;
+    // Some systems lose what was not read yet when a connection breaks.
+    const hasArrived = async () => expect((await stat(path.join(folder, `${file.title}.part`))).size).toBeGreaterThan(0);
+    void vi.waitFor(hasArrived, { timeout: 10_000, interval: 10 }).finally(() => response.destroy());
   });
   await new Promise<void>((resolve) => drive.listen(0, '127.0.0.1', resolve));
   vi.stubEnv('DATA_DIR', path.join(root, 'data'));
@@ -57,7 +60,7 @@ afterEach(async () => {
 /** Writes a list down the way the connector to Drive answers. */
 async function list(...entries: Array<{ id: string; title: string; mimeType?: string } & Shared>): Promise<string> {
   const listed = entries.map(({ id, title, mimeType = 'video/mp4', ...file }) => {
-    files.set(id, file);
+    files.set(id, { title, ...file });
     return { id, title, mimeType, ...(file.content && { fileSize: String(file.content.length) }) };
   });
   const name = path.join(root, `list-${entries[0]!.id}.json`);

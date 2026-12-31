@@ -56,7 +56,8 @@ async function questions(count: number): Promise<Question[]> {
 async function reply(answer: Answer): Promise<Question> {
   const [question] = await questions(1);
   await handIn(question!, answer);
-  await questions(0);
+  // The next one may be open as soon as this one is not.
+  await vi.waitFor(() => expect(open).not.toContain(question), { timeout: 10_000, interval: 10 });
   return question!;
 }
 const numbers = async () => (await readdir(directory)).filter((name) => /^\d+$/.test(name)).toSorted();

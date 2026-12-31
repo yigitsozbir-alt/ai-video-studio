@@ -76,7 +76,7 @@ Everything is on disk. After an interruption, or when you are not sure where you
 - Send the MP4 with `SendUserFile`. If you do not have it, name the full path.
 - Say in a few sentences what the film shows, which decisions matter, and everything that `next` wants the person to know. You have not heard the film: music and sound were measured, not listened to. Say that once.
 - On a phone: open the file and choose “Videoyu Kaydet” in the share menu. They should do that soon, because this machine is cleared after a while.
-- They can ask for changes in words.
+- They can ask for changes in words, best on the same day for the same reason.
 
 ## Changes
 
@@ -85,6 +85,8 @@ node scripts/film.ts change --wish "<their words>" [<more footage>]
 ```
 
 It changes the last film, also when footage is added to it. The version before stays in `data/films/`. For a different film from the same footage use `start` with the same files: what you saw in them is known already, and only the directing is new.
+
+**After a longer pause** the machine may be a new one, without the film and the footage. `next` then says that no film was started. Tell the person, fetch the footage again or ask for it once more, and `start` with the old wish and the change in one text. What this chat still knows of your plan makes it quick.
 
 ## When it fails
 
