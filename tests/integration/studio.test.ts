@@ -1,7 +1,8 @@
 import { writeFile } from 'node:fs/promises';
+import type { IncomingMessage } from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { MediaInfo } from '../../src/core/asset.ts';
 import {
   createDocument,
@@ -306,6 +307,69 @@ describe('drawing a document', () => {
     expect(await Promise.all((await studio.renderStills(document, [7], HEIGHT)).map(decodeBarcode))).toEqual(['5:7']);
     expect(openBrowsers()).toHaveLength(1);
   }, 60_000);
+
+  describe('when a connection breaks', () => {
+    const greeting = () => documentOf([track(title('Merhaba', {})), track(clip('numbersasset', { duration: 60 }))]);
+
+    /** Hangs up on requests for such a file, at the servers that are started from now on. Returns how many are still to come. */
+    function hangUp(file: RegExp, times: number): () => number {
+      let left = times;
+      const { listen } = net.Server.prototype;
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      vi.spyOn(net.Server.prototype, 'listen').mockImplementation(function (this: net.Server, ...given: unknown[]) {
+        this.prependListener('request', ({ url, socket }: IncomingMessage) => {
+          if (left === 0 || !file.test(url!)) return;
+          left -= 1;
+          socket.destroy();
+        });
+        return (listen as (...options: unknown[]) => net.Server).apply(this, given);
+      });
+      return () => left;
+    }
+    afterEach(() => vi.restoreAllMocks());
+
+    // Chrome itself asks once more for a file that belongs to a page, but not for the page.
+    it.each([
+      ['page', /index\.html/, 1],
+      ['font', /\.woff2/, 2],
+    ])('loads the %s once more', async (_, file, times) => {
+      const undisturbed = await draw(greeting(), [0, 40]);
+      const left = hangUp(file, times);
+      const pictures = await draw(greeting(), [0, 40]);
+      expect(left()).toBe(0);
+      for (const [index, picture] of pictures.entries()) expect(difference(picture, undisturbed[index]!)).toBeLessThan(0.05);
+      expect(openBrowsers()).toHaveLength(1);
+    });
+
+    it('gives up when that does not help', async () => {
+      const left = hangUp(/index\.html/, 100);
+      await expect(draw(greeting(), [0])).rejects.toThrow(/net::ERR_/);
+      expect(left()).toBe(97);
+      expect(openBrowsers()).toHaveLength(0);
+      vi.restoreAllMocks();
+      expect(await draw(greeting(), [0])).toHaveLength(1);
+    });
+  });
+
+  it('is over when it is closed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const before = openBrowsers().length;
+    const other = await openStudio({
+      files: { numbersasset: { picture: path.join(directory, 'numbers.mp4'), media: media.numbersasset! } },
+      ...{ browserExecutable: installedHeadlessShell() ?? null, signal: abort.signal },
+    });
+    let closing: Promise<void> | null = null;
+    const drawing = other.renderVideo(sceneOf(documentOf([track(clip('numbersasset', { duration: 90 }))]), media), {
+      ...{ shortSide: HEIGHT, crf: 23, licenseKey: null, output: path.join(directory, 'closed.mp4') },
+      onProgress: () => (closing ??= other.close()),
+    });
+    await expect(drawing).rejects.toThrow();
+    await closing;
+    expect(console.warn).not.toHaveBeenCalledWith(expect.stringMatching(/trying again/), expect.anything());
+    expect(openBrowsers()).toHaveLength(before);
+    vi.restoreAllMocks();
+  });
 
   it('answers no other website while it draws', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});

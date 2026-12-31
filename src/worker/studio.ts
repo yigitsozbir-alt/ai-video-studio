@@ -1,3 +1,4 @@
+import { setTimeout as pause } from 'node:timers/promises';
 import { ensureBrowser, makeCancelSignal, openBrowser, renderFrames, renderMedia, selectComposition } from '@remotion/renderer';
 import type { MediaInfo } from '../core/asset.ts';
 import { assetOf, type ProjectDocument } from '../core/document.ts';
@@ -26,6 +27,13 @@ export const VIDEO_FORMAT = {
   colorSpace: 'bt709',
   jpegQuality: 95,
 } as const;
+
+/**
+ * How often something is drawn before it counts as failed. All of it lies on
+ * this computer, so what goes wrong often does so only for a moment, like a
+ * connection to one of the servers here that breaks.
+ */
+const ATTEMPTS = 3;
 
 interface VideoOptions {
   shortSide: number;
@@ -71,8 +79,10 @@ export async function openStudio({ files, browserExecutable, signal, onProgress 
       { picture: picture === null ? null : server.url(picture), media },
     ]),
   );
+  const closed = new AbortController();
+  const over = AbortSignal.any([signal, closed.signal]);
   const { cancel, cancelSignal } = makeCancelSignal();
-  signal.addEventListener('abort', cancel, { once: true });
+  over.addEventListener('abort', cancel, { once: true });
 
   const chrome = { browserExecutable, chromeMode: 'headless-shell', logLevel: 'warn' } as const;
   const browsers = new Set<Browser>();
@@ -85,9 +95,8 @@ export async function openStudio({ files, browserExecutable, signal, onProgress 
     return browser;
   };
   const close = async () => {
-    signal.removeEventListener('abort', cancel);
     // What is still being drawn would take this for a crash, and open another browser.
-    cancel();
+    closed.abort();
     await Promise.allSettled([...Array.from(browsers, (browser) => browser.close({ silent: true })), server.close()]);
   };
   try {
@@ -115,20 +124,36 @@ export async function openStudio({ files, browserExecutable, signal, onProgress 
       timeoutInMilliseconds: 120_000,
     } as const;
     const composition = await selectComposition({ ...shared, id: SCENE_ID });
-    signal.throwIfAborted();
+    over.throwIfAborted();
     return { ...shared, composition, cancelSignal, muted: true };
+  };
+  const takeIdle = (): Browser | undefined => {
+    let browser = idle.pop();
+    while (browser && crashed.has(browser)) browser = idle.pop();
+    return browser;
   };
   const draw = async (
     scene: Scene,
     shortSide: number,
     write: (prepared: Awaited<ReturnType<typeof prepare>>) => Promise<unknown>,
   ): Promise<void> => {
-    let browser = idle.pop();
-    while (browser && crashed.has(browser)) browser = idle.pop();
-    browser ??= await open();
-    // When it crashes, Remotion goes on in another one. That one is gone afterwards.
-    await write(await prepare(browser, scene, shortSide));
-    idle.push(browser);
+    for (let attempt = 1; ; attempt += 1) {
+      let browser = attempt === 1 ? takeIdle() : undefined;
+      try {
+        browser ??= await open();
+        // When it crashes, Remotion goes on in another one. That one is gone afterwards.
+        await write(await prepare(browser, scene, shortSide));
+        idle.push(browser);
+        return;
+      } catch (error) {
+        await browser?.close({ silent: true }).catch(() => {});
+        if (attempt < ATTEMPTS && !over.aborted) {
+          console.warn('Could not draw, trying again in another browser:', error);
+          await pause(attempt * 1000, null, { signal: over }).catch(() => {});
+        }
+        if (attempt === ATTEMPTS || over.aborted) throw error;
+      }
+    }
   };
 
   return {
