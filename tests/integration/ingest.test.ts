@@ -3,6 +3,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { nominalFrameRate, PeakCollector, prepareMedia } from '../../src/server/ingest.ts';
+import { writeHeic } from '../support/heic.ts';
 import { decodeBarcode, ffmpegBundled, makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';
 
 let root: string;
@@ -205,6 +206,83 @@ describe('images', () => {
     await sharp({ create: { width: 50, height: 50, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toFile(logo);
     const second = await prepare(logo);
     expect((await sharp(second.out('render.webp')).metadata()).hasAlpha).toBe(true);
+  });
+});
+
+describe('photos of iPhones', () => {
+  const width = 310;
+  const height = 200;
+  /** Colours that change from left to right and from top to bottom, so no turn and no wrong tile goes unnoticed. */
+  const pixels = Buffer.from(
+    Array.from({ length: width * height }, (_, index) => {
+      const x = (index % width) / width;
+      const y = Math.floor(index / width) / height;
+      return [40 + 180 * x, 40 + 180 * y, x < 0.3 && y < 0.3 ? 230 : 60];
+    }).flat(),
+  );
+  const stored = () => sharp(pixels, { raw: { width, height, channels: 3 } });
+
+  /** Mean and largest difference between two pictures, from 0 to 255. */
+  async function compare(file: string, expected: Buffer) {
+    const [seen, wanted] = await Promise.all(
+      [file, expected].map((input) => sharp(input).removeAlpha().raw().toBuffer({ resolveWithObject: true })),
+    );
+    expect([seen!.info.width, seen!.info.height]).toEqual([wanted!.info.width, wanted!.info.height]);
+    const differences = [...seen!.data].map((value, index) => Math.abs(value - wanted!.data[index]!));
+    const { length } = differences;
+    return { mean: differences.reduce((sum, value) => sum + value, 0) / length, wrong: differences.filter((value) => value > 24).length / length };
+  }
+
+  it.each([
+    { name: 'in one piece', options: {}, upright: () => stored() },
+    { name: 'cut into tiles', options: { tile: 128 }, upright: () => stored() },
+    { name: 'turned to the left', options: { tile: 128, turn: 1 }, upright: () => stored().rotate(270) },
+    { name: 'upside down', options: { tile: 128, turn: 2 }, upright: () => stored().rotate(180) },
+    { name: 'turned to the right', options: { tile: 128, turn: 3 }, upright: () => stored().rotate(90) },
+    { name: 'mirrored left to right', options: { mirror: 'left-right' as const }, upright: () => stored().flop() },
+    { name: 'mirrored top to bottom', options: { tile: 128, mirror: 'top-bottom' as const }, upright: () => stored().flip() },
+    {
+      name: 'turned and then mirrored',
+      options: { tile: 128, turn: 3, mirror: 'left-right' as const },
+      upright: async () => sharp(await stored().rotate(90).png().toBuffer()).flop(),
+    },
+  ])('opens a photo $name', async ({ name, options, upright }) => {
+    const photo = await writeHeic(path.join(root, `${name}.heic`), { pixels, width, height, ...options });
+    const expected = await (await upright()).png().toBuffer();
+    const size = await sharp(expected).metadata();
+    const { prepared, out } = await prepare(photo);
+    expect(prepared).toMatchObject({
+      media: { kind: 'image', width: size.width, height: size.height },
+      picture: 'preview.webp',
+      renderPicture: 'render.webp',
+      strip: { count: 1 },
+    });
+    const difference = await compare(out('render.webp'), expected);
+    expect(difference.mean).toBeLessThan(3);
+    expect(difference.wrong).toBeLessThan(0.005);
+    const cover = await sharp(out('cover.jpg')).metadata();
+    expect([cover.width, cover.height]).toEqual([size.width, size.height]);
+  });
+
+  it('shows the colours of the screen profile it was taken with', async () => {
+    const { icc: profile } = await sharp(await stored().withIccProfile('p3').png().toBuffer()).metadata();
+    const flat = Buffer.from(Array.from({ length: 128 * 128 }, () => [200, 80, 60]).flat());
+    const photo = await writeHeic(path.join(root, 'wide colours.heic'), {
+      ...{ pixels: flat, width: 128, height: 128, profile: profile! },
+    });
+    const { out } = await prepare(photo);
+    const { data } = await sharp(out('render.webp')).raw().toBuffer({ resolveWithObject: true });
+    // The same colour in sRGB, which every browser takes for granted.
+    const middle = [...data.subarray((64 * 128 + 64) * 3, (64 * 128 + 64) * 3 + 3)];
+    for (const [channel, value] of [217, 71, 51].entries()) expect(Math.abs(middle[channel]! - value)).toBeLessThanOrEqual(4);
+  });
+
+  it('says so when the picture in it is damaged', async () => {
+    const photo = await writeHeic(path.join(root, 'damaged.heic'), { pixels, width, height, tile: 128 });
+    const data = await readFile(photo);
+    data.fill(0, data.lastIndexOf('mdat', undefined, 'latin1') + 4);
+    await writeFile(photo, data);
+    await expect(prepare(photo)).rejects.toMatchObject({ status: 422, code: 'unreadable_media' });
   });
 });
 

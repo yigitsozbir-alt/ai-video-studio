@@ -78,7 +78,7 @@ function guessKind(name: string): AssetKind {
   if (['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.flac', '.wma', '.aif', '.aiff'].includes(extension)) {
     return 'audio';
   }
-  return ['.jpg', '.jpeg', '.png', '.webp', '.avif', '.tif', '.tiff'].includes(extension) ? 'image' : 'video';
+  return ['.jpg', '.jpeg', '.png', '.webp', '.avif', '.heic', '.heif', '.tif', '.tiff'].includes(extension) ? 'image' : 'video';
 }
 
 function newAsset(name: string, kind: AssetKind, size: number, status: AssetStatus, time = Date.now()): StoredAsset {

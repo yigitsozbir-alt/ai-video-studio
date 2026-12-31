@@ -1,7 +1,8 @@
 /** File types offered in the picker. The server decides what it can really read. */
 const VIDEO = 'video/*,.mkv,.mov,.m4v,.avi,.webm,.mts,.m2ts';
 const AUDIO = 'audio/*,.mp3,.m4a,.wav,.flac,.ogg,.opus,.aac';
-const IMAGE = 'image/*';
+// Not every system knows the photos of iPhones as pictures.
+const IMAGE = 'image/*,.heic,.heif,.avif';
 
 export const ACCEPT_ALL = [VIDEO, AUDIO, IMAGE].join(',');
 export const ACCEPT_AUDIO = AUDIO;

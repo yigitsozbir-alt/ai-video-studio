@@ -6,6 +6,7 @@ import { clamp } from '../core/time.ts';
 import { HttpError } from './errors.ts';
 import { ffmpeg, probe, toolchains, type ProbeResult, type ProbeStream, type Toolchain } from './ffmpeg.ts';
 import { listDirectory } from './files.ts';
+import { openHeic } from './heic.ts';
 
 /**
  * Turns an upload into files the editor can rely on.
@@ -57,8 +58,8 @@ export async function prepareMedia(
   directory: string,
   { signal, onProgress = () => {} }: PrepareOptions = {},
 ): Promise<PreparedMedia> {
-  const image = await readImage(input);
-  if (image) return prepareImage(input, directory, image);
+  const image = await readImage(input, signal);
+  if (image) return prepareImage(image, directory);
 
   const available = await toolchains();
   if (available.length === 0) {
@@ -84,18 +85,30 @@ export async function prepareMedia(
 
 const IMAGE_FORMATS = new Set(['jpeg', 'png', 'webp', 'heif', 'tiff', 'gif']);
 
-async function readImage(input: string): Promise<Metadata | null> {
+interface Photo {
+  /** What sharp opens: the file itself, or its contents in a form that sharp can read. */
+  input: string | Buffer;
+  metadata: Metadata;
+}
+
+async function readImage(input: string, signal: AbortSignal | undefined): Promise<Photo | null> {
+  let metadata: Metadata;
   try {
-    const metadata = await sharp(input).metadata();
-    // An animated GIF is a short video. SVG is refused: it can carry scripts and links.
-    const isAnimatedGif = metadata.format === 'gif' && (metadata.pages ?? 1) > 1;
-    return IMAGE_FORMATS.has(metadata.format ?? '') && !isAnimatedGif ? metadata : null;
+    metadata = await sharp(input).metadata();
   } catch {
     return null;
   }
+  // An animated GIF is a short video. SVG is refused: it can carry scripts and links.
+  const isAnimatedGif = metadata.format === 'gif' && (metadata.pages ?? 1) > 1;
+  if (!IMAGE_FORMATS.has(metadata.format ?? '') || isAnimatedGif) return null;
+  if (metadata.compression !== 'hevc') return { input, metadata };
+  // The photos of iPhones.
+  const opened = await openHeic(input, metadata.icc, signal);
+  if (!opened) throw unreadable();
+  return { input: opened, metadata: { ...(await sharp(opened).metadata()), exif: metadata.exif } };
 }
 
-async function prepareImage(input: string, directory: string, metadata: Metadata): Promise<PreparedMedia> {
+async function prepareImage({ input, metadata }: Photo, directory: string): Promise<PreparedMedia> {
   const { width, height } = metadata.autoOrient;
   const fitted = (longSide: number) =>
     sharp(input)
@@ -321,7 +334,7 @@ function stripCell(width: number, height: number): { width: number; height: numb
   return { width: clamp(Math.round((STRIP_HEIGHT * width) / height), 24, 320), height: STRIP_HEIGHT };
 }
 
-async function makeCover(picture: string, directory: string): Promise<void> {
+async function makeCover(picture: string | Buffer, directory: string): Promise<void> {
   await sharp(picture)
     .autoOrient()
     .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true })

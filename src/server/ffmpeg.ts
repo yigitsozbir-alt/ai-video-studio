@@ -158,23 +158,44 @@ export interface ProbeStream {
   channels?: number;
   duration?: string;
   color_transfer?: string;
-  disposition?: { attached_pic?: number };
+  disposition?: { attached_pic?: number; default?: number };
   side_data_list?: Array<{ rotation?: number }>;
+}
+
+/** Streams that make up one picture, as in the photos of iPhones. */
+export interface ProbeStreamGroup {
+  type?: string;
+  disposition?: { default?: number };
+  streams: Array<{ index: number }>;
+  components?: Array<{
+    width: number;
+    height: number;
+    horizontal_offset: number;
+    vertical_offset: number;
+    subcomponents: Array<{ stream_index: number; tile_horizontal_offset: number; tile_vertical_offset: number }>;
+  }>;
 }
 
 export interface ProbeResult {
   streams: ProbeStream[];
+  /** Only with the option -show_stream_groups, which FFmpeg knows from version 7.1 on. */
+  stream_groups?: ProbeStreamGroup[];
   format: { format_name?: string; duration?: string; tags?: Record<string, string | undefined> };
 }
 
-export async function probe(tools: Toolchain, file: string, signal?: AbortSignal): Promise<ProbeResult> {
+export async function probe(
+  tools: Toolchain,
+  file: string,
+  signal?: AbortSignal,
+  options: string[] = [],
+): Promise<ProbeResult> {
   const text = await run(
     tools.ffprobe,
-    ['-v', 'error', ...SAFE_INPUT, '-show_format', '-show_streams', '-of', 'json', file],
+    ['-v', 'error', ...SAFE_INPUT, '-show_format', '-show_streams', ...options, '-of', 'json', file],
     { env: tools.env, signal },
   );
   const result = JSON.parse(text) as Partial<ProbeResult>;
-  return { streams: result.streams ?? [], format: result.format ?? {} };
+  return { ...result, streams: result.streams ?? [], format: result.format ?? {} };
 }
 
 interface FfmpegOptions {
