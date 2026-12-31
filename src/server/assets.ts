@@ -1,4 +1,4 @@
-import { copyFile, link, mkdir, rename, rm, stat } from 'node:fs/promises';
+import { link, mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { addTurns, isPending, type Asset, type AssetKind, type AssetStatus, type MadeSound, type QuarterTurns } from '../core/asset.ts';
@@ -7,7 +7,7 @@ import { analysisIdle, cancelAnalysis, needsAnalysis, requestAnalysis } from './
 import { assetFile, listStoredAssets, readAsset, updateAsset, type DriveOrigin, type StoredAsset } from './asset-store.ts';
 import { config } from './config.ts';
 import { hasErrorCode, HttpError } from './errors.ts';
-import { listDirectory, readJson, writeJson } from './files.ts';
+import { copyInPlace, listDirectory, putInPlace, readJson, writeJson } from './files.ts';
 import { accountCredential } from './google/account.ts';
 import { linkCredential } from './google/api.ts';
 import { transferDriveFile } from './google/download.ts';
@@ -22,6 +22,9 @@ const queue = singleton('media-queue', () => new JobQueue(() => config.mediaConc
 /** Transfers mostly wait for the network, so they do not take a place among the FFmpeg jobs. */
 const imports = singleton('import-queue', () => new JobQueue(() => 3));
 const progress = singleton('media-progress', () => new Map<string, number>());
+
+/** Restarts of the server after which a file is given up, in case it is the reason for them. */
+const MOST_ATTEMPTS = 3;
 
 const jobKey = (projectId: string, assetId: string) => `${projectId}/${assetId}`;
 
@@ -114,7 +117,7 @@ export async function addAsset(projectId: string, upload: { file: string; name: 
   const asset = newAsset(upload.name, guessKind(upload.name), upload.size, 'processing', upload.time);
   const directory = paths.asset(projectId, asset.id);
   await mkdir(directory, { recursive: true });
-  await rename(upload.file, path.join(directory, 'original'));
+  await putInPlace(upload.file, path.join(directory, 'original'));
   await writeJson(assetFile(projectId, asset.id), asset);
   resume(projectId, asset);
   return toAsset(projectId, asset);
@@ -149,7 +152,7 @@ export async function addSounds(projectId: string, sounds: readonly NewSound[], 
     if (known.get(id)?.status === 'ready') continue;
     const directory = paths.asset(projectId, id);
     await mkdir(directory, { recursive: true });
-    for (const file of await listDirectory(from)) await copyFile(path.join(from, file), path.join(directory, file));
+    for (const file of await listDirectory(from)) await copyInPlace(path.join(from, file), path.join(directory, file));
     const { size } = await stat(path.join(directory, 'original'));
     const asset: StoredAsset = { ...newAsset(name, 'audio', size, 'processing'), id, made };
     await writeJson(assetFile(projectId, id), asset);
@@ -207,6 +210,13 @@ function enqueuePreparation(projectId: string, assetId: string): void {
     const directory = paths.asset(projectId, assetId);
     const asset = await readJson<StoredAsset>(assetFile(projectId, assetId));
     if (asset?.status !== 'processing') return;
+    const { attempts = 0 } = asset;
+    if (attempts >= MOST_ATTEMPTS) {
+      const error = 'Sunucu bu dosya hazırlanırken birkaç kez kapandı.';
+      await updateAsset(projectId, assetId, { status: 'failed', error, attempts: 0 });
+      return;
+    }
+    await updateAsset(projectId, assetId, { attempts: attempts + 1 });
     const fresh = path.join(directory, 'preparing');
     let result: Partial<StoredAsset>;
     try {
@@ -229,7 +239,7 @@ function enqueuePreparation(projectId: string, assetId: string): void {
       progress.delete(key);
       await rm(fresh, { recursive: true, force: true });
     }
-    await updateAsset(projectId, assetId, result);
+    await updateAsset(projectId, assetId, { ...result, attempts: 0 });
     if (result.status === 'ready') requestAnalysis(projectId);
   });
 }
@@ -237,7 +247,7 @@ function enqueuePreparation(projectId: string, assetId: string): void {
 /** Moves the new files in. Copies of the project share the old ones, so nothing is ever written into those. */
 async function replaceFiles(directory: string, fresh: string): Promise<void> {
   const names = await listDirectory(fresh);
-  for (const name of names) await rename(path.join(fresh, name), path.join(directory, name));
+  for (const name of names) await putInPlace(path.join(fresh, name), path.join(directory, name));
   // A picture that is turned back is exported from the original again.
   if (!names.includes('render.mp4')) await rm(path.join(directory, 'render.mp4'), { force: true });
 }
@@ -252,7 +262,7 @@ export function turnAsset(projectId: string, assetId: string, turn: QuarterTurns
     const { prepared } = await readAsset(projectId, assetId);
     if (!prepared?.picture) throw new HttpError(409, 'not_turnable', 'Bu dosya döndürülemez. Görüntüsü yok ya da henüz hazır değil.');
     const isThere = (prepared.turn ?? 0) === turn;
-    const change = { turn, isOriented: true, status: isThere ? 'ready' : 'processing', error: null } as const;
+    const change = { turn, isOriented: true, status: isThere ? 'ready' : 'processing', error: null, attempts: 0 } as const;
     const next = (await updateAsset(projectId, assetId, change)) ?? (await readAsset(projectId, assetId));
     resume(projectId, next);
     return toAsset(projectId, next);
@@ -322,7 +332,7 @@ export async function copyAssets(fromProjectId: string, toProjectId: string): Pr
       } catch (error) {
         if (hasErrorCode(error, 'EEXIST')) continue;
         // File systems without hard links need a real copy.
-        await copyFile(from, to);
+        await copyInPlace(from, to);
       }
     }
     await writeJson(path.join(target, 'asset.json'), asset.status === 'ready' ? asset : { ...asset, prepared: null });

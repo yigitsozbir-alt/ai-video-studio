@@ -21,6 +21,8 @@ export interface StoredAsset {
   size: number;
   createdAt: string;
   prepared: PreparedMedia | null;
+  /** Times its preparation was started since it last came to an end. */
+  attempts?: number;
   /** Set for sounds that the AI made for a film. Everything about them is known, so they are never analysed. */
   made?: MadeSound;
   /** Where the file comes from when it was not uploaded. */

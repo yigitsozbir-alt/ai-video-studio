@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, open, rename, rm, stat, statfs } from 'node:fs/promises';
+import { mkdir, open, rm, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -8,6 +8,7 @@ import tar from 'tar-stream';
 import unbzip2 from 'unbzip2-stream';
 import type { Transcriber } from '../core/analysis.ts';
 import { createId } from '../core/ids.ts';
+import { putInPlace } from '../server/files.ts';
 
 /**
  * Open models that run on this machine. They are too large for the repository,
@@ -141,7 +142,7 @@ async function fetchModel(
   await mkdir(unpacked);
   try {
     await unpack(partial, unpacked, source.files, signal);
-    await rename(unpacked, path.join(directory, name));
+    await putInPlace(unpacked, path.join(directory, name));
   } finally {
     await rm(unpacked, { recursive: true, force: true });
   }

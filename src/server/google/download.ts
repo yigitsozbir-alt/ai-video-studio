@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { open, rename, rm, statfs, type FileHandle } from 'node:fs/promises';
+import { open, rm, statfs, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { DriveReference } from '../../core/drive.ts';
 import { hasErrorCode, HttpError } from '../errors.ts';
+import { putInPlace } from '../files.ts';
 import { backoff, driveGet, unreachable, type DriveCredential } from './api.ts';
 import { getFile, importProblem, type DriveFile } from './drive.ts';
 
@@ -39,7 +40,7 @@ export async function transferDriveFile(
     const size = Number(file.size);
     await receive(credential, file, size, partial, { signal, onProgress });
     if (await matchesChecksum(partial, file, signal)) {
-      await rename(partial, target);
+      await putInPlace(partial, target);
       return { size };
     }
     await rm(partial, { force: true });

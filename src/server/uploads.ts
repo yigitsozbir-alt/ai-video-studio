@@ -22,7 +22,6 @@ interface StoredUpload {
   projectId: string;
   name: string;
   size: number;
-  createdAt: string;
   /** By the clock of the browser. Files that were chosen together keep their order, whichever arrives first. */
   chosenAt: number;
   /** Set once the file is complete, so a lost final response can be repeated. */
@@ -66,7 +65,6 @@ export async function createUpload(request: { projectId: string; name: string; s
     projectId: request.projectId,
     name: cleanName(request.name),
     size: request.size,
-    createdAt: new Date(now).toISOString(),
     // A clock that is wrong by more than a day says nothing.
     chosenAt: isKnown ? request.chosenAt! : now,
     asset: null,
@@ -137,15 +135,23 @@ export function cancelUpload(uploadId: string): Promise<void> {
   });
 }
 
+/** 0 when there is nothing. */
+const changedAt = (entry: string): Promise<number> =>
+  stat(entry).then(
+    ({ mtimeMs }) => mtimeMs,
+    () => 0,
+  );
+
+/** Removes what nobody has sent anything to for a day. */
 async function removeStaleUploads(): Promise<void> {
   const oldest = Date.now() - DAY_MS;
   for (const id of await listDirectory(paths.uploads())) {
     try {
-      const upload = await readUpload(id);
-      const lastWrite = await stat(paths.upload(id));
-      if (Date.parse(upload.createdAt) < oldest && lastWrite.mtimeMs < oldest) await cancelUpload(id);
+      // The folder itself does not change while a file in it grows.
+      const lastWrites = await Promise.all([paths.upload(id), dataFile(id)].map(changedAt));
+      if (Math.max(...lastWrites) < oldest) await cancelUpload(id);
     } catch {
-      // Not an upload folder, or already gone.
+      // Not an upload folder.
     }
   }
 }

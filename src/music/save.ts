@@ -1,8 +1,8 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { SoundEffectName } from '../core/sound-effects.ts';
 import type { Source } from '../director/source.ts';
-import { writeJson } from '../server/files.ts';
+import { writeInPlace, writeJson } from '../server/files.ts';
 import { waveFile } from './record.ts';
 import { drawSoundEffect, soundEffectSource } from './sound-effects.ts';
 
@@ -13,7 +13,7 @@ import { drawSoundEffect, soundEffectSource } from './sound-effects.ts';
 export async function saveSound(into: string, { assetId, analysis }: Pick<Source, 'assetId' | 'analysis'>, samples: Float32Array): Promise<string> {
   const directory = path.join(into, assetId);
   await mkdir(directory, { recursive: true });
-  await writeFile(path.join(directory, 'original'), waveFile(samples));
+  await writeInPlace(path.join(directory, 'original'), waveFile(samples));
   await writeJson(path.join(directory, 'analysis.json'), analysis);
   return directory;
 }
