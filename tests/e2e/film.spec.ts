@@ -1,0 +1,193 @@
+import { documentDuration } from '../../src/core/document.ts';
+import { Failure } from '../support/claude.ts';
+import { change, compose, FINISH, simple, submit } from '../support/film.ts';
+import { readFrames, readSound, tone, toneLevel } from '../support/media.ts';
+import { activity, button, choose, download, expect, press, projectOf, range, readPicture, test, type App } from './app.ts';
+
+/** From footage and a wish to an MP4, the way somebody does it in the browser. */
+
+let footage: string[];
+test.beforeAll(async ({ app }) => {
+  footage = await Promise.all([
+    app.video('bir.mp4', { id: 1, frames: 90, sound: tone(300, 0.3) }),
+    app.video('iki.mp4', { id: 2, frames: 90, sound: tone(700, 0.3) }),
+  ]);
+});
+
+/** A door that stays closed until the test has seen what it wanted to see. */
+function door() {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { open, opened };
+}
+
+const makeFilm = (app: App, wait: Promise<void> = Promise.resolve()) => {
+  app.claude.script = {
+    turn: async ({ number }) => {
+      if (number === 1) return [compose];
+      if (number > 2) return [FINISH];
+      await wait;
+      return [submit()];
+    },
+  };
+};
+
+test('makes a film from two videos and a wish, and changes it with words @phone @webkit', async ({ page, app }) => {
+  const planning = door();
+  makeFilm(app, planning.opened);
+  await page.goto('/');
+  await page.getByRole('textbox', { name: 'Nasıl bir video istiyorsunuz?' }).fill('Kısa ve sakin bir film olsun.');
+  // Without files the button asks for them first, and the film begins by itself once they have arrived.
+  await choose(button(page, 'Videoyu hazırla'), footage);
+  const projectId = await projectOf(page);
+
+  await test.step('it shows what is being done', async () => {
+    await expect(activity(page)).toHaveText('Claude kurguyu düşünüyor');
+    const progress = page.getByRole('region', { name: 'İlerleme' });
+    await expect(progress.getByRole('listitem').filter({ hasText: 'Kurgu' })).toHaveAttribute('aria-current', 'step');
+    await expect(page.getByText('V1 izlendi.')).toBeVisible();
+    await expect(page.getByText('Sakin bir müzik yazıyorum.')).toBeVisible();
+    await expect(page).toHaveTitle(/^Claude kurguyu düşünüyor/);
+    planning.open();
+  });
+
+  const heading = page.getByRole('heading', { level: 1, name: 'Çubukların dansı' });
+  const video = page.locator('video');
+  await test.step('the finished film plays in the page', async () => {
+    await expect(heading).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByText('Çubuklar dans eder.')).toBeVisible();
+    await expect(page.getByText('0:03, 3 sahne, 1920×1080')).toBeVisible();
+    await expect.poll(() => video.evaluate((one: HTMLVideoElement) => [one.videoWidth, Math.round(one.duration * 10)])).toEqual([1920, 30]);
+    await video.evaluate((one: HTMLVideoElement) => (one.currentTime = 1.51));
+    await expect.poll(() => readPicture(video)).toBe('2:45');
+  });
+
+  await test.step('and is a real MP4', async () => {
+    const { file, name } = await download(app, page.getByRole('link', { name: 'İndir' }));
+    expect(name).toBe('Çubukların dansı.mp4');
+    expect(await readFrames(file)).toEqual([...range(1, 15, 30), ...range(2, 30, 30), ...range(1, 60, 30)]);
+    const sound = await readSound(file);
+    expect(toneLevel(sound, 440, 1.2, 1.8)).toBeGreaterThan(0.02);
+    expect(toneLevel(sound, 300, 0.2, 0.8)).toBeGreaterThan(0.02);
+    expect(toneLevel(sound, 700, 1.2, 1.8)).toBeLessThan(0.003);
+  });
+
+  const versions = page.getByRole('region', { name: 'Sürümler' });
+  await test.step('words change it', async () => {
+    app.claude.script = { turn: ({ number }) => (number === 1 ? [change({ action: 'set', id: 's1', fields: { out: 1.2 } })] : [FINISH]) };
+    await page.getByRole('textbox', { name: 'Neyi değiştirelim?' }).fill('Başı daha kısa olsun.');
+    await press(button(page, 'Değiştir'));
+    await expect(page.getByRole('heading', { name: 'İstediğiniz değişiklik' })).toBeVisible();
+    await expect(versions.getByText('2. sürüm')).toBeVisible();
+    await expect(heading).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByRole('textbox', { name: 'Neyi değiştirelim?' })).toHaveValue('');
+    const { file } = await download(app, page.getByRole('link', { name: 'İndir' }));
+    expect(await readFrames(file)).toEqual([...range(1, 15, 21), ...range(2, 30, 24), ...range(1, 60, 30)]);
+  });
+
+  await test.step('the earlier version is still there', async () => {
+    await press(button(page, /^1\. sürüm /));
+    await expect(page.getByText('Bu sürüm timeline’da değil.')).toBeVisible();
+    await press(button(page, 'Bu sürüme dön'));
+    await expect(button(page, /^1\. sürüm Timeline’da/)).toBeVisible();
+    expect(documentDuration(await app.documentOf(projectId))).toBe(90);
+  });
+});
+
+test('puts what was changed by hand into the video, and keeps it when the AI goes on @phone', async ({ page, app, hasTouch }) => {
+  makeFilm(app);
+  await page.goto('/');
+  await choose(button(page, 'Dosya seç'), footage);
+  const projectId = await projectOf(page);
+  await page.getByRole('textbox', { name: 'Nasıl bir video istiyorsunuz?' }).fill('Kısa ve sakin bir film olsun.');
+  await press(button(page, 'Videoyu hazırla'));
+  await expect(page.getByRole('heading', { level: 1, name: 'Çubukların dansı' })).toBeVisible({ timeout: 90_000 });
+
+  await test.step('a scene goes away on the timeline', async () => {
+    await press(page.getByRole('link', { name: 'Timeline’da aç' }));
+    await press(page.locator('[data-clip]').filter({ hasText: 'bir.mp4' }).last());
+    if (hasTouch) await press(button(page, 'Klibi sil'));
+    else await page.keyboard.press('Delete');
+    await expect(page.getByTestId('save-state')).toHaveAttribute('data-state', 'saved');
+    await press(page.getByRole('link', { name: 'Videoya dön' }));
+  });
+
+  await test.step('the video follows', async () => {
+    await expect(page.getByText('Timeline’da elle yaptığınız değişiklikler bu videoda yok')).toBeVisible();
+    await press(button(page, 'Videoyu güncelle'));
+    await expect(page.getByRole('status').filter({ hasText: 'Video güncelleniyor' })).toBeVisible();
+    await expect(page.getByText('0:02, 2 sahne, 1920×1080')).toBeVisible({ timeout: 90_000 });
+    const { file } = await download(app, page.getByRole('link', { name: 'İndir' }));
+    expect(await readFrames(file)).toEqual([...range(1, 15, 30), ...range(2, 30, 30)]);
+  });
+
+  await test.step('the next change begins with it', async () => {
+    app.claude.script = { turn: ({ number }) => (number === 1 ? [change({ action: 'set', id: 's1', fields: { out: 1.2 } })] : [FINISH]) };
+    await page.getByRole('textbox', { name: 'Neyi değiştirelim?' }).fill('Başı daha kısa olsun.');
+    await press(button(page, 'Değiştir'));
+    await expect(activity(page)).toBeVisible();
+    await expect(page.getByText(/^0:02, 2 sahne/)).toBeVisible({ timeout: 90_000 });
+    expect(documentDuration(await app.documentOf(projectId))).toBe(45);
+  });
+
+  await test.step('and can be had again', async () => {
+    await expect(page.getByRole('heading', { name: 'Elle düzenlenenler' })).toBeVisible();
+    await press(button(page, 'Geri getir'));
+    await expect.poll(async () => documentDuration(await app.documentOf(projectId))).toBe(60);
+  });
+
+  await test.step('a version that nobody needs is deleted', async () => {
+    await press(button(page, '2. sürümü sil'));
+    await press(button(page, 'Sürümü sil'));
+    await expect(page.getByText('2. sürüm')).toBeHidden();
+    expect(documentDuration(await app.documentOf(projectId))).toBe(60);
+  });
+});
+
+test('gives the wish back when it is stopped, and tells why something failed @phone', async ({ page, app }) => {
+  const never = door();
+  makeFilm(app, never.opened);
+  await page.goto('/');
+  await choose(button(page, 'Dosya seç'), [footage[0]!]);
+  await projectOf(page);
+  const wish = page.getByRole('textbox', { name: 'Nasıl bir video istiyorsunuz?' });
+  await wish.fill('Kısa ve sakin bir film olsun.');
+  await page.getByLabel('Süre').selectOption({ label: '15 saniye' });
+  await press(button(page, 'Videoyu hazırla'));
+  await expect(activity(page)).toHaveText('Claude kurguyu düşünüyor');
+
+  await press(button(page, 'Durdur'));
+  await press(page.getByRole('dialog').getByRole('button', { name: 'Durdur' }));
+  await expect(wish).toHaveValue('Kısa ve sakin bir film olsun.');
+  await expect(page.getByLabel('Süre')).toHaveValue('15');
+  never.open();
+  // It survives a reload, too.
+  await page.reload();
+  await expect(wish).toHaveValue('Kısa ve sakin bir film olsun.');
+
+  const failed = page.getByRole('heading', { level: 1, name: 'Video tamamlanamadı' });
+  await test.step('a failure is told in the words of the service', async () => {
+    const turn = () => {
+      throw new Failure(400, 'invalid_request_error', 'Your credit balance is too low.');
+    };
+    app.claude.script = { turn };
+    await press(button(page, 'Videoyu hazırla'));
+    await expect(failed).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText('Your credit balance is too low.')).toBeVisible();
+    // Nothing is lost: the wish can be changed, and the footage is still there.
+    await press(button(page, 'İsteği değiştir'));
+    await expect(wish).toHaveValue('Kısa ve sakin bir film olsun.');
+    await wish.fill('Daha kısa bir film olsun.');
+    await press(button(page, 'Videoyu hazırla'));
+    await expect(failed).toBeVisible({ timeout: 60_000 });
+  });
+
+  await test.step('and trying again goes on from there', async () => {
+    app.claude.script = { turn: simple };
+    await page.reload();
+    await press(button(page, 'Yeniden dene'));
+    await expect(page.getByRole('heading', { level: 1, name: 'Yalın' })).toBeVisible({ timeout: 90_000 });
+    const { file } = await download(app, page.getByRole('link', { name: 'İndir' }));
+    expect(await readFrames(file)).toEqual(range(1, 0, 30));
+  });
+});
