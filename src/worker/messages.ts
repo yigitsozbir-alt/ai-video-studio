@@ -21,11 +21,16 @@ export type FromWorker<Report> =
 export interface RenderJob {
   document: ProjectDocument;
   /** Files on disk, and what is known about them, for every asset the document uses. */
-  files: Record<string, SoundSource & { picture: string | null }>;
+  files: Record<string, SoundSource & { picture: string | null; turn: QuarterTurns }>;
   output: string;
+  /** Folder of the parts that are drawn already. It outlives an export that was interrupted. */
+  parts: string;
+  /** Folders of finished videos that may show some of it. */
+  earlier: string[];
   shortSide: number;
   /** x264 quality: lower is better and larger. */
   crf: number;
+  /** Browsers that draw at the same time. Null chooses by the size of the machine. */
   concurrency: number | null;
   browserExecutable: string | null;
   licenseKey: string | null;

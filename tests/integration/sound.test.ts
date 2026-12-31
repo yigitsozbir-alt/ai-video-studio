@@ -14,7 +14,7 @@ import type { SpeechRange } from '../../src/core/sound.ts';
 import { createClip } from '../../src/core/timeline.ts';
 import { toolchains, type Toolchain } from '../../src/server/ffmpeg.ts';
 import { LoudnessMeter } from '../../src/worker/loudness.ts';
-import { joinSound, mixSound } from '../../src/worker/mixdown.ts';
+import { joinVideo, mixSound } from '../../src/worker/mixdown.ts';
 import { ffmpegBundled, makeVideo, temporaryDirectory, tone, toneLevel, wav, type Samples } from '../support/media.ts';
 
 const RATE = 48000;
@@ -122,7 +122,7 @@ describe('mixing sound', () => {
     const mixed = (await mixSound({ document, sources, tools, signal }, path.join(directory, 'loud.raw')))!;
     expect(mixed.loudness).toBeLessThan(-18);
     const output = path.join(directory, 'loud.mp4');
-    await joinSound(video, mixed, output, { tools, signal, loudness: -14 });
+    await joinVideo([video], mixed, output, { tools, signal, fps: 30, loudness: -14 });
 
     const decoded = await ffmpegBundled(['-i', output, '-vn', '-ac', '2', '-ar', String(RATE), '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1']);
     const body = decoded.subarray(decoded.indexOf('data') + 8);

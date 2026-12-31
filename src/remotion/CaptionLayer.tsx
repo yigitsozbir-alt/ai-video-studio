@@ -1,27 +1,18 @@
-import { useMemo, type CSSProperties } from 'react';
+import type { CSSProperties } from 'react';
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from 'remotion';
-import { activeWord, captionCues, type Cue } from '../core/captions.ts';
-import type { CaptionStyle, ProjectDocument } from '../core/document.ts';
+import { activeWord, type Cue } from '../core/captions.ts';
+import type { CaptionStyle } from '../core/document.ts';
 import { letterboxBars } from '../core/framing.ts';
+import type { Scene } from '../core/scene.ts';
 import { fitText } from './fit-text.ts';
 import { fontFace, toDisplay } from './fonts.ts';
 import { letterStyle, lineHeightOf } from './TextLayer.tsx';
 
-export function CaptionLayer({ document }: { document: ProjectDocument }) {
+export function CaptionLayer({ scene: { captions, language, look } }: { scene: Scene }) {
   const frame = useCurrentFrame();
-  const cues = useMemo(() => captionCues(document), [document]);
-  const { captions } = document;
-  const cue = findCue(cues, frame);
-  if (!captions || captions.hidden || !cue) return null;
-  return (
-    <Caption
-      cue={cue}
-      style={captions.style}
-      frame={frame}
-      letterbox={document.look?.letterbox ?? null}
-      language={document.settings.language}
-    />
-  );
+  const cue = captions && findCue(captions.cues, frame);
+  if (!cue) return null;
+  return <Caption cue={cue} style={captions.style} frame={frame} letterbox={look?.letterbox ?? null} language={language} />;
 }
 
 /** Cues are in order and do not overlap. */

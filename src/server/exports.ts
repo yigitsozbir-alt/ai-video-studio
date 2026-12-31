@@ -1,4 +1,4 @@
-import { copyFile, link, mkdir, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, link, mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { assetOf, documentDuration, type ProjectDocument } from '../core/document.ts';
 import type { ExportJob, ExportQuality, ExportResolution, ExportStage } from '../core/export.ts';
@@ -8,7 +8,7 @@ import type { RenderJob, RenderReport } from '../worker/messages.ts';
 import { listStoredAssets, type StoredAsset } from './asset-store.ts';
 import { config } from './config.ts';
 import { HttpError } from './errors.ts';
-import { listDirectory, readJson, writeJson } from './files.ts';
+import { listDirectory, putInPlace, readJson, writeJson } from './files.ts';
 import { paths } from './paths.ts';
 import { fingerprintOf, getProject } from './projects.ts';
 import { JobQueue } from './queue.ts';
@@ -70,7 +70,7 @@ async function storedExports(projectId: string): Promise<StoredExport[]> {
       const isQueued = queue.has(jobKey(projectId, id));
       const job = await readJson<StoredExport>(jobFile(projectId, id));
       if (!job || isQueued || job.status === 'done' || job.status === 'failed') return job;
-      const error = 'Sunucu yeniden başladığı için yarıda kaldı.';
+      const error = 'Sunucu yeniden başladığı için yarıda kaldı. Yeniden oluşturulursa kaldığı yerden devam eder.';
       return finish(projectId, job, { status: 'failed', error });
     }),
   );
@@ -115,6 +115,7 @@ export async function createExport(
     document,
     files,
     output: path.join(directory, 'video.partial.mp4'),
+    parts: paths.parts(projectId),
     shortSide: resolution,
     crf: CRF[quality],
     concurrency: config.renderConcurrency,
@@ -142,7 +143,7 @@ async function requireAssets(projectId: string, document: ProjectDocument): Prom
 async function collectSources(projectId: string, assets: StoredAsset[], target: string): Promise<RenderJob['files']> {
   await mkdir(target, { recursive: true });
   const files: RenderJob['files'] = {};
-  for (const { id, prepared, speech } of assets) {
+  for (const { id, prepared, speech, turn = 0 } of assets) {
     if (!prepared) continue;
     const take = async (name: string | null | undefined): Promise<string | null> => {
       if (!name) return null;
@@ -156,13 +157,14 @@ async function collectSources(projectId: string, assets: StoredAsset[], target: 
       audio: await take(prepared.hasAudioFile ? 'audio.m4a' : null),
       media: prepared.media,
       speech: speech ?? null,
+      turn,
     };
   }
   return files;
 }
 
 /** Resolves once the job is written down. */
-function enqueue(projectId: string, queued: StoredExport, render: RenderJob): Promise<void> {
+function enqueue(projectId: string, queued: StoredExport, render: Omit<RenderJob, 'earlier'>): Promise<void> {
   const key = jobKey(projectId, queued.id);
   const isWritten = writeJson(jobFile(projectId, queued.id), queued);
   queue.add(key, async (signal) => {
@@ -170,13 +172,17 @@ function enqueue(projectId: string, queued: StoredExport, render: RenderJob): Pr
     try {
       await isWritten;
       await writeJson(jobFile(projectId, job.id), job);
-      await runInProcess<RenderJob, RenderReport>('render-worker', render, {
+      const finished = (await storedExports(projectId)).filter(({ status }) => status === 'done');
+      const earlier = finished.map(({ id }) => paths.export(projectId, id));
+      await runInProcess<RenderJob, RenderReport>('render-worker', { ...render, earlier }, {
         signal,
         onReport: (report) => progress.set(key, report),
       });
       const video = videoFile(projectId, job.id);
-      await rename(render.output, video);
+      await putInPlace(render.output, video);
       await finish(projectId, job, { status: 'done', size: (await stat(video)).size });
+      // All of them are in the video now.
+      await rm(paths.parts(projectId), { recursive: true, force: true });
     } catch (error) {
       // Cancelled means deleted: whoever asked for it removes the folder.
       if (signal.aborted) return;

@@ -1,25 +1,24 @@
+import type { ComponentType } from 'react';
 import { Composition, registerRoot } from 'remotion';
-import { createDocument, documentDuration } from '../core/document.ts';
-import { COMPOSITION_ID, outputSize, type StudioProps } from './props.ts';
-import { StudioComposition } from './StudioComposition.tsx';
+import { createDocument } from '../core/document.ts';
+import { sceneOf } from '../core/scene.ts';
+import { outputSize, SCENE_ID, type SceneProps } from './props.ts';
+import { SceneView } from './SceneView.tsx';
 
-/** Entry point of the export bundle. Size, rate and length come from the document. */
+const View: ComponentType<SceneProps> = SceneView;
+
+/** Entry point of the export bundle. Size, rate and length come from the scene. */
 function Root() {
-  const defaultProps: StudioProps = {
-    document: createDocument('Studio'),
-    sources: {},
-    shortSide: 1080,
-    silent: false,
-  };
+  const defaultProps: SceneProps = { scene: sceneOf(createDocument('Studio'), {}), sources: {}, shortSide: 1080 };
   return (
     <Composition
-      id={COMPOSITION_ID}
-      component={StudioComposition}
+      id={SCENE_ID}
+      component={View}
       defaultProps={defaultProps}
-      calculateMetadata={({ props }) => ({
-        ...outputSize(props.document.settings.aspect, props.shortSide),
-        fps: props.document.settings.fps,
-        durationInFrames: Math.max(1, documentDuration(props.document)),
+      calculateMetadata={({ props: { scene, shortSide } }) => ({
+        ...outputSize(scene.aspect, shortSide),
+        fps: scene.fps,
+        durationInFrames: Math.max(1, scene.length),
       })}
     />
   );

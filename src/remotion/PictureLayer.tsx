@@ -5,7 +5,7 @@ import { zoomBlur } from '@remotion/effects/zoom-blur';
 import type { CSSProperties } from 'react';
 import { AbsoluteFill, Img, useCurrentFrame, useVideoConfig, type EffectDescriptor } from 'remotion';
 import type { ImageClip, Look, VideoClip } from '../core/document.ts';
-import { fittedSize, type Size } from '../core/framing.ts';
+import { fittedSize, neededSize, scaledDown, type Size } from '../core/framing.ts';
 import { effectLevel, motionAt } from '../core/motion.ts';
 import { fadeLevel } from '../core/sound.ts';
 import { sourceFrameAt } from '../core/source-time.ts';
@@ -13,11 +13,11 @@ import type { Piece } from '../core/transition.ts';
 import { glitchEffect } from './glitch-effect.ts';
 import { gradeEffect, type CanvasMap } from './grade-effect.ts';
 import { pieceStyle } from './piece-style.ts';
-import type { ClipSource } from './props.ts';
+import type { PictureSource } from './props.ts';
 
 export interface PictureLayerProps {
   piece: Piece<VideoClip | ImageClip>;
-  source: ClipSource;
+  source: PictureSource;
   look: Look | null;
   /** Frame of the clip at which this layer starts. */
   offset: number;
@@ -53,7 +53,6 @@ export function PictureLayer({ piece, source, look, offset, background }: Pictur
     y: area.height * (layout.y + move.y) + shake.y * shortSide,
     rotation: layout.rotation + shake.rotation,
   };
-  const zoom = Math.max(1, ...(clip.motion?.keys.map((key) => key.scale) ?? []));
 
   /** Colour, then light, then everything that smears the picture. */
   const effectsFor = (place: Placement, resolution: Size, softness: number): EffectDescriptor<unknown>[] => {
@@ -123,7 +122,7 @@ export function PictureLayer({ piece, source, look, offset, background }: Pictur
         }}
       >
         {layout.fit === 'blur' && picture(...blurredCopy(natural, area))}
-        {picture(placed, neededResolution(natural, placed, layout.scale * zoom))}
+        {picture(placed, neededSize(clip, natural, { width, height }))}
         {clip.effects
           .filter((effect) => effect.kind === 'leak')
           .map((effect, index) => (
@@ -206,22 +205,12 @@ function canvasMap(place: Placement, area: Size, corner: { x: number; y: number 
 
 /** The filling behind a picture of another shape: enlarged, soft and slightly darker. */
 function blurredCopy(natural: Size, area: Size): [Placement, Size, number] {
-  const size = fittedSize(natural, area, 'cover');
-  const small = 240 / Math.max(natural.width, natural.height);
   return [
-    { size, scale: 1.12, x: 0, y: 0, rotation: 0 },
+    { size: fittedSize(natural, area, 'cover'), scale: 1.12, x: 0, y: 0, rotation: 0 },
     // Few pixels are enough for something this soft, and cost next to nothing.
-    { width: even(natural.width * small), height: even(natural.height * small) },
+    scaledDown(natural, 240 / Math.max(natural.width, natural.height)),
     0.045,
   ];
-}
-
-const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
-
-/** Effects run on as many pixels as the picture fills on the screen, and never on more than it has. */
-function neededResolution(natural: Size, { size }: Placement, scale: number): Size {
-  const ratio = Math.min(1, (size.width * scale) / natural.width);
-  return { width: even(natural.width * ratio), height: even(natural.height * ratio) };
 }
 
 interface PictureProps {
@@ -234,7 +223,10 @@ interface PictureProps {
 }
 
 function Picture({ clip, src, position, effects, resolution, style }: PictureProps) {
-  if (clip.kind === 'image') return <Img src={src} pauseWhenLoading effects={effects} style={style} />;
+  const hasEffects = effects.length > 0;
+  if (clip.kind === 'image') {
+    return <Img src={src} pauseWhenLoading effects={effects} style={style} {...(hasEffects && resolution)} />;
+  }
   return (
     <Video
       src={src}
@@ -243,7 +235,7 @@ function Picture({ clip, src, position, effects, resolution, style }: PicturePro
       muted
       objectFit="fill"
       effects={effects}
-      effectsOutputSize={effects.length > 0 ? resolution : undefined}
+      effectsOutputSize={hasEffects ? resolution : undefined}
       style={style}
     />
   );

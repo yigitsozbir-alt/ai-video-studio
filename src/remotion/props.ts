@@ -1,8 +1,9 @@
 import type { MediaInfo } from '../core/asset.ts';
 import { ASPECT_RATIOS, type ProjectDocument } from '../core/document.ts';
+import type { Scene } from '../core/scene.ts';
 import type { SpeechRange } from '../core/sound.ts';
 
-export const COMPOSITION_ID = 'studio';
+export const SCENE_ID = 'scene';
 
 /**
  * How effects are drawn, in the preview and in the export alike. Remotion would
@@ -10,23 +11,24 @@ export const COMPOSITION_ID = 'studio';
  */
 export const EFFECT_BACKEND = 'webgl2';
 
-/** A source as the composition uses it: light copies in the preview, full quality in the export. */
-export interface ClipSource {
+/** A picture as it is drawn: light copies in the preview, full quality in the export. */
+export interface PictureSource {
   picture: string | null;
-  audio: string | null;
   media: MediaInfo;
+}
+
+export interface ClipSource extends PictureSource {
+  audio: string | null;
   /** When somebody speaks. Null when nobody listened yet. */
   speech: SpeechRange[] | null;
 }
 
-/** Remotion requires props to be a plain object type, which an interface is not. */
-export type StudioProps = {
-  document: ProjectDocument;
-  sources: Record<string, ClipSource | undefined>;
+/** What the export draws. It mixes the sound itself. Remotion requires a plain object type, which an interface is not. */
+export type SceneProps = {
+  scene: Scene;
+  sources: Record<string, PictureSource | undefined>;
   /** Pixels of the short side of the picture. */
   shortSide: number;
-  /** True in the export, which mixes the sound itself. */
-  silent: boolean;
 };
 
 /** Picture size with the given short side. Always even, as H.264 requires. */

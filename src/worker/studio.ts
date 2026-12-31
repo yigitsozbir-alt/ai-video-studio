@@ -1,8 +1,10 @@
 import { ensureBrowser, makeCancelSignal, openBrowser, renderFrames, renderMedia, selectComposition } from '@remotion/renderer';
 import type { MediaInfo } from '../core/asset.ts';
-import type { ProjectDocument } from '../core/document.ts';
-import { COMPOSITION_ID, EFFECT_BACKEND, type ClipSource, type StudioProps } from '../remotion/props.ts';
+import { assetOf, type ProjectDocument } from '../core/document.ts';
+import { sceneOf, type Scene } from '../core/scene.ts';
+import { EFFECT_BACKEND, SCENE_ID, type PictureSource, type SceneProps } from '../remotion/props.ts';
 import { ensureBundle } from './bundle.ts';
+import { guardLocalServers } from './local-servers.ts';
 import { startMediaServer } from './media-server.ts';
 
 /** Files on disk, by asset. */
@@ -16,29 +18,42 @@ interface Setup {
   onProgress?: (fraction: number) => void;
 }
 
+/** How videos are written. Only what was written alike can be joined without being written again. */
+export const VIDEO_FORMAT = {
+  codec: 'h264',
+  x264Preset: 'veryfast',
+  pixelFormat: 'yuv420p',
+  colorSpace: 'bt709',
+  jpegQuality: 95,
+} as const;
+
 interface VideoOptions {
   shortSide: number;
   /** x264 quality: lower is better and larger. */
   crf: number;
-  concurrency: number | null;
   licenseKey: string | null;
   output: string;
   onProgress?: (fraction: number) => void;
 }
 
 /**
- * A browser that can draw documents. Opening it takes a moment, so whoever
- * draws several times keeps it open.
+ * Draws in browsers without a window. Opening one takes a moment, so whoever
+ * draws several times keeps the studio open.
  */
 export interface Studio {
-  /** Writes the picture of the whole document, without sound. */
-  renderVideo: (document: ProjectDocument, options: VideoOptions) => Promise<void>;
+  /**
+   * Writes the picture of a scene, without sound. What is written at the same
+   * time gets a browser of its own, because the pages of one browser wait for
+   * each other.
+   */
+  renderVideo: (scene: Scene, options: VideoOptions) => Promise<void>;
   /** JPEG pictures of single frames, in the order they were asked for. */
   renderStills: (document: ProjectDocument, frames: number[], shortSide: number) => Promise<Buffer[]>;
   close: () => Promise<void>;
 }
 
 export async function openStudio({ files, browserExecutable, signal, onProgress }: Setup): Promise<Studio> {
+  guardLocalServers();
   const serveUrl = await ensureBundle((percent) => onProgress?.(percent / 100));
   // Downloads Chrome Headless Shell the first time, unless another one is configured.
   await ensureBrowser({
@@ -50,77 +65,111 @@ export async function openStudio({ files, browserExecutable, signal, onProgress 
 
   const pictures = Object.values(files).map(({ picture }) => picture);
   const server = await startMediaServer(pictures.filter((file) => file !== null));
-  const browser = await openBrowser('chrome', { browserExecutable, chromeMode: 'headless-shell', logLevel: 'warn' }).catch(
-    async (error: unknown) => {
-      await server.close();
-      throw error;
-    },
+  const sources = Object.fromEntries(
+    Object.entries(files).map(([assetId, { picture, media }]): [string, PictureSource] => [
+      assetId,
+      { picture: picture === null ? null : server.url(picture), media },
+    ]),
   );
   const { cancel, cancelSignal } = makeCancelSignal();
   signal.addEventListener('abort', cancel, { once: true });
 
-  const sources = Object.fromEntries(
-    Object.entries(files).map(([assetId, { picture, media }]): [string, ClipSource] => [
-      assetId,
-      { picture: picture === null ? null : server.url(picture), audio: null, media, speech: null },
-    ]),
-  );
-  const prepare = async (document: ProjectDocument, shortSide: number) => {
-    const inputProps: StudioProps = { document, sources, shortSide, silent: true };
+  const chrome = { browserExecutable, chromeMode: 'headless-shell', logLevel: 'warn' } as const;
+  const browsers = new Set<Browser>();
+  const crashed = new Set<Browser>();
+  const idle: Browser[] = [];
+  const open = async (): Promise<Browser> => {
+    const browser = await openBrowser('chrome', chrome);
+    browsers.add(browser);
+    browser.connection.transport.websocket.addEventListener('close', () => crashed.add(browser));
+    return browser;
+  };
+  const close = async () => {
+    signal.removeEventListener('abort', cancel);
+    // What is still being drawn would take this for a crash, and open another browser.
+    cancel();
+    await Promise.allSettled([...Array.from(browsers, (browser) => browser.close({ silent: true })), server.close()]);
+  };
+  try {
+    // Shows whether it works at all.
+    idle.push(await open());
+  } catch (error) {
+    await close();
+    throw error;
+  }
+
+  /** Everything both ways of drawing need. */
+  const prepare = async (browser: Browser, scene: Scene, shortSide: number) => {
+    const used = new Set(scene.pieces.map(({ clip }) => assetOf(clip)));
+    const inputProps: SceneProps = {
+      ...{ scene, shortSide },
+      sources: Object.fromEntries(Object.entries(sources).filter(([assetId]) => used.has(assetId))),
+    };
     const shared = {
+      ...chrome,
       serveUrl,
       inputProps,
       puppeteerInstance: browser,
       preferredEffectBackend: EFFECT_BACKEND,
-      logLevel: 'warn',
       // Decoding a large original on a busy machine can take a while.
       timeoutInMilliseconds: 120_000,
     } as const;
-    const composition = await selectComposition({ ...shared, id: COMPOSITION_ID });
+    const composition = await selectComposition({ ...shared, id: SCENE_ID });
     signal.throwIfAborted();
     return { ...shared, composition, cancelSignal, muted: true };
   };
+  const draw = async (
+    scene: Scene,
+    shortSide: number,
+    write: (prepared: Awaited<ReturnType<typeof prepare>>) => Promise<unknown>,
+  ): Promise<void> => {
+    let browser = idle.pop();
+    while (browser && crashed.has(browser)) browser = idle.pop();
+    browser ??= await open();
+    // When it crashes, Remotion goes on in another one. That one is gone afterwards.
+    await write(await prepare(browser, scene, shortSide));
+    idle.push(browser);
+  };
 
   return {
-    async renderVideo(document, { shortSide, crf, concurrency, licenseKey, output, onProgress }) {
-      await renderMedia({
-        ...(await prepare(document, shortSide)),
-        codec: 'h264',
-        crf,
-        x264Preset: 'veryfast',
-        pixelFormat: 'yuv420p',
-        colorSpace: 'bt709',
-        jpegQuality: 95,
-        outputLocation: output,
-        concurrency,
-        // Null sends no usage data. A key is only needed by companies, see the README.
-        licenseKey,
-        onProgress: ({ progress }) => onProgress?.(progress),
-      });
-    },
+    renderVideo: (scene, { shortSide, crf, licenseKey, output, onProgress }) =>
+      draw(scene, shortSide, (prepared) =>
+        renderMedia({
+          ...prepared,
+          ...VIDEO_FORMAT,
+          crf,
+          outputLocation: output,
+          concurrency: 1,
+          // Null sends no usage data. A key is only needed by companies, see the README.
+          licenseKey,
+          onProgress: ({ progress }) => onProgress?.(progress),
+        }),
+      ),
 
     async renderStills(document, frames, shortSide) {
       const wanted = Array.from(new Set(frames)).toSorted((a, b) => a - b);
       if (wanted.length === 0) return [];
+      const media = Object.fromEntries(Object.entries(files).map(([assetId, file]) => [assetId, file.media]));
       const pictures = new Map<number, Buffer>();
-      await renderFrames({
-        ...(await prepare(document, shortSide)),
-        frames: wanted,
-        outputDir: null,
-        imageFormat: 'jpeg',
-        jpegQuality: 88,
-        onStart: () => {},
-        onFrameUpdate: () => {},
-        onFrameBuffer: (buffer, frame) => {
-          pictures.set(frame, buffer);
-        },
-      });
+      await draw(sceneOf(document, media), shortSide, (prepared) =>
+        renderFrames({
+          ...prepared,
+          frames: wanted,
+          outputDir: null,
+          imageFormat: 'jpeg',
+          jpegQuality: 88,
+          onStart: () => {},
+          onFrameUpdate: () => {},
+          onFrameBuffer: (buffer, frame) => {
+            pictures.set(frame, buffer);
+          },
+        }),
+      );
       return frames.map((frame) => pictures.get(frame)!);
     },
 
-    async close() {
-      signal.removeEventListener('abort', cancel);
-      await Promise.allSettled([browser.close({ silent: true }), server.close()]);
-    },
+    close,
   };
 }
+
+type Browser = Awaited<ReturnType<typeof openBrowser>>;

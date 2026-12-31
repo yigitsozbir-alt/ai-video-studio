@@ -1,4 +1,4 @@
-import type { ClipLayout } from './document.ts';
+import type { ClipLayout, ImageClip, VideoClip } from './document.ts';
 import { clamp } from './time.ts';
 
 export interface Size {
@@ -12,6 +12,19 @@ export function fittedSize(source: Size, area: Size, fit: ClipLayout['fit']): Si
   const [across, down] = [area.width / source.width, area.height / source.height];
   const scale = fit === 'cover' ? Math.max(across, down) : Math.min(across, down);
   return { width: source.width * scale, height: source.height * scale };
+}
+
+/** Pixels that a clip needs of the whole source picture when it shows it at its largest. */
+export function neededSize({ layout, motion, pane }: VideoClip | ImageClip, source: Size, canvas: Size): Size {
+  const area = { width: canvas.width * (pane?.width ?? 1), height: canvas.height * (pane?.height ?? 1) };
+  const zoom = Math.max(1, ...(motion?.keys.map(({ scale }) => scale) ?? []));
+  return scaledDown(source, (fittedSize(source, area, layout.fit).width * layout.scale * zoom) / source.width);
+}
+
+/** In whole pixels, and never larger than it was. */
+export function scaledDown({ width, height }: Size, scale: number): Size {
+  const scaled = (value: number) => Math.max(1, Math.round(value * Math.min(1, scale)));
+  return { width: scaled(width), height: scaled(height) };
 }
 
 /** How far a picture can move without showing its edge, as a fraction of the area. */

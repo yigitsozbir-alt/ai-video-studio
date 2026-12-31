@@ -6,7 +6,8 @@ import '@fontsource-variable/playfair-display';
 import '@fontsource/bebas-neue/400.css';
 import '@fontsource/space-mono/400.css';
 import '@fontsource/space-mono/700.css';
-import type { FontId, ProjectDocument, TextStyle } from '../core/document.ts';
+import type { FontId, TextStyle } from '../core/document.ts';
+import type { Scene } from '../core/scene.ts';
 
 interface Font {
   family: string;
@@ -56,8 +57,8 @@ interface FontUse {
   text: string;
 }
 
-/** Every font the document needs, with the characters it draws. */
-export function usedFonts({ tracks, captions, settings: { language } }: ProjectDocument): FontUse[] {
+/** Every font the scene needs, with the characters it draws. */
+export function usedFonts({ pieces, captions, language }: Scene): FontUse[] {
   const uses = new Map<string, Set<string>>();
   const add = (style: Pick<TextStyle, 'font' | 'weight' | 'uppercase'>, text: string) => {
     const face = fontFace(style.font, style.weight);
@@ -66,10 +67,10 @@ export function usedFonts({ tracks, captions, settings: { language } }: ProjectD
     for (const character of toDisplay(text, style, language)) characters.add(character);
     uses.set(key, characters);
   };
-  for (const clip of tracks.flatMap((track) => track.clips)) {
+  for (const { clip } of pieces) {
     if (clip.kind === 'text') add(clip.style, clip.text);
   }
-  if (captions && !captions.hidden) for (const line of captions.lines) add(captions.style, line.text);
+  for (const word of captions?.cues.flatMap((cue) => cue.words) ?? []) add(captions!.style, word.text);
   return Array.from(uses, ([font, characters]) => ({ font, text: [...characters].toSorted().join('') }));
 }
 

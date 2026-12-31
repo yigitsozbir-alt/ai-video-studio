@@ -4,8 +4,8 @@ import { useEffect, useMemo, useRef } from 'react';
 import { documentDuration } from '@/core/document';
 import { settle } from '@/core/follow';
 import { formatDuration, formatTimecode } from '@/core/time';
-import { StudioComposition } from '@/remotion/StudioComposition';
-import { EFFECT_BACKEND, outputSize, type StudioProps } from '@/remotion/props';
+import { StudioComposition, type StudioProps } from '@/remotion/StudioComposition';
+import { EFFECT_BACKEND, outputSize } from '@/remotion/props';
 import { Button, IconButton } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { CommandButton } from './CommandButton';
@@ -39,10 +39,7 @@ export function Preview({ isCompact, isFullscreen, onToggleFullscreen }: Preview
   const { fps, aspect } = document.settings;
   const { width, height } = outputSize(aspect, PREVIEW_SHORT_SIDE);
 
-  const inputProps = useMemo<StudioProps>(
-    () => ({ document, sources, shortSide: PREVIEW_SHORT_SIDE, silent: false }),
-    [document, sources],
-  );
+  const inputProps = useMemo<StudioProps>(() => ({ document, sources }), [document, sources]);
 
   useEffect(() => (player.current ? editor.playback.attach(player.current) : undefined), [editor]);
   useEffect(() => editor.playback.setDuration(duration), [editor, duration]);
@@ -64,6 +61,8 @@ export function Preview({ isCompact, isFullscreen, onToggleFullscreen }: Preview
           compositionHeight={height}
           numberOfSharedAudioTags={SHARED_AUDIO_TAGS}
           errorFallback={PlayerError}
+          // The playhead stays at the end as well.
+          moveToBeginningWhenEnded={false}
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
         />
         <BufferingIndicator />

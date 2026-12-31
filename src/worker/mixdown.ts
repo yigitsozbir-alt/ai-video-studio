@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { open, rm } from 'node:fs/promises';
+import { open, rm, writeFile } from 'node:fs/promises';
 import type { Readable, Writable } from 'node:stream';
 import type { MediaInfo } from '../core/asset.ts';
 import { documentDuration, type ProjectDocument } from '../core/document.ts';
@@ -263,27 +263,51 @@ async function addVoice(
 /** The mix is only ever turned up by this much, so a quiet room does not become a loud hiss. */
 const MOST_BOOST = 10;
 
-/** Joins the finished picture and the mix. The picture is copied as it is. */
-export async function joinSound(
-  video: string,
-  mix: Mix,
+interface JoinOptions {
+  tools: Toolchain;
+  signal: AbortSignal;
+  fps: number;
+  /** LUFS that the finished video should have. Null leaves the mix as it is. */
+  loudness: number | null;
+}
+
+/** Makes the video from the parts of its picture, which are copied as they are, and the mix. */
+export async function joinVideo(
+  parts: string[],
+  mix: Mix | null,
   output: string,
-  { tools, signal, loudness }: { tools: Toolchain; signal: AbortSignal; loudness: number | null },
+  { tools, signal, fps, loudness }: JoinOptions,
 ): Promise<void> {
-  const boost = loudness === null || mix.loudness === null ? 0 : Math.min(MOST_BOOST, loudness - mix.loudness);
-  const limiter = new Limiter(10 ** (boost / 20));
+  const list = `${output}.txt`;
+  await writeFile(list, parts.map((file) => `file '${file.replaceAll("'", String.raw`'\''`)}'\n`).join(''));
+  const sound = mix ? ['-f', 'wav', '-i', 'pipe:0', '-map', '0:v:0', '-map', '1:a:0', '-c:a', 'aac', '-b:a', '256k'] : [];
   const { child, failure } = startFfmpeg(tools, [
-    ...['-i', video, '-f', 'wav', '-i', 'pipe:0'],
-    ...['-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k'],
-    ...['-movflags', '+faststart', '-f', 'mp4', output],
+    ...['-f', 'concat', '-safe', '0', '-i', list, ...sound, '-c:v', 'copy'],
+    // So few steps in a second leave no room for rounding errors: every frame gets its exact time.
+    ...['-video_track_timescale', String(fps * 10), '-movflags', '+faststart', '-f', 'mp4', output],
   ]);
   const abort = () => child.kill('SIGKILL');
   signal.addEventListener('abort', abort, { once: true });
-  const input = await open(mix.file, 'r');
   try {
     const sink = child.stdin!;
     // Broken pipes are reported by the exit code, together with the reason.
     sink.on('error', () => {});
+    if (mix) await writeSound(mix, sink, loudness);
+    sink.end();
+    const reason = await failure;
+    signal.throwIfAborted();
+    if (reason) throw new Error(reason);
+  } finally {
+    signal.removeEventListener('abort', abort);
+    await rm(list, { force: true });
+  }
+}
+
+async function writeSound(mix: Mix, sink: Writable, loudness: number | null): Promise<void> {
+  const boost = loudness === null || mix.loudness === null ? 0 : Math.min(MOST_BOOST, loudness - mix.loudness);
+  const limiter = new Limiter(10 ** (boost / 20));
+  const input = await open(mix.file, 'r');
+  try {
     await write(sink, wavHeader(mix.samples));
     let written = 0;
     let skip = Limiter.DELAY;
@@ -297,14 +321,8 @@ export async function joinSound(
       await write(sink, toPcm(ready));
       written += ready.length / 2;
     }
-    sink.end();
-    const reason = await failure;
-    signal.throwIfAborted();
-    if (reason) throw new Error(reason);
   } finally {
-    signal.removeEventListener('abort', abort);
     await input.close();
-    await rm(mix.file, { force: true });
   }
 }
 

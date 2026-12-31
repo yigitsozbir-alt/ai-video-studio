@@ -1,7 +1,8 @@
 import { writeFile } from 'node:fs/promises';
+import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import sharp from 'sharp';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { MediaInfo } from '../../src/core/asset.ts';
 import {
   createDocument,
@@ -23,10 +24,12 @@ import {
   type VideoClip,
 } from '../../src/core/document.ts';
 import { gradeColor, gradeStage, toneOf, type Rgb } from '../../src/core/grade.ts';
+import { sceneOf } from '../../src/core/scene.ts';
 import { createClip, createTitle } from '../../src/core/timeline.ts';
 import { openStudio, type Studio } from '../../src/worker/studio.ts';
-import { installedHeadlessShell } from '../support/browser.ts';
-import { decodeBarcode, makeVideo, temporaryDirectory } from '../support/media.ts';
+import { installedHeadlessShell, openBrowsers } from '../support/browser.ts';
+import { askLocal } from '../support/local.ts';
+import { decodeBarcode, makeVideo, readFrames, temporaryDirectory } from '../support/media.ts';
 
 /** Draws documents in the browser the export uses, and measures the pictures. */
 
@@ -43,6 +46,7 @@ const PATCHES: Rgb[] = Array.from({ length: 32 }, (_, index) => {
 });
 
 let studio: Studio;
+let directory: string;
 let remove: () => Promise<void>;
 let media: Record<string, MediaInfo>;
 const abort = new AbortController();
@@ -53,7 +57,6 @@ const flat = ([r, g, b]: readonly number[]) =>
     .toBuffer();
 
 beforeAll(async () => {
-  let directory: string;
   ({ directory, remove } = await temporaryDirectory('studio'));
   const file = (name: string) => path.join(directory, name);
   const patches = await sharp(
@@ -78,8 +81,20 @@ beforeAll(async () => {
     )
     .png()
     .toBuffer();
+  // Taller than the screen, and with far more pixels than it.
+  const [tall, stripe] = [{ width: 1080, height: 1920 }, 15];
+  const stripes = await sharp({ create: { ...tall, channels: 3, background: '#000' } })
+    .composite(
+      Array.from({ length: tall.width / stripe / 2 }, (_, index) => ({
+        input: { create: { width: stripe, height: tall.height, channels: 3 as const, background: '#fff' } },
+        ...{ left: index * 2 * stripe, top: 0 },
+      })),
+    )
+    .png()
+    .toBuffer();
   await Promise.all([
     writeFile(file('patches.png'), patches),
+    writeFile(file('stripes.png'), stripes),
     writeFile(file('halves.png'), halves),
     writeFile(file('pattern.png'), pattern),
     flat(RED).then((png) => writeFile(file('red.png'), png)),
@@ -93,6 +108,7 @@ beforeAll(async () => {
     patternasset: image,
     redasset: image,
     blueasset: image,
+    stripesasset: { ...image, ...tall },
     numbersasset: { ...image, kind: 'video', duration: 3, fps: 30 },
   };
   studio = await openStudio({
@@ -204,6 +220,18 @@ describe('drawing a document', () => {
     expect(Math.min(...during!.mean)).toBeGreaterThan(40);
   });
 
+  it('fills what a tall photo leaves free with a soft copy of it', async () => {
+    const layout = { ...DEFAULT_LAYOUT, fit: 'blur' as const };
+    // Effects need the photo in a canvas, which has as many pixels as it was given.
+    const color = { ...NEUTRAL_COLOR, contrast: 0.05 };
+    const [picture] = await draw(documentOf([track(clip('stripesasset', { layout, color }))]), [5]);
+    const row = (from: number, to: number) => Array.from({ length: to - from }, (_, x) => picture!.at(from + x, HEIGHT / 2)[0]!);
+    const spread = (values: number[]) => Math.max(...values) - Math.min(...values);
+    expect(spread(row(WIDTH / 2 - 60, WIDTH / 2 + 60))).toBeGreaterThan(200);
+    expect(spread(row(40, 200))).toBeLessThan(100);
+    expect(spread(row(WIDTH - 200, WIDTH - 40))).toBeLessThan(100);
+  });
+
   it('moves the camera and plays at another speed', async () => {
     const motion = {
       easing: 'linear' as const,
@@ -256,5 +284,48 @@ describe('drawing a document', () => {
     expect(pictures.map(({ mean }) => mean[0]! > 0.1)).toEqual([false, true, true, false]);
     const [hidden] = await draw({ ...document, captions: { ...captions, hidden: true } }, [20]);
     expect(hidden!.mean[0]).toBeLessThan(0.1);
+  });
+
+  it('goes on in another browser when one crashes', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const document = documentOf([track(clip('numbersasset', { duration: 90 }))]);
+    const output = path.join(directory, 'crash.mp4');
+    let crashed: number[] = [];
+    await studio.renderVideo(sceneOf(document, media), {
+      ...{ shortSide: HEIGHT, crf: 23, licenseKey: null, output },
+      onProgress(fraction) {
+        if (fraction < 0.2 || crashed.length > 0) return;
+        crashed = openBrowsers();
+        for (const browser of crashed) process.kill(browser, 'SIGKILL');
+      },
+    });
+    vi.restoreAllMocks();
+    expect(crashed).toHaveLength(1);
+    expect(await readFrames(output)).toEqual(Array.from({ length: 90 }, (_, frame) => `5:${frame}`));
+    // The one that crashed is not asked again.
+    expect(await Promise.all((await studio.renderStills(document, [7], HEIGHT)).map(decodeBarcode))).toEqual(['5:7']);
+    expect(openBrowsers()).toHaveLength(1);
+  }, 60_000);
+
+  it('answers no other website while it draws', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const listen = vi.spyOn(net.Server.prototype, 'listen');
+    const drawing = studio.renderStills(documentOf([track(clip('numbersasset', { duration: 90 }))]), [0, 30, 60, 89], HEIGHT);
+    const server = await vi.waitFor(() => {
+      const own = (listen.mock.contexts as net.Server[]).find(({ listening }) => listening);
+      expect(own).toBeDefined();
+      return own!;
+    });
+    const { port } = server.address() as AddressInfo;
+    const Host = `localhost:${port}`;
+    expect((await askLocal(port, '/index.html', { Host })).status).toBe(200);
+    // A page anywhere could have it read files and other computers in the network.
+    const file = `/proxy?src=${encodeURIComponent('http://192.168.1.1/')}&time=0&transparent=false&toneMapped=true`;
+    expect((await askLocal(port, file, { Host, 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
+    expect((await askLocal(port, file, { Host: `evil.example:${port}` })).status).toBe(403);
+    // This one used to end the process.
+    expect((await askLocal(port, '/proxy', { Host })).status).toBe(400);
+    vi.restoreAllMocks();
+    expect(await Promise.all((await drawing).map(decodeBarcode))).toEqual(['5:0', '5:30', '5:60', '5:89']);
   });
 });

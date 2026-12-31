@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as exportFileRoute from '../../src/app/api/projects/[projectId]/exports/[jobId]/file/route.ts';
 import * as exportRoute from '../../src/app/api/projects/[projectId]/exports/[jobId]/route.ts';
 import * as exportsRoute from '../../src/app/api/projects/[projectId]/exports/route.ts';
@@ -18,6 +18,7 @@ import {
   type VideoClip,
 } from '../../src/core/document.ts';
 import type { ExportJob } from '../../src/core/export.ts';
+import { partsOf, type Part } from '../../src/core/scene.ts';
 import { createClip } from '../../src/core/timeline.ts';
 import { preparationIdle } from '../../src/server/assets.ts';
 import { exportsIdle } from '../../src/server/exports.ts';
@@ -25,6 +26,7 @@ import { call, createProject, expectFailure, listMedia, upload } from '../suppor
 import { installedHeadlessShell } from '../support/browser.ts';
 import { ffmpegBundled, makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';
 
+const BROWSER = installedHeadlessShell();
 let root: string;
 let remove: () => Promise<void>;
 let projectId: string;
@@ -37,7 +39,6 @@ let photo: Asset;
 beforeAll(async () => {
   ({ directory: root, remove } = await temporaryDirectory('export'));
   vi.stubEnv('DATA_DIR', path.join(root, 'data'));
-  vi.stubEnv('RENDER_BROWSER_EXECUTABLE', installedHeadlessShell());
   const file = (name: string) => path.join(root, name);
   const [one, two, three] = await Promise.all([
     makeVideo(file('one.mp4'), { id: 1, frames: 60, sound: tone(440) }),
@@ -57,6 +58,11 @@ beforeAll(async () => {
 afterAll(async () => {
   await exportsIdle();
   await remove();
+});
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.stubEnv('RENDER_BROWSER_EXECUTABLE', BROWSER);
 });
 
 type Placement = Partial<Omit<VideoClip, 'kind' | 'layout'>> & { layout?: Partial<ClipLayout> };
@@ -143,8 +149,54 @@ describe('exporting', () => {
 
     // Nothing but the video and its record is left behind.
     const folder = path.join(root, 'data/projects', projectId, 'exports', job.id);
-    expect((await readdir(folder)).toSorted()).toEqual(['job.json', 'video.mp4']);
+    expect((await readdir(folder)).toSorted()).toEqual(['job.json', 'parts.json', 'video.mp4']);
+    await expect(readdir(path.join(root, 'data/projects', projectId, 'parts'))).rejects.toThrow();
   });
+
+  it('draws a longer film in parts, and after a change only those that look different', async () => {
+    const shots = Array.from({ length: 16 }, (_, index) =>
+      clip(index % 2 ? second : first, { start: index * 30, duration: 30, sourceStart: index, muted: true }),
+    );
+    const film = (last: Placement = {}, volume = 0.5) =>
+      documentOf([
+        track('video', shots.with(-1, { ...shots.at(-1)!, ...last } as Clip)),
+        track('audio', [clip(music, { start: 0, duration: 60, volume })]),
+      ]);
+    const framesOf = (document: ProjectDocument) =>
+      document.tracks[0]!.clips.flatMap((shot) => numbered((shot as VideoClip).assetId === first.id ? 1 : 2, (shot as VideoClip).sourceStart, shot.duration));
+    const parts = path.join(root, 'data/projects', projectId, 'parts');
+    const render = async (document: ProjectDocument) => {
+      const { id } = await startOk(document);
+      await exportsIdle();
+      return (await listExports()).find((job) => job.id === id)!;
+    };
+
+    const whole = await render(film());
+    expect(partsOf(film()).length).toBeGreaterThan(1);
+    expect(await readFrames(await download(whole))).toEqual(framesOf(film()));
+
+    // Without a browser nothing can be drawn, and other music needs none.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubEnv('RENDER_BROWSER_EXECUTABLE', path.join(root, 'no-browser'));
+    const quieter = await download(await render(film({}, 0.1)));
+    expect(await readFrames(quieter)).toEqual(framesOf(film()));
+    expect(toneLevel(await readSound(quieter), 1500, 0.2, 1.8)).toBeCloseTo(0.05, 2);
+
+    const changed = film({ sourceStart: 25 });
+    expect(await render(changed)).toMatchObject({ status: 'failed', error: expect.stringContaining('Chrome') });
+    const kept = await readdir(parts);
+    expect(kept).toHaveLength(partsOf(changed).length - 1);
+
+    // The next attempt goes on with what is there already.
+    vi.stubEnv('RENDER_BROWSER_EXECUTABLE', BROWSER);
+    const [{ until }] = partsOf(changed) as [Part];
+    const { name } = (JSON.parse(await readFile(path.join(root, 'data/projects', projectId, 'exports', whole.id, 'parts.json'), 'utf8')) as Array<{ name: string }>)[0]!;
+    expect(kept).toContain(`${name}.mp4`);
+    await makeVideo(path.join(parts, `${name}.mp4`), { id: 9, frames: until, width: 1280, height: 720 });
+    const finished = await download(await render(changed));
+    expect(await readFrames(finished)).toEqual([...numbered(9, 0, until), ...framesOf(changed).slice(until)]);
+    await expect(readdir(parts)).rejects.toThrow();
+  }, 240_000);
 
   it('keeps colours, fits pictures and fades to the background', async () => {
     const document = documentOf(

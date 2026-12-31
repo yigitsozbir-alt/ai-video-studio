@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { putInPlace } from '../server/files.ts';
 
 /**
  * The export runs the composition in a browser of its own, from a bundle made
@@ -11,7 +12,8 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '../..');
 const bundles = path.join(root, '.remotion');
 
-async function fingerprint(): Promise<string> {
+/** Changes with everything that draws. */
+export async function compositionFingerprint(): Promise<string> {
   const hash = createHash('sha256');
   for (const folder of ['src/core', 'src/remotion']) {
     for (const name of (await readdir(path.join(root, folder))).toSorted()) {
@@ -32,7 +34,7 @@ async function exists(file: string): Promise<boolean> {
 
 /** Returns the folder of an up-to-date bundle, creating it when needed. */
 export async function ensureBundle(onProgress: (percent: number) => void = () => {}): Promise<string> {
-  const target = path.join(bundles, await fingerprint());
+  const target = path.join(bundles, await compositionFingerprint());
   if (await exists(path.join(target, 'index.html'))) return target;
 
   const { bundle } = await import('@remotion/bundler');
@@ -47,7 +49,7 @@ export async function ensureBundle(onProgress: (percent: number) => void = () =>
       onProgress,
     });
     try {
-      await rename(temporary, target);
+      await putInPlace(temporary, target);
     } catch (error) {
       // Another process may have finished the same bundle in the meantime.
       if (!(await exists(path.join(target, 'index.html')))) throw error;
