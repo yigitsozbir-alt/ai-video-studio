@@ -1,8 +1,12 @@
 import path from 'node:path';
 import { defineConfig } from 'vite';
+import { compositionFingerprint } from '../src/worker/bundle.ts';
+import { writeInstruments } from './instruments.ts';
 import { standIns } from './stand-ins.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
+await writeInstruments(path.join(import.meta.dirname, 'instruments'));
+const composition = await compositionFingerprint();
 
 /** Builds the app for phones: a page that needs no server. */
 export default defineConfig(({ mode }) => ({
@@ -18,7 +22,19 @@ export default defineConfig(({ mode }) => ({
     'process.platform': JSON.stringify('browser'),
     'process.env.NODE_ENV': JSON.stringify(mode === 'development' ? 'development' : 'production'),
     'process.env': '{}',
+    COMPOSITION: JSON.stringify(composition),
   },
-  build: { outDir: 'dist', emptyOutDir: true, target: ['safari16.4', 'chrome111'], chunkSizeWarningLimit: 4096 },
+  build: {
+    outDir: 'dist',
+    emptyOutDir: true,
+    target: ['safari16.4', 'chrome111'],
+    chunkSizeWarningLimit: 4096,
+    rolldownOptions: {
+      onLog(level, log, handle) {
+        // Next.js reads 'use client'. There is nothing else than a client here.
+        if (log.code !== 'MODULE_LEVEL_DIRECTIVE') handle(level, log);
+      },
+    },
+  },
   server: { host: '127.0.0.1', fs: { allow: [root] } },
 }));

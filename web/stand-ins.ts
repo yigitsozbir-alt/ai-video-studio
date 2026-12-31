@@ -11,6 +11,8 @@ import { normalizePath, type Plugin } from 'vite';
 const root = path.resolve(import.meta.dirname, '..');
 const source = path.join(root, 'src');
 const instead = path.join(source, 'phone/instead');
+/** Does in a thread what stand-ins hand over to it, so it gets what they stand for. */
+const tasks = path.join(source, 'phone/tasks.ts');
 
 const PACKAGES: Record<string, string> = {
   'node:crypto': 'src/phone/node/crypto.ts',
@@ -40,7 +42,7 @@ export function standIns(): Plugin {
       if (inside.startsWith('..') || path.isAbsolute(inside) || inside.startsWith(`phone${path.sep}`)) return resolved;
       const standIn = path.join(instead, inside);
       // A stand-in may use what it stands for.
-      if (!existsSync(standIn) || (importer && path.normalize(importer) === standIn)) return resolved;
+      if (!existsSync(standIn) || (importer && [standIn, tasks].includes(path.normalize(importer)))) return resolved;
       return { ...resolved, id: normalizePath(standIn) };
     },
   };

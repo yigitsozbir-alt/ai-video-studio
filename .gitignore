@@ -2,6 +2,7 @@ node_modules/
 .next/
 .remotion/
 /web/dist/
+/web/instruments/
 next-env.d.ts
 *.tsbuildinfo
 

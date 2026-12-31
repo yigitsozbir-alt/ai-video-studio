@@ -1,5 +1,5 @@
 import { createId } from '../../core/ids.ts';
-import { DiskError, sizeOf, toBytes, type Contents, type Disk, type Entry } from './disk.ts';
+import { DiskError, sizeOf, toBlob, toBytes, type Contents, type Disk, type Entry } from './disk.ts';
 
 /**
  * All names are in memory, and a store keeps them together with the contents
@@ -111,7 +111,7 @@ export class PageDisk implements Disk {
 
   async write(file: string, contents: Contents, isNew = false): Promise<void> {
     this.#placeOf(file, isNew);
-    const data = sizeOf(contents) <= SMALL ? (await toBytes(contents)).slice() : await this.#keep(contents as Blob);
+    const data = sizeOf(contents) <= SMALL ? (await toBytes(contents)).slice() : await this.#keep(toBlob(contents));
     try {
       const { parent, name } = this.#placeOf(file, isNew);
       this.#use(data);

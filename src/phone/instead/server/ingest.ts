@@ -19,6 +19,7 @@ import {
   unreadable,
   type PreparedMedia,
 } from '../../../server/prepared.ts';
+import { awake } from '../../awake.ts';
 import { disk, toBlob } from '../../disk/disk.ts';
 import { drawTurned, onCanvas, within, type Context, type Size } from '../../media/canvas.ts';
 import { openMedia, type Media } from '../../media/open.ts';
@@ -37,7 +38,9 @@ const PEAK_RATE = 8000;
 /** Cameras write the date into the beginning of a photo. */
 const NOTES = 256 * 1024;
 
-export const prepareMedia: typeof server.prepareMedia = async (input, directory, { turn = 0, signal, onProgress = () => {} } = {}) => {
+export const prepareMedia: typeof server.prepareMedia = (input, directory, options) => awake(() => prepareFile(input, directory, options));
+
+const prepareFile: typeof server.prepareMedia = async (input, directory, { turn = 0, signal, onProgress = () => {} } = {}) => {
   const contents = toBlob(await disk().read(input));
   const type = await photoType(contents);
   if (type) return preparePhoto(contents, type, directory, turn);
@@ -68,9 +71,11 @@ async function open(contents: Blob): Promise<Media> {
     console.warn('The browser could not open a file:', error);
     throw unreadable();
   }
-  if (media.video || media.audio) return media;
-  const other = (await media.input.getPrimaryVideoTrack()) ?? (await media.input.getPrimaryAudioTrack());
-  const codec = await other?.getCodec();
+  if (media.video) return media;
+  // A video of which only the sound can be read is not a sound.
+  const picture = await media.input.getPrimaryVideoTrack();
+  if (media.audio && !picture) return media;
+  const codec = await (picture ?? (await media.input.getPrimaryAudioTrack()))?.getCodec();
   media.input.dispose();
   if (!codec) throw unreadable();
   throw new HttpError(422, 'unreadable_media', `Bu cihazın tarayıcısı ${codec.toUpperCase()} biçimindeki dosyaları açamıyor.`);

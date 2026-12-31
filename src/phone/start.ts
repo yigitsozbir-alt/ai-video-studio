@@ -3,6 +3,7 @@ import { emptyTrash } from '../server/trash.ts';
 import { mountDisk } from './disk/disk.ts';
 import { IndexedDbStore } from './disk/indexed-db.ts';
 import { PageDisk } from './disk/page-disk.ts';
+import { givePartsOfFiles } from './parts-of-files.ts';
 
 export type Start =
   | { state: 'starting' }
@@ -28,6 +29,7 @@ export async function start(isForced: boolean): Promise<Start> {
   });
   const disk = await PageDisk.open(store);
   mountDisk(disk);
+  givePartsOfFiles();
   // Otherwise the browser may delete everything when it needs room.
   void navigator.storage?.persist?.().catch(() => {});
   resumeWork().catch((error: unknown) => console.error('Could not go on with interrupted work:', error));

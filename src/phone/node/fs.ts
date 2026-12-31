@@ -1,5 +1,6 @@
 import { Buffer } from 'buffer';
 import { disk, DiskError, sizeOf, toBytes, type Contents } from '../disk/disk.ts';
+import { GrowingFile } from '../disk/growing-file.ts';
 
 /** What the app needs of Node's `fs/promises`, on the disk of the page. */
 
@@ -61,24 +62,16 @@ export async function stat(path: string) {
 export const rename = (from: string, to: string): Promise<void> => disk().move(from, to);
 export const link = (from: string, to: string): Promise<void> => disk().link(from, to);
 
-/** Written data goes to the browser in pieces of this size, so that it does not have to stay in memory. */
-const PIECE = 1024 * 1024;
-
 /** A file that is read, or written from the beginning. */
 export class FileHandle {
-  readonly #path: string;
   /** Null while it is written, and for folders. */
   readonly #contents: Contents | null;
-  readonly #isWritten: boolean;
-  readonly #pieces: Blob[] = [];
-  #fresh: Array<Uint8Array<ArrayBuffer>> = [];
-  #freshSize = 0;
+  readonly #output: GrowingFile | null;
   #position = 0;
 
-  constructor(path: string, contents: Contents | null, isWritten: boolean) {
-    this.#path = path;
+  constructor(contents: Contents | null, output: GrowingFile | null) {
     this.#contents = contents;
-    this.#isWritten = isWritten;
+    this.#output = output;
   }
 
   async stat() {
@@ -97,29 +90,19 @@ export class FileHandle {
   }
 
   async write(data: Uint8Array): Promise<void> {
-    // The caller may use its memory for something else afterwards.
-    this.#fresh.push(data.slice() as Uint8Array<ArrayBuffer>);
-    this.#freshSize += data.length;
-    if (this.#freshSize >= PIECE) this.#hand();
+    if (!this.#output) throw new DiskError('EBADF', 'a file that is only read');
+    await this.#output.write(data);
   }
 
   async sync(): Promise<void> {}
 
   async close(): Promise<void> {
-    if (!this.#isWritten) return;
-    this.#hand();
-    await disk().write(this.#path, new Blob(this.#pieces));
-  }
-
-  #hand(): void {
-    this.#pieces.push(new Blob(this.#fresh));
-    this.#fresh = [];
-    this.#freshSize = 0;
+    await this.#output?.finish();
   }
 }
 
 export async function open(path: string, flags = 'r'): Promise<FileHandle> {
-  if (flags === 'w') return new FileHandle(path, null, true);
+  if (flags === 'w') return new FileHandle(null, new GrowingFile(path));
   const { isFolder } = await disk().stat(path);
-  return new FileHandle(path, isFolder ? null : await disk().read(path), false);
+  return new FileHandle(isFolder ? null : await disk().read(path), null);
 }
