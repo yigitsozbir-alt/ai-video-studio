@@ -1,32 +1,45 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { config } from '../config.ts';
 import { hasErrorCode } from '../errors.ts';
+import { writeInPlace } from '../files.ts';
+import { withLock } from '../lock.ts';
 import { paths } from '../paths.ts';
 
 /**
- * Encrypts what must not be readable from a stolen disk or backup, with
- * AES-256-GCM. The key comes from TOKEN_SECRET. Without that setting a random
- * key is kept in the data folder, readable only by the user running the server.
+ * Encrypts what must not be readable from a copy of the data folder, with
+ * AES-256-GCM. The key comes from TOKEN_SECRET. Without that setting it is made
+ * of a random part in the data folder and of the client secret from Google,
+ * which only the settings of the server hold.
  */
 
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
+const KEY_BYTES = 32;
 
 async function secret(): Promise<Buffer> {
   if (config.tokenSecret !== null) return Buffer.from(config.tokenSecret);
-  const file = paths.secretKey();
-  await mkdir(config.dataDir, { recursive: true });
-  try {
-    await writeFile(file, randomBytes(32), { flag: 'wx', mode: 0o600 });
-  } catch (error) {
-    if (!hasErrorCode(error, 'EEXIST')) throw error;
-  }
-  return readFile(file);
+  return Buffer.concat([await randomPart(), Buffer.from(config.googleClient?.secret ?? '')]);
+}
+
+/** Made when it is first needed, and kept from then on. */
+function randomPart(): Promise<Buffer> {
+  return withLock('secret-key', async () => {
+    const file = paths.secretKey();
+    const known = await readFile(file).catch((error: unknown) => {
+      if (hasErrorCode(error, 'ENOENT')) return null;
+      throw error;
+    });
+    if (known?.length === KEY_BYTES) return known;
+    const made = randomBytes(KEY_BYTES);
+    await mkdir(config.dataDir, { recursive: true });
+    await writeInPlace(file, made, 0o600);
+    return made;
+  });
 }
 
 async function encryptionKey(): Promise<Buffer> {
-  return Buffer.from(hkdfSync('sha256', await secret(), 'ai-video-studio', 'google-tokens', 32));
+  return Buffer.from(hkdfSync('sha256', await secret(), 'ai-video-studio', 'google-tokens', KEY_BYTES));
 }
 
 /** `context` names the place the value belongs to. A sealed value moved elsewhere does not open. */

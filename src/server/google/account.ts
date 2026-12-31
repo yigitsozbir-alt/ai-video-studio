@@ -16,8 +16,8 @@ import { seal, unseal } from './vault.ts';
  *
  * The app has no user accounts, so a connection belongs to one browser. That
  * browser holds a random session id in a cookie scripts cannot read. The server
- * stores the tokens encrypted, under the hash of that id. Neither the cookie
- * nor the data folder is enough on its own, and tokens never reach the browser.
+ * stores the tokens under the hash of that id. They never reach the browser,
+ * and they are encrypted, so whoever gets hold of the data folder cannot use them.
  */
 
 /** Google itself refuses any change to files made with this permission. */
@@ -70,7 +70,7 @@ function readCookie(request: Request, name: string): string | null {
 }
 
 function publicOrigin(request: Request): string {
-  if (config.appUrl !== null) return new URL(config.appUrl).origin;
+  if (config.appUrl !== null) return config.appUrl.origin;
   const { host, protocol } = new URL(request.url);
   const first = (name: string) => request.headers.get(name)?.split(',')[0]?.trim();
   const scheme = first('x-forwarded-proto') ?? protocol.replace(':', '');

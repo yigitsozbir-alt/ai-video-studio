@@ -324,6 +324,30 @@ describe('images', () => {
     const second = await prepare(logo);
     expect((await sharp(second.out('render.webp')).metadata()).hasAlpha).toBe(true);
   });
+
+  const plain = (background: string | { r: number; g: number; b: number; alpha: number }) =>
+    sharp({ create: { width: 60, height: 40, channels: 4, background } });
+  const clear = { r: 200, g: 100, b: 50, alpha: 0.5 };
+  it.each([
+    { name: 'grey.jpg', picture: plain('#5a5a5a').removeAlpha().toColourspace('b-w').jpeg({ quality: 100 }), space: 'b-w', colour: [90, 90, 90, 255] },
+    { name: 'grey and clear.png', picture: plain({ r: 90, g: 90, b: 90, alpha: 0.5 }).toColourspace('b-w').png(), space: 'b-w', colour: [90, 90, 90, 128] },
+    { name: 'deep.png', picture: plain('#c86432').removeAlpha().toColourspace('rgb16').png(), space: 'rgb16', colour: [200, 100, 50, 255] },
+    { name: 'few colours.png', picture: plain(clear).png({ palette: true }), space: 'srgb', colour: [200, 100, 50, 128] },
+    { name: 'print.jpg', picture: plain('#c86432').removeAlpha().toColourspace('cmyk').jpeg({ quality: 100 }), space: 'cmyk', colour: [200, 100, 50, 255] },
+    { name: 'opaque.png', picture: plain('#c86432').png(), space: 'srgb', colour: [200, 100, 50, 255] },
+  ])('keeps the colours of $name', async ({ name, picture, space, colour }) => {
+    const photo = path.join(root, name);
+    await picture.toFile(photo);
+    expect((await sharp(photo).metadata()).space).toBe(space);
+    const { prepared, out } = await prepare(photo);
+    expect(prepared.media.isTransparent ?? false).toBe(colour[3] !== 255);
+    for (const file of ['render.webp', 'preview.webp']) {
+      const pixel = await sharp(out(file)).ensureAlpha().extract({ left: 30, top: 20, width: 1, height: 1 }).raw().toBuffer();
+      // Print colours are never quite the same on a screen.
+      const furthest = Math.max(...colour.map((value, channel) => Math.abs(pixel[channel]! - value)));
+      expect([file, furthest <= (space === 'cmyk' ? 25 : 2)]).toEqual([file, true]);
+    }
+  });
 });
 
 describe('photos of iPhones', () => {
@@ -432,6 +456,14 @@ describe('refused files', () => {
     await refuse('drawing.png', '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>');
     const video = await readFile(await makeVideo(path.join(root, 'whole.mp4'), { id: 1, frames: 10 }));
     await refuse('truncated.mp4', video.subarray(0, 600));
+  });
+
+  it('rejects a small file that would fill the disk', async () => {
+    const endless = path.join(root, 'endless gaps.mp4');
+    // Six pictures, each more than five hours after the one before.
+    await ffmpegBundled(['-f', 'lavfi', '-i', 'nullsrc=s=64x64:r=1/20000', '-frames:v', '6', '-c:v', 'libx264', '-bf', '0', endless]);
+    expect((await stat(endless)).size).toBeLessThan(5000);
+    await expect(prepare(endless)).rejects.toMatchObject({ status: 422, code: 'media_too_long' });
   });
 
   it('does not follow playlists to other files', async () => {

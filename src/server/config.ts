@@ -55,7 +55,7 @@ export const config = {
   get editConcurrency() {
     return positiveInteger('EDIT_CONCURRENCY', 2);
   },
-  /** Browser tabs drawing frames side by side. Null lets Remotion choose. */
+  /** Browsers that draw a video side by side. Null means as many as this computer has room for. */
   get renderConcurrency() {
     return process.env.RENDER_CONCURRENCY ? positiveInteger('RENDER_CONCURRENCY', 1) : null;
   },
@@ -66,9 +66,10 @@ export const config = {
   get remotionLicenseKey() {
     return process.env.REMOTION_LICENSE_KEY || null;
   },
-  /** Public address of the app, when a proxy hides it. */
-  get appUrl() {
-    return process.env.APP_URL || null;
+  /** Public address of the app. It is only answered under a name of its own when that is written here. */
+  get appUrl(): URL | null {
+    const address = process.env.APP_URL ?? '';
+    return /^https?:/.test(address) && URL.canParse(address) ? new URL(address) : null;
   },
   get googleApiKey() {
     return process.env.GOOGLE_API_KEY || null;

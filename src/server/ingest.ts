@@ -49,6 +49,10 @@ const PREVIEW_SHORT_SIDE = 720;
 const HDR_RENDER_SHORT_SIDE = 1080;
 const RENDER_SHORT_SIDE = 2160;
 const MAX_FPS = 60;
+/** A broken file can claim to be much longer, and its gaps would be filled until the disk is full. */
+const MAX_SECONDS = 24 * 60 * 60;
+/** Longest side of a photo in the export. */
+const PHOTO_LONG_SIDE = 3840;
 const STRIP_HEIGHT = 90;
 const STRIP_COLUMNS = 10;
 const MAX_STRIP_CELLS = 120;
@@ -115,19 +119,24 @@ async function readImage(input: string, signal: AbortSignal | undefined): Promis
 
 async function prepareImage({ input, metadata }: Photo, directory: string, turn: QuarterTurns): Promise<PreparedMedia> {
   const { width, height } = turned(metadata.autoOrient, turn);
-  const upright = () => sharp(input).autoOrient().rotate(turn * 90);
-  const fitted = (longSide: number) =>
-    upright().resize({ width: longSide, height: longSide, fit: 'inside', withoutEnlargement: true });
+  const fitted = (picture: Sharp, longSide: number) =>
+    picture.resize({ width: longSide, height: longSide, fit: 'inside', withoutEnlargement: true });
   const strip = { count: 1, columns: 1, ...stripCell(width, height) };
   let isTransparent = false;
   try {
+    // An open photo can take up a gigabyte, however small its file is. So it is opened only once.
+    const { data, info } = await fitted(sharp(input).autoOrient().rotate(turn * 90), PHOTO_LONG_SIDE)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const { width: rowLength, height: rows, channels } = info;
+    const photo = () => sharp(data, { raw: { width: rowLength, height: rows, channels } });
     // Many files have an alpha channel without using it.
-    isTransparent = metadata.hasAlpha && !(await sharp(input).stats()).isOpaque;
+    isTransparent = metadata.hasAlpha && !(await photo().stats()).isOpaque;
     await Promise.all([
-      fitted(3840).webp({ quality: 92 }).toFile(path.join(directory, 'render.webp')),
-      fitted(1600).webp({ quality: 85 }).toFile(path.join(directory, 'preview.webp')),
-      makeCover(upright(), directory),
-      upright()
+      photo().webp({ quality: 92 }).toFile(path.join(directory, 'render.webp')),
+      fitted(photo(), 1600).webp({ quality: 85 }).toFile(path.join(directory, 'preview.webp')),
+      makeCover(photo(), directory),
+      photo()
         .resize(strip.width, strip.height, { fit: 'cover' })
         .flatten({ background: '#1c1c1f' })
         .jpeg({ quality: 80 })
@@ -183,6 +192,10 @@ async function prepareWith(
   const video = source.streams.find((stream) => stream.codec_type === 'video' && !stream.disposition?.attached_pic);
   const audio = source.streams.find((stream) => stream.codec_type === 'audio');
   if (!video && !audio) throw unreadable();
+  const expected = Number(source.format.duration) || 0;
+  if (expected > MAX_SECONDS) {
+    throw new HttpError(422, 'media_too_long', 'Bu dosya 24 saatten uzun görünüyor. Kısa parçalara bölüp yeniden yükleyin.');
+  }
 
   const picture = video ? describePicture(source, video, turn) : null;
   const outputs: string[] = [];
@@ -192,7 +205,7 @@ async function prepareWith(
   }
   if (audio) {
     outputs.push(
-      ...['-map', `0:${audio.index}`],
+      ...['-map', `0:${audio.index}`, '-t', String(MAX_SECONDS)],
       // Fills gaps with silence, so sound stays in sync with the picture throughout.
       // Mono stays mono: FFmpeg would make it 3 dB quieter when spreading it to two channels.
       ...['-af', 'aresample=async=1:first_pts=0', '-ac', audio.channels === 1 ? '1' : '2', '-ar', '48000'],
@@ -201,7 +214,6 @@ async function prepareWith(
     );
   }
 
-  const expected = Number(source.format.duration) || 0;
   await ffmpeg(tools, input, outputs, {
     signal,
     onProgress: (seconds) => onProgress(expected > 0 ? clamp(seconds / expected, 0, 1) * 0.92 : 0),
@@ -361,7 +373,8 @@ function videoOutput(stream: ProbeStream, picture: Picture, purpose: 'preview' |
     'format=yuv420p',
   ];
   return [
-    ...['-map', `0:${stream.index}`, '-vf', filters.join(','), '-aspect', `${size.width}:${size.height}`],
+    ...['-map', `0:${stream.index}`, '-t', String(MAX_SECONDS)],
+    ...['-vf', filters.join(','), '-aspect', `${size.width}:${size.height}`],
     ...['-r', String(picture.fps), '-fps_mode', 'cfr'],
     ...['-c:v', 'libx264', '-preset', 'veryfast', '-crf', purpose === 'preview' ? '23' : '17'],
     // A keyframe every second keeps seeking and scrubbing quick.

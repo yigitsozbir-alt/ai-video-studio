@@ -362,6 +362,21 @@ describe('a connected Google account', () => {
     expect((await statusOf(cookie)).account).toBeNull();
   });
 
+  it('cannot be used by somebody who has only a copy of the data folder', async () => {
+    const { cookie } = await signIn();
+    expect((await statusOf(cookie)).account).not.toBeNull();
+    vi.stubEnv('GOOGLE_CLIENT_SECRET', 'not in the folder');
+    expect((await statusOf(cookie)).account).toBeNull();
+  });
+
+  it('gets a new key when a power cut left an empty one', async () => {
+    const file = path.join(process.env.DATA_DIR!, 'secret.key');
+    await writeFile(file, '');
+    const { cookie } = await signIn();
+    expect((await statusOf(cookie)).account).not.toBeNull();
+    expect((await readFile(file)).length).toBe(32);
+  });
+
   it('refuses a sign-in this browser did not start', async () => {
     const start = await call(connectRoute.GET, 'GET', {});
     const consent = await fetch(start.headers.get('location')!, { redirect: 'manual' });
@@ -389,7 +404,7 @@ describe('a connected Google account', () => {
   });
 
   it('only returns to pages of this app', async () => {
-    for (const address of ['https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)']) {
+    for (const address of ['https://evil.example', '//evil.example', '/\\evil.example', '/.//evil.example', 'javascript:alert(1)']) {
       expect((await signIn(address)).location).toBe('/google?');
     }
   });

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { HttpError } from './errors.ts';
+import { explainHost, isOwnHost } from './host.ts';
 
 /**
  * Wraps a route handler: refuses requests started by other websites and turns
@@ -8,6 +9,8 @@ import { HttpError } from './errors.ts';
 export function route<Context>(handler: (request: Request, context: Context) => Promise<Response>) {
   return async (request: Request, context: Context): Promise<Response> => {
     try {
+      const host = request.headers.get('host');
+      if (host !== null && !isOwnHost(host)) throw new HttpError(421, 'unknown_host', explainHost(host));
       if (isForeign(request)) throw new HttpError(403, 'foreign_origin', 'Bu istek başka bir siteden geldi.');
       return await handler(request, context);
     } catch (error) {
