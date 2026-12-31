@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { Captions } from '../core/document.ts';
 import type { EditMoment, EditResult, EditShot } from '../core/edit.ts';
 import type { PlacedShot } from '../director/compile.ts';
 import { Claude, ClaudeError, Refusal } from '../director/claude.ts';
@@ -104,7 +105,7 @@ async function makeFilm(job: DirectJob, claude: Claude, signal: AbortSignal, rep
         report({ type: 'news', news: { kind: 'review' } });
       },
     });
-    await writeJson(path.join(directory, FILM_FILE), await filmOf(edit, directory));
+    await writeJson(path.join(directory, FILM_FILE), await filmOf(edit, directory, job.earlier?.document.captions ?? null));
   } finally {
     await studio.close();
   }
@@ -120,7 +121,7 @@ function earlierEdit({ document, version, requests }: NonNullable<DirectJob['ear
   return { plan, requests, byHand };
 }
 
-async function filmOf(edit: Edit, directory: string): Promise<Film> {
+async function filmOf(edit: Edit, directory: string, before: Captions | null): Promise<Film> {
   const { plan, compiled, compositions, effects } = edit;
   const into = path.join(directory, 'sounds');
   const sounds: NewSound[] = compositions.map(({ assetId, name, directory: from }) => ({ id: assetId, name: `Müzik: ${name}`, made: 'music', directory: from }));
@@ -129,8 +130,10 @@ async function filmOf(edit: Edit, directory: string): Promise<Film> {
     const { assetId, name } = soundEffectSource(effect);
     sounds.push({ id: assetId, name, made: 'effect', directory: await saveSoundEffect(into, effect) });
   }
+  // Captions that somebody switched off are not in the plan, but may have been corrected by hand.
+  const captions = compiled.document.captions ?? (before?.hidden ? before : null);
   return {
-    ...{ plan, sounds, document: compiled.document, items: compiled.items },
+    ...{ plan, sounds, document: { ...compiled.document, captions }, items: compiled.items },
     result: resultOf(edit),
     music: Object.fromEntries(compositions.map(({ assetId, label }) => [assetId, label])),
   };

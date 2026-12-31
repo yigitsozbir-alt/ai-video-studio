@@ -11,9 +11,11 @@ import {
 import {
   addAsset,
   addAssetAt,
+  addTitle,
   detachAudio,
   duplicateClip,
   findSnap,
+  locateClip,
   mainTrack,
   moveClip,
   nearestFreeStart,
@@ -261,11 +263,50 @@ describe('removing and duplicating', () => {
   });
 });
 
+describe('adding a title', () => {
+  const film = documentWith([{ kind: 'video', clips: [clip({ asset: VIDEO, duration: 300 })] }]);
+  const titleAt = (at: number, document = film) => {
+    const added = addTitle(document, 'Son', at);
+    const { clip: title } = locateClip(added.document, added.clipId)!;
+    return { from: title.start, to: clipEnd(title), length: documentDuration(added.document), fadeOut: title.fadeOut };
+  };
+
+  it('never makes the video longer', () => {
+    expect(titleAt(60)).toEqual({ from: 60, to: 150, length: 300, fadeOut: 9 });
+    expect(titleAt(250)).toEqual({ from: 250, to: 300, length: 300, fadeOut: 9 });
+    // Nobody could read it in the last moment, so it starts earlier.
+    expect(titleAt(290)).toEqual({ from: 210, to: 300, length: 300, fadeOut: 9 });
+    expect(titleAt(300)).toEqual({ from: 210, to: 300, length: 300, fadeOut: 9 });
+  });
+
+  it('works in a very short and in an empty video', () => {
+    const short = documentWith([{ kind: 'video', clips: [clip({ asset: VIDEO, duration: 5 })] }]);
+    expect(titleAt(3, short)).toEqual({ from: 0, to: 5, length: 5, fadeOut: 5 });
+    expect(titleAt(0, createDocument('Boş'))).toMatchObject({ from: 0, to: 90, length: 90 });
+  });
+});
+
 describe('clip properties', () => {
   it('limits values to their valid range', () => {
     const document = updateClip(twoClips(), 'clipfirst1', { volume: 9, layout: { scale: 0, opacity: 4, x: -70 } });
     expect(mainClips(document)[0]).toMatchObject({ volume: 4, layout: { scale: 0.1, opacity: 1, x: -20 } });
     expect(documentSchema.safeParse(document).success).toBe(true);
+  });
+
+  it('change the colours one by one and leave nothing behind when all are back', () => {
+    const change = (document: ProjectDocument, color: Parameters<typeof updateClip>[2]['color']) => updateClip(document, 'clipfirst1', { color });
+    const warm = change(change(twoClips(), { temperature: 0.4 }), { exposure: 5 });
+    expect(mainClips(warm)[0]).toMatchObject({ color: { temperature: 0.4, exposure: 3, contrast: 0 } });
+    expect(mainClips(change(warm, { temperature: 0, exposure: 0 }))[0]).toMatchObject({ color: null });
+    expect(mainClips(change(warm, null))[0]).toMatchObject({ color: null });
+  });
+
+  it('set the strength of an effect without losing the others', () => {
+    const set = (document: ProjectDocument, kind: 'shake' | 'glow', amount: number) => updateClip(document, 'clipfirst1', { effect: { kind, amount } });
+    const both = set(set(twoClips(), 'shake', 0.3), 'glow', 0.6);
+    expect(mainClips(both)[0]).toMatchObject({ effects: [{ kind: 'shake', amount: 0.3, at: 0, duration: null }, { kind: 'glow', amount: 0.6 }] });
+    expect(mainClips(set(both, 'shake', 0))[0]).toMatchObject({ effects: [{ kind: 'glow', amount: 0.6 }] });
+    expect(documentSchema.safeParse(both).success).toBe(true);
   });
 
   it('never lets the fades exceed the clip', () => {

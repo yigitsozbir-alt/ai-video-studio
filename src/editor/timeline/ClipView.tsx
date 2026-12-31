@@ -5,6 +5,7 @@ import { isMediaClip, isPlayingClip, isVisualClip, type Clip, type MediaClip } f
 import { speedOf } from '@/core/source-time';
 import { formatDuration } from '@/core/time';
 import { cx } from '@/ui/cx';
+import { times } from '../panels/formats';
 import { thumbnailTiles } from './geometry';
 import { Waveform } from './Waveform';
 
@@ -103,24 +104,30 @@ export const ClipView = memo(function ClipView({
                 />
               </div>
             )}
-            {width > 40 && (
-              // Stays in view while a long clip is scrolled.
-              <div className="pointer-events-none absolute top-1" style={{ left: from + 4, maxWidth: Math.max(0, to - from - 10) }}>
-                <span className="flex w-fit max-w-full items-center gap-1 rounded-sm bg-black/65 px-1 text-[11px] leading-4 text-ink">
-                  {clip.kind === 'text' && <Type size={11} className="shrink-0" aria-hidden />}
-                  {isMediaClip(clip) && !asset && <CircleAlert size={11} className="shrink-0 text-bad" aria-hidden />}
-                  {isTrackHidden && <EyeOff size={11} className="shrink-0" aria-hidden />}
-                  {isSilent && waveform && <VolumeX size={11} className="shrink-0" aria-hidden />}
-                  <span className="truncate">{name}</span>
-                  {isSelected && <span className="shrink-0 text-soft tabular-nums">{formatDuration(seconds)}</span>}
-                </span>
-              </div>
-            )}
           </>
         )}
         {isVisual && clip.transition && <TransitionMark width={Math.min(width, clip.transition.duration * scale * 0.5)} height={height} />}
         <Fade width={clip.fadeIn * scale} height={height} side="left" />
         <Fade width={clip.fadeOut * scale} height={height} side="right" />
+        {to > from && width > 40 && (
+          // Stays in view while a long clip is scrolled, and beside the handle of a selected one.
+          <div
+            className="pointer-events-none absolute top-1"
+            style={{ left: Math.max(from + 4, isSelected ? 11 : 0), maxWidth: Math.max(0, to - from - (isSelected ? 22 : 10)) }}
+          >
+            <span className="flex w-fit max-w-full items-center gap-1 rounded-sm bg-black/65 px-1 text-[11px] leading-4 text-ink">
+              {clip.kind === 'text' && <Type size={11} className="shrink-0" aria-hidden />}
+              {isMediaClip(clip) && !asset && <CircleAlert size={11} className="shrink-0 text-bad" aria-hidden />}
+              {isTrackHidden && <EyeOff size={11} className="shrink-0" aria-hidden />}
+              {isSilent && waveform && <VolumeX size={11} className="shrink-0" aria-hidden />}
+              <span className="truncate">{name}</span>
+              {isPlayingClip(clip) && clip.speed !== 1 && (
+                <span className="shrink-0 text-mark tabular-nums">{times(clip.speed)}</span>
+              )}
+              {isSelected && <span className="shrink-0 text-soft tabular-nums">{formatDuration(seconds)}</span>}
+            </span>
+          </div>
+        )}
       </div>
       {isSelected && (
         <div aria-hidden className="pointer-events-none absolute inset-y-0 right-px left-0 rounded-md ring-2 ring-mark ring-inset" />

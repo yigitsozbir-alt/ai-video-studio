@@ -34,7 +34,7 @@ export function CommandButton({ id, className }: { id: CommandId; className?: st
 }
 
 /** Icon above a short label, for the toolbar on phones. */
-export function CommandTile({ id }: { id: CommandId }) {
+export function CommandTile({ id, onRun }: { id: CommandId; onRun?: () => void }) {
   const editor = useEditor();
   const command: Command = commands[id];
   const { isEnabled } = useCommandState(id);
@@ -44,7 +44,10 @@ export function CommandTile({ id }: { id: CommandId }) {
       label={command.shortLabel ?? command.label}
       name={command.label}
       disabled={!isEnabled}
-      onClick={() => runCommand(editor, id)}
+      onClick={() => {
+        runCommand(editor, id);
+        onRun?.();
+      }}
     />
   );
 }

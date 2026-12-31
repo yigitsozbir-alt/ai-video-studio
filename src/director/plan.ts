@@ -14,6 +14,7 @@ import {
   TRANSITION_KINDS,
   type AspectRatio,
 } from '../core/document.ts';
+import { CAMERA_MOVES } from '../core/slow-move.ts';
 import { describeSoundEffects } from '../music/sound-effects.ts';
 
 /**
@@ -82,8 +83,6 @@ const effectSchema = z.strictObject({
   seconds: z.number().min(0.01).max(600).optional().describe('A short one dies away like an impact. Left out: until the shot ends.'),
 });
 
-export const MOVES = ['in', 'out', 'left', 'right', 'up', 'down'] as const;
-
 const pictureFields = {
   fit: z
     .enum(['fill', 'whole', 'blur'])
@@ -108,7 +107,7 @@ const pictureFields = {
   rotate: z.number().min(-180).max(180).optional().describe('Degrees, to level a horizon. Needs some zoom to hide the corners.'),
   move: z
     .strictObject({
-      kind: z.enum(MOVES).describe('Where the camera goes. in and out are slow zooms.'),
+      kind: z.enum(CAMERA_MOVES).describe('Where the camera goes. in and out are slow zooms.'),
       amount: z.number().min(0.01).max(1).optional().describe('Part of the frame, 0.08 by default.'),
     })
     .optional()

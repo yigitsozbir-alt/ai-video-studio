@@ -36,6 +36,15 @@ export function fontFace(font: FontId, weight: number): FontFace {
   return { fontFamily: family, fontWeight: Math.min(heaviest, Math.max(lightest, weight)) };
 }
 
+/** Weights that make a difference. */
+export function weightsOf(font: FontId): { lightest: number; heaviest: number; step: number } {
+  const { lightest, heaviest } = FONTS[font];
+  // This one has two files, all others can be drawn in any weight.
+  return { lightest, heaviest, step: font === 'mono' ? 300 : 100 };
+}
+
+export const hasOnlyCapitals = (font: FontId): boolean => FONTS[font].hasOnlyCapitals === true;
+
 /** The text as it is drawn. */
 export function toDisplay(text: string, style: Pick<TextStyle, 'font' | 'uppercase'>, language: string): string {
   return style.uppercase || FONTS[style.font].hasOnlyCapitals ? text.toLocaleUpperCase(language) : text;

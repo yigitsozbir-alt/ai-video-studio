@@ -19,12 +19,13 @@ import {
   type VideoClip,
   type VisualClip,
 } from '../core/document.ts';
+import { isSameJson } from '../core/equal.ts';
 import { letterboxBars } from '../core/framing.ts';
 import { effectLevel } from '../core/motion.ts';
 import { speedOf } from '../core/source-time.ts';
 import { soundOf } from '../core/timeline.ts';
 import { SOUND_EFFECTS, soundEffectId, soundEffectSource } from '../music/sound-effects.ts';
-import { captionIdsOf, captionStyleOf, withWordings } from './caption-lines.ts';
+import { audibleLines, captionIdsOf, captionStyleOf, withWordings } from './caption-lines.ts';
 import { compilePlan, placeShots, PlanProblems, type Compiled, type PlacedShot } from './compile.ts';
 import { isMusic, levelGain } from './levels.ts';
 import {
@@ -577,8 +578,9 @@ class Describer {
     const { captions, settings } = this.#document;
     if (!captions || captions.hidden) return null;
     const made = this.#version?.plan.captions;
-    const before = this.#version?.document.captions;
-    const isSameStyle = before && JSON.stringify(captions.style) === JSON.stringify(before.style);
+    // Those that were switched off at that time are not in the plan.
+    const before = made && this.#version?.document.captions;
+    const isSameStyle = before && isSameJson(captions.style, before.style);
     const [now, usual] = [captions.style, captionStyleOf(settings.aspect)].map(({ wordsAtOnce, highlight, ...style }) => ({
       ...{ ...style, wordsAtOnce: wordsAtOnce ?? undefined, highlight: highlight ?? undefined },
     }));
@@ -587,12 +589,19 @@ class Describer {
     const wordings = new Map((made?.lines ?? []).map((line) => [`${line.source}/${line.line}`, line]));
     const [texts, old] = [captions.lines, before?.lines ?? []].map((lines) => new Map(lines.map(({ id, text }) => [id, text])));
     const spoken = new Set<string>();
+    const isAudible = audibleLines(this.#document, this.#heard);
     for (const source of this.#heard.values()) {
+      // The sound of other footage was switched on later, so what is said there still gets its captions.
+      const isCaptioned = !before || captions.lines.some(({ assetId }) => assetId === source.assetId);
       for (const [index, line] of (source.listening?.lines ?? []).entries()) {
         const key = `${source.label}/${index + 1}`;
         spoken.add(key);
         const ids = captionIdsOf(source, index).filter((id) => texts!.has(id) || old!.has(id));
-        if (ids.length === 0) continue;
+        if (ids.length === 0) {
+          const isLeftOut = isCaptioned && !made?.translated && isSure(line) && isAudible(source, line);
+          if (isLeftOut && !wordings.has(key)) wordings.set(key, { source: source.label, line: index + 1, text: '' });
+          continue;
+        }
         const textIn = (lines: ReadonlyMap<string, string>) => ids.flatMap((id) => lines.get(id) ?? []).join(' ');
         const heard = isSure(line) ? line.words.map((word) => word.text).join(' ') : '';
         const text = textIn(texts!);
@@ -684,7 +693,9 @@ class Describer {
     const { layout, motion } = clip;
     // Only overlays have words for a picture that shines through.
     const isSolid = list === 'overlays' || layout.opacity === 1;
-    if (trace && (trace.list === 'shots' || trace.list === 'overlays') && isSolid && isSameCamera(clip, trace.clip)) {
+    // In a frame of another shape the same words would show another part of the picture.
+    const isSameFrame = trace && 'pane' in trace.clip && isSameJson(clip.pane, trace.clip.pane);
+    if (isSameFrame && (trace.list === 'shots' || trace.list === 'overlays') && isSolid && isSameCamera(clip, trace.clip)) {
       const { zoom, path, placed, ...item } = trace.item as PictureItem;
       const made = this.#made.get(trace.item.id)!;
       const part = made.before.filter(({ clip: old }) => isVisualClip(old)).findIndex(({ clip: old }) => old.id === trace.clip.id);
@@ -697,7 +708,7 @@ class Describer {
     }
     const { opacity: _, fit, ...rest } = layout;
     const { opacity: __, fit: ___, ...usual } = DEFAULT_LAYOUT;
-    if (motion === null && fit !== 'cover' && isSolid && JSON.stringify(rest) === JSON.stringify(usual)) {
+    if (motion === null && fit !== 'cover' && isSolid && isSameJson(rest, usual)) {
       return { fit: fit === 'blur' ? 'blur' : 'whole' };
     }
     return { placed: { layout, ...(motion && { motion }) } };
@@ -780,7 +791,7 @@ function isUntouched({ before, now }: Made): boolean {
   const offset = (others.get(before[0]!.clip.id)?.clip.start ?? 0) - before[0]!.clip.start;
   return before.every(({ clip, place }) => {
     const other = others.get(clip.id);
-    return other?.place === place && JSON.stringify(other.clip) === JSON.stringify({ ...clip, start: clip.start + offset });
+    return other?.place === place && isSameJson(other.clip, { ...clip, start: clip.start + offset });
   });
 }
 
@@ -812,7 +823,7 @@ const isAsLoud = (a: Clip, b: Clip) =>
 
 /** The same crop and the same way of the camera. Trimming and other speeds move or stretch its times, and nothing else. */
 function isSameCamera(a: MediaPicture, b: Clip): boolean {
-  return isVisualClip(b) && JSON.stringify(a.layout) === JSON.stringify(b.layout) && isSameWay(a.motion, b.motion);
+  return isVisualClip(b) && isSameJson(a.layout, b.layout) && isSameWay(a.motion, b.motion);
 }
 
 function isSameWay(a: Motion | null, b: Motion | null): boolean {
@@ -836,7 +847,6 @@ function areAlike(before: readonly Clip[], after: readonly Clip[]): boolean {
 
 /** True when nobody could tell the clips apart. Crops are left out, because they depend on where the subjects are found. */
 function isAlike(a: Clip, b: Clip): boolean {
-  const isSame = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y);
   if (a.kind !== b.kind || a.start !== b.start || a.duration !== b.duration || a.fadeIn !== b.fadeIn || a.fadeOut !== b.fadeOut) return false;
   if (assetOf(a) !== assetOf(b)) return false;
   if (isPlayingClip(a) && isPlayingClip(b)) {
@@ -850,15 +860,15 @@ function isAlike(a: Clip, b: Clip): boolean {
     const isAsLarge = Math.abs(sizeOf(a) - sizeOf(b)) < 1e-3;
     const isTurned = a.layout.rotation === b.layout.rotation && a.layout.opacity === b.layout.opacity;
     const [look, other] = [a, b].map(({ style, text, animation }) => ({ ...style, size: 0, text, animation }));
-    return isNear && isAsLarge && isTurned && isSame(look, other) && !a.motion;
+    return isNear && isAsLarge && isTurned && isSameJson(look, other) && !a.motion;
   }
   if ((a.kind === 'video' || a.kind === 'image') && (b.kind === 'video' || b.kind === 'image')) {
     const strengthOf = (clip: MediaPicture, frame: number) =>
       EFFECT_KINDS.map((kind) => clip.effects.filter((effect) => effect.kind === kind).reduce((sum, effect) => sum + effectLevel(effect, clip.duration, frame), 0));
     const hasEffects = a.effects.length + b.effects.length > 0;
     const areAsStrong = (frame: number) => strengthOf(a, frame).every((value, index) => Math.abs(value - strengthOf(b, frame)[index]!) < 0.02);
-    const isColoredAlike = isSame(a.color ?? NEUTRAL_COLOR, b.color ?? NEUTRAL_COLOR);
-    return isSame(a.pane, b.pane) && isColoredAlike && (!hasEffects || Array.from({ length: a.duration }, (_, frame) => frame).every(areAsStrong));
+    const isColoredAlike = isSameJson(a.color ?? NEUTRAL_COLOR, b.color ?? NEUTRAL_COLOR);
+    return isSameJson(a.pane, b.pane) && isColoredAlike && (!hasEffects || Array.from({ length: a.duration }, (_, frame) => frame).every(areAsStrong));
   }
   return true;
 }

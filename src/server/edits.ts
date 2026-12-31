@@ -21,7 +21,7 @@ import type { ExportJob } from '../core/export.ts';
 import { createId } from '../core/ids.ts';
 import { UNNAMED, type ProjectSummary, type StoredProject } from '../core/project.ts';
 import { removeAssetClips } from '../core/timeline.ts';
-import { labelAll, type FootageRecord } from '../director/footage.ts';
+import { labelAll, toRecord } from '../director/footage.ts';
 import { FILM_FILE, type DirectJob, type DirectReport, type Film } from '../worker/messages.ts';
 import { analysisFinished, retryAnalysis } from './analysis.ts';
 import { listStoredAssets, type StoredAsset } from './asset-store.ts';
@@ -406,7 +406,7 @@ async function makeFilm(projectId: string, usable: ReadonlySet<string>, running:
   const requests = before ? [...before.edit.requests, before.edit.brief.request] : [];
   await running.change({ requests });
 
-  const recordOf = (asset: StoredAsset) => toRecord(projectId, asset, labels[asset.id]!);
+  const recordOf = (asset: StoredAsset) => toRecord(asset, labels[asset.id]!, paths.asset(projectId, asset.id));
   const job: DirectJob = {
     directory: paths.edit(projectId, edit.id),
     ...{ brief: edit.brief, language: LANGUAGE, footage: footage.map(recordOf), music: music.map(recordOf) },
@@ -430,11 +430,6 @@ async function filmBefore(projectId: string, editId: string): Promise<{ edit: St
     readJson<Film>(filmFile(projectId, editId)),
   ]);
   return edit && film && { edit, film };
-}
-
-function toRecord(projectId: string, { id, name, kind, prepared }: StoredAsset, label: string): FootageRecord {
-  const { media, picture, recordedAt = null } = prepared!;
-  return { ...{ id, label, name, kind, media, picture, recordedAt }, directory: paths.asset(projectId, id) };
 }
 
 async function direct(job: DirectJob, running: Running, signal: AbortSignal): Promise<void> {

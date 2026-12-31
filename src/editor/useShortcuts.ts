@@ -7,7 +7,7 @@ interface ShortcutActions {
   showHelp: () => void;
 }
 
-const LETTERS: Record<string, CommandId> = { s: 'split', q: 'trimStart', w: 'trimEnd', n: 'snap' };
+const LETTERS: Record<string, CommandId> = { s: 'split', q: 'trimStart', w: 'trimEnd', t: 'addTitle', n: 'snap' };
 
 /** Text fields keep every key, sliders keep the ones that move them. */
 function belongsToField(event: KeyboardEvent): boolean {
@@ -96,7 +96,9 @@ export function useShortcuts(editor: Editor, { toggleFullscreen, showHelp }: Sho
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || belongsToField(event) || document.querySelector('dialog[open]')) return;
+      // Saving works from everywhere, or the browser would offer to save the page.
+      const isSave = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's';
+      if (event.defaultPrevented || (belongsToField(event) && !isSave) || document.querySelector('dialog[open]')) return;
       // A button reached with the Tab key still reacts to space.
       if (event.key === ' ' && event.target instanceof HTMLElement && event.target.matches('button:focus-visible')) return;
       if (handle(event)) event.preventDefault();
@@ -111,6 +113,7 @@ export const SHORTCUTS: Array<{ keys: string; label: string }> = [
   { keys: 'S', label: 'Oynatma çizgisinden böl' },
   { keys: 'Q', label: 'Çizginin öncesini sil' },
   { keys: 'W', label: 'Çizginin sonrasını sil' },
+  { keys: 'T', label: 'Yazı ekle' },
   { keys: 'Delete', label: 'Klibi sil' },
   { keys: 'Shift+Delete', label: 'Klibi sil ve boşluğu kapat' },
   { keys: 'Ctrl+D', label: 'Klibi çoğalt' },

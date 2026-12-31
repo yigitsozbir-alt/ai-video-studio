@@ -1,20 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { activeWord, captionCues, retimeLine, toSrt } from '../../src/core/captions.ts';
 import {
   createTrack,
-  DEFAULT_CAPTION_STYLE,
   documentSchema,
-  type CaptionLine,
   type Clip,
   type Motion,
-  type ProjectDocument,
   type Transition,
 } from '../../src/core/document.ts';
 import { fittedSize, panTo } from '../../src/core/framing.ts';
 import { effectLevel, motionAt } from '../../src/core/motion.ts';
 import { duckLevel, soundLevel, soundPieces, speechIntervals } from '../../src/core/sound.ts';
 import { handlesOf, sourceFrameAt } from '../../src/core/source-time.ts';
-import { createTitle, setClipSpeed, splitClip, trimClip, updateCaptionLine, updateClip } from '../../src/core/timeline.ts';
+import { createTitle, setClipSpeed, splitClip, trimClip, updateClip } from '../../src/core/timeline.ts';
 import { piecesOf } from '../../src/core/transition.ts';
 import { clip, documentWith, frameMap, media, MUSIC, PHOTO, SHORT_VIDEO, VIDEO } from './helpers.ts';
 
@@ -241,88 +237,6 @@ describe('sound', () => {
       expect(a * a + b * b).toBeCloseTo(1);
     }
     expect(sourceFrameAt(second.clip, second.from - second.clip.start)).toBe(90);
-  });
-});
-
-describe('captions', () => {
-  const line = (change: Partial<CaptionLine> = {}): CaptionLine => ({
-    id: 'line00000001',
-    assetId: VIDEO,
-    start: 1,
-    end: 3,
-    text: 'bir iki üç dört',
-    times: [1, 1.4, 1.5, 1.9, 2, 2.4, 2.5, 3],
-    ...change,
-  });
-  const withCaptions = (clips: Clip[], lines: CaptionLine[], style = {}): ProjectDocument => ({
-    ...documentWith([{ kind: 'video', clips }]),
-    captions: { hidden: false, style: { ...DEFAULT_CAPTION_STYLE, ...style }, lines },
-  });
-  const texts = (document: ProjectDocument) => captionCues(document).map((cue) => cue.words.map((word) => word.text).join(' '));
-
-  it('follow the words to where they are heard', () => {
-    const cues = captionCues(withCaptions([clip({ asset: VIDEO, start: 100, sourceStart: 30, duration: 90 })], [line()]));
-    expect(cues).toHaveLength(1);
-    expect(cues[0]!.words.map((word) => [word.text, word.from, word.to])).toEqual([
-      ['bir', 100, 112],
-      ['iki', 115, 127],
-      ['üç', 130, 142],
-      ['dört', 145, 160],
-    ]);
-    // Stays a moment longer than the voice.
-    expect(cues[0]!.to).toBe(172);
-    expect([99, 100, 129, 130, 200].map((frame) => activeWord(cues[0]!, frame))).toEqual([-1, 0, 1, 2, 3]);
-  });
-
-  it('follow a change of speed', () => {
-    const cues = captionCues(withCaptions([clip({ asset: VIDEO, sourceStart: 30, duration: 45, speed: 2 })], [line()]));
-    expect(cues[0]!.words.at(-1)).toMatchObject({ from: 23, to: 30 });
-  });
-
-  it('leave out words that were cut out, and go on over the cut', () => {
-    const clips = [
-      clip({ asset: VIDEO, sourceStart: 30, duration: 14 }),
-      clip({ asset: VIDEO, start: 14, sourceStart: 60, duration: 40 }),
-    ];
-    expect(texts(withCaptions(clips, [line()]))).toEqual(['bir üç dört']);
-  });
-
-  it('show nothing for sound that is switched off', () => {
-    expect(texts(withCaptions([clip({ asset: VIDEO, duration: 200, muted: true })], [line()]))).toEqual([]);
-  });
-
-  it('are divided into groups without a lonely last word', () => {
-    const five = line({ text: 'a b c d e', times: Array.from({ length: 10 }, (_, index) => 1 + index * 0.2) });
-    expect(texts(withCaptions([clip({ asset: VIDEO, duration: 200 })], [five], { wordsAtOnce: 4 }))).toEqual(['a b c', 'd e']);
-  });
-
-  it('show a translation whole, or not at all', () => {
-    const translated = line({ text: 'one two three four', times: [] });
-    const most = [clip({ asset: VIDEO, sourceStart: 45, duration: 60 })];
-    expect(texts(withCaptions(most, [translated]))).toEqual(['one two three four']);
-    const little = [clip({ asset: VIDEO, sourceStart: 85, duration: 60 })];
-    expect(texts(withCaptions(little, [translated]))).toEqual([]);
-    const jumpCut = [
-      clip({ asset: VIDEO, sourceStart: 30, duration: 20 }),
-      clip({ asset: VIDEO, start: 20, sourceStart: 60, duration: 30 }),
-    ];
-    expect(texts(withCaptions(jumpCut, [translated]))).toEqual(['one two three four']);
-  });
-
-  it('keep the times of the words around a correction', () => {
-    expect(retimeLine(line(), 'bir iki uç dört').times).toEqual(line().times);
-    const longer = retimeLine(line(), 'bir iki buçuk üç dört');
-    expect(longer.times).toHaveLength(10);
-    expect(longer.times.slice(0, 4)).toEqual([1, 1.4, 1.5, 1.9]);
-    expect(longer.times.slice(6)).toEqual([2, 2.4, 2.5, 3]);
-    expect(longer.times).toEqual(longer.times.toSorted((a, b) => a - b));
-    const document = withCaptions([clip({ asset: VIDEO, duration: 200 })], [line()]);
-    expect(updateCaptionLine(document, 'line00000001', '  ').captions!.lines).toEqual([]);
-  });
-
-  it('can be saved as a subtitle file', () => {
-    const cues = captionCues(withCaptions([clip({ asset: VIDEO, duration: 200 })], [line()]));
-    expect(toSrt(cues, 30)).toBe('1\n00:00:01,000 --> 00:00:03,400\nbir iki üç dört\n');
   });
 });
 

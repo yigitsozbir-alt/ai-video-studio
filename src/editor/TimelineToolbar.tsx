@@ -6,6 +6,7 @@ import { documentDuration } from '@/core/document';
 const EDITING: CommandId[][] = [
   ['undo', 'redo'],
   ['split', 'trimStart', 'trimEnd', 'duplicate', 'detachAudio', 'remove'],
+  ['addTitle'],
 ];
 
 /** Editing tools above the timeline on larger screens. */

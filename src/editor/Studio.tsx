@@ -3,10 +3,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { ACCEPT_ALL, pickFiles } from '@/client/files';
 import { cx } from '@/ui/cx';
 import { Dialog } from '@/ui/Dialog';
+import { Segmented } from '@/ui/Segmented';
 import { useIsCompact } from '@/ui/useMediaQuery';
 import { useEditor, useEditorState } from './context';
 import { SaveProblems, ShortcutsDialog } from './dialogs';
-import { MobileSheet, MobileToolbar, type SheetId } from './MobileToolbar';
+import { isProjectSheet, MobileSheet, MobileToolbar, type SheetId } from './MobileToolbar';
+import { CaptionPanel } from './panels/CaptionPanel';
 import { ExportDialog } from './panels/ExportDialog';
 import { Inspector } from './panels/Inspector';
 import { MediaPanel } from './panels/MediaPanel';
@@ -19,12 +21,16 @@ import { useShortcuts } from './useShortcuts';
 
 type OpenDialog = 'export' | 'shortcuts' | 'media' | null;
 
+/** What the left side shows on larger screens. */
+type SideId = 'media' | 'captions';
+
 /** Lays out the editor: panels around the preview, or a single column on phones. */
 export function Studio() {
   const editor = useEditor();
   const isCompact = useIsCompact();
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [sheet, setSheet] = useState<SheetId | null>(null);
+  const [side, setSide] = useState<SideId>('media');
   const [isFullscreen, toggleFullscreen] = useFullscreen();
   const [isDropping, setIsDropping] = useState(false);
   const selectedId = useEditorState((state) => state.selectedId);
@@ -34,7 +40,7 @@ export function Studio() {
 
   // A sheet belongs to what was selected when it was opened.
   const [sheetClip, setSheetClip] = useState<string | null>(null);
-  const openSheet = sheet && (sheet === 'project') === (selectedId === null) && sheetClip === selectedId ? sheet : null;
+  const openSheet = sheet && isProjectSheet(sheet) === (selectedId === null) && sheetClip === selectedId ? sheet : null;
 
   useEffect(() => {
     // The page itself never scrolls, only the panels in it do.
@@ -55,7 +61,8 @@ export function Studio() {
         const button = event.target instanceof Element && event.target.closest('button');
         if (!button || button.closest('dialog')) return;
         event.preventDefault();
-        if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+        const field = document.activeElement;
+        if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.blur();
       }}
       onDragOver={(event) => {
         event.preventDefault();
@@ -72,6 +79,7 @@ export function Studio() {
         event.preventDefault();
         setIsDropping(false);
         editor.upload([...event.dataTransfer.files]);
+        setSide('media');
       }}
     >
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)]" style={{ gridArea: 'top' }}>
@@ -79,11 +87,31 @@ export function Studio() {
       </div>
       {!isCompact && (
         <aside
-          aria-label="Medya"
-          className={cx('min-h-0 min-w-0 border-r border-line bg-panel', isDropping && 'ring-2 ring-mark ring-inset')}
+          aria-label={side === 'media' ? 'Medya' : 'Altyazı'}
+          className={cx('flex min-h-0 min-w-0 flex-col border-r border-line bg-panel', isDropping && 'ring-2 ring-mark ring-inset')}
           style={{ gridArea: 'media' }}
         >
-          <MediaPanel />
+          <div className="shrink-0 px-3 pt-3">
+            <Segmented
+              label="Sol panel"
+              isLabelHidden
+              value={side}
+              options={[
+                { value: 'media', label: 'Medya' },
+                { value: 'captions', label: 'Altyazı' },
+              ]}
+              onChange={setSide}
+            />
+          </div>
+          {side === 'media' ? (
+            <div className="min-h-0 flex-1">
+              <MediaPanel />
+            </div>
+          ) : (
+            <div className="scrollbar-quiet mt-2 min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 pl-4">
+              <CaptionPanel />
+            </div>
+          )}
         </aside>
       )}
       <div className="min-h-0 min-w-0" style={{ gridArea: 'preview' }}>
@@ -100,7 +128,8 @@ export function Studio() {
             sheet={openSheet}
             onSheet={(next) => {
               setSheet(next === openSheet ? null : next);
-              setSheetClip(selectedId);
+              // A title that was just added is selected already, but not drawn yet.
+              setSheetClip(editor.store.getState().selectedId);
             }}
             onOpenMedia={() => setDialog('media')}
           />

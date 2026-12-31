@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { Analysis, Listening } from '../core/analysis.ts';
 import type { AssetKind, MadeSound, MediaInfo } from '../core/asset.ts';
+import type { StoredAsset } from '../server/asset-store.ts';
 import { readJson } from '../server/files.ts';
 import type { FootageFile } from './frames.ts';
 import type { Observation } from './observe.ts';
@@ -26,6 +27,11 @@ export interface FootageRecord {
   directory: string;
   picture: 'preview.mp4' | 'preview.webp' | null;
   recordedAt: string | null;
+}
+
+export function toRecord({ id, name, kind, prepared }: StoredAsset, label: string, directory: string): FootageRecord {
+  const { media, picture, recordedAt = null } = prepared!;
+  return { id, label, name, kind, media, picture, recordedAt, directory };
 }
 
 export async function loadFootage({ id, label, name, kind, media, directory, picture, recordedAt }: FootageRecord): Promise<Footage> {

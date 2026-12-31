@@ -158,9 +158,9 @@ describe('random editing sessions', () => {
         let history = createHistory(createDocument('Test'));
         const states = [history.present];
         for (const op of operations) {
-          const next = apply(history.present, op);
-          if (next !== history.present) states.push(next);
-          history = commit(history, next);
+          history = commit(history, apply(history.present, op));
+          // An operation that changed nothing is no step.
+          if (history.present !== states.at(-1)) states.push(history.present);
         }
         for (let index = states.length - 1; index >= 0; index -= 1) {
           expect(history.present).toBe(states[index]);

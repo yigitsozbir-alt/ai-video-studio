@@ -212,6 +212,28 @@ describe('what somebody changes by hand', () => {
     expect(describeEdited(updateCaptions(made.document, { hidden: true })).plan.captions).toBeUndefined();
   });
 
+  it('leaves out lines that nobody wanted from the start', () => {
+    // Captions that somebody added in the editor, without the first line.
+    const captions = { ...made.document.captions!, lines: made.document.captions!.lines.slice(1) };
+    const { captions: _, ...plain } = plan;
+    const silent = { ...made.document, captions: null };
+    for (const version of [null, { plan: plain, document: silent, items: made.items }]) {
+      const described = describeDocument({ ...silent, captions }, { sources, version });
+      expect(described.plan.captions!.lines).toEqual([{ source: 'V1', line: 1, text: '' }, { source: 'V1', line: 2, text: 'Beş, altı' }]);
+      expect(rebuilt(described).document.captions!.lines.map(({ text }) => text)).toEqual(captions.lines.map(({ text }) => text));
+    }
+  });
+
+  it('knows corrected captions again that were switched off for a while', () => {
+    const corrected = updateCaptionLine(made.document, made.document.captions!.lines[0]!.id, 'Bir, iki, üç, dört');
+    const hidden = updateCaptions(corrected, { hidden: true });
+    const { captions: _, ...plain } = plan;
+    const version = { plan: plain, document: hidden, items: made.items };
+    expect(describeDocument(hidden, { sources, version }).plan.captions).toBeUndefined();
+    const { plan: written } = describeDocument(updateCaptions(hidden, { hidden: false }), { sources, version });
+    expect(written.captions!.lines).toEqual([{ source: 'V1', line: 1, text: 'Bir, iki, üç, dört' }, { source: 'V1', line: 2, text: 'Beş, altı' }]);
+  });
+
   it('takes over the settings of the whole film', () => {
     let document = updateSettings(made.document, { aspect: '9:16', background: '#112233' });
     document = { ...updateLook(document, { saturation: -1 }), name: 'Yeni ad' };

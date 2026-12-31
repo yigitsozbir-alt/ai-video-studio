@@ -1,3 +1,5 @@
+import { isSameJson } from './equal.ts';
+
 /** Undo history over immutable snapshots. */
 export interface History<T> {
   past: T[];
@@ -11,8 +13,9 @@ export function createHistory<T>(present: T): History<T> {
   return { past: [], present, future: [] };
 }
 
+/** A change that comes out the same, such as a slider that is moved and put back, is no step. */
 export function commit<T>(history: History<T>, next: T): History<T> {
-  if (next === history.present) return history;
+  if (isSameJson(next, history.present)) return history;
   return { past: [...history.past, history.present].slice(-LIMIT), present: next, future: [] };
 }
 

@@ -57,16 +57,15 @@ export function MediaPanel({ isCompact = false, onAdded }: MediaPanelProps) {
           </>
         ) : (
           <>
-            <h2 className="min-w-0 flex-1 truncate text-sm font-medium">Medya</h2>
+            <Button icon={UploadIcon} onClick={upload} className="flex-1">
+              Dosya yükle
+            </Button>
             <IconButton
               icon={CloudDownload}
               label="Google Drive’dan ekle"
               onClick={() => setIsDriveOpen(true)}
-              className="size-8!"
+              className="bg-raised hover:bg-lifted"
             />
-            <Button icon={UploadIcon} onClick={upload} className="h-8!">
-              Dosya yükle
-            </Button>
           </>
         )}
       </div>

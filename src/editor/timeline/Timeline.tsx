@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useStore } from 'zustand';
 import { assetOf, documentDuration, laneOf, type ProjectDocument, type Track } from '@/core/document';
-import { mainTrack } from '@/core/timeline';
+import { locateClip, mainTrack } from '@/core/timeline';
 import { cx } from '@/ui/cx';
 import { useDocument, useEditor, useEditorState } from '../context';
 import { ClipView } from './ClipView';
@@ -15,6 +15,8 @@ const INSET = 12;
 /** The visible range is rounded to this, so scrolling rarely draws anything new. */
 const VIEW_STEP = 256;
 const NEW_TRACK_HEIGHT = 4;
+/** The ruler stays on top of whatever is scrolled below it. */
+const RULER_HEIGHT = 28;
 
 function rowHeight(track: Track, isMain: boolean, isCompact: boolean): number {
   if (isMain) return isCompact ? 60 : 68;
@@ -31,6 +33,19 @@ function trackNames(document: ProjectDocument): Map<string, string> {
     ...overlays.map((track, index): [string, string] => [track.id, `Üst kanal ${index + 1}`]),
     ...sounds.map((track, index): [string, string] => [track.id, `Ses kanalı ${index + 1}`]),
   ]);
+}
+
+/** Scrolls up or down to a track: into the middle, or just as far as it takes to see all of it. */
+function showTrack(scroller: HTMLElement, trackId: string, place: 'middle' | 'nearest'): void {
+  const row = scroller.querySelector<HTMLElement>(`[data-track="${trackId}"]`);
+  if (!row) return;
+  const box = scroller.getBoundingClientRect();
+  const top = row.getBoundingClientRect().top - box.top - RULER_HEIGHT;
+  const free = scroller.clientHeight - RULER_HEIGHT - row.offsetHeight;
+  const gap = Math.max(0, Math.min(6, free / 2));
+  if (place === 'middle') scroller.scrollTop += top - free / 2;
+  else if (top < gap) scroller.scrollTop += top - gap;
+  else if (top > free - gap) scroller.scrollTop += top - free + gap;
 }
 
 export function Timeline({ isCompact, onPickFiles }: { isCompact: boolean; onPickFiles: () => void }) {
@@ -98,7 +113,15 @@ export function Timeline({ isCompact, onPickFiles }: { isCompact: boolean; onPic
     hasZoomed.current = true;
     editor.playback.setDuration(duration);
     if (!isCompact) editor.zoomToFit(100);
-  }, [editor, isEmpty, width, duration, isCompact]);
+    // Many tracks do not fit on a phone, and the one that matters most is not the first.
+    if (scroller.current) showTrack(scroller.current, main.id, 'middle');
+  }, [editor, isEmpty, width, duration, isCompact, main.id]);
+
+  // A clip that was selected from outside, or was just added, may lie on a track that is out of view.
+  const selectedTrack = selectedId && locateClip(document, selectedId)?.track.id;
+  useEffect(() => {
+    if (selectedTrack && scroller.current && !gestures?.isPressed) showTrack(scroller.current, selectedTrack, 'nearest');
+  }, [gestures, selectedId, selectedTrack]);
 
   /* Keeps a point of the timeline in place while the scale changes. */
   const shown = useRef({ zoom, lead });
@@ -211,7 +234,7 @@ export function Timeline({ isCompact, onPickFiles }: { isCompact: boolean; onPic
               className="sticky left-0 z-30 flex shrink-0 flex-col border-r border-line bg-panel"
               style={{ width: HEADER_WIDTH }}
             >
-              <div className="sticky top-0 z-10 h-7 shrink-0 border-b border-line bg-panel" />
+              <div className="sticky top-0 z-10 shrink-0 border-b border-line bg-panel" style={{ height: RULER_HEIGHT }} />
               <div className="my-auto flex flex-col gap-1.5 py-8">
                 {document.tracks.map((track) => (
                   <div

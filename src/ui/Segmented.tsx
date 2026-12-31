@@ -22,14 +22,15 @@ export function Segmented<T extends string | number>({
 }: SegmentedProps<T>) {
   const name = useId();
   return (
-    <fieldset disabled={disabled} className="min-w-0 disabled:opacity-40">
+    <fieldset disabled={disabled} className="relative min-w-0 disabled:opacity-40">
       <legend className={isLabelHidden ? 'sr-only' : 'mb-2 text-sm text-soft'}>{label}</legend>
       <div className="flex gap-1 rounded-lg bg-raised p-1">
         {options.map((option) => (
           <label
             key={option.value}
             className={cx(
-              'flex min-h-9 flex-1 cursor-pointer items-center justify-center rounded-md px-2 text-center text-sm transition-colors md:min-h-7',
+              // The hidden button has to stay here, or the page would scroll to it when it gets the focus.
+              'relative flex min-h-9 flex-1 cursor-pointer items-center justify-center rounded-md px-2 text-center text-sm transition-colors md:min-h-7',
               'has-focus-visible:outline-2 has-focus-visible:outline-mark',
               option.value === value ? 'bg-lifted text-ink' : 'text-soft hover:text-ink',
             )}

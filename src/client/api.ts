@@ -1,4 +1,5 @@
 import type { Asset } from '@/core/asset';
+import type { CaptionReport } from '@/core/captions';
 import type {
   DriveListing,
   DriveReference,
@@ -105,6 +106,10 @@ export const api = {
   /** Creates a project from `document` that has the same media as this one. */
   async copyProject(projectId: string, document: ProjectDocument) {
     return (await request<{ project: StoredProject }>('POST', `/projects/${projectId}/copy`, { document })).project;
+  },
+  /** What is said in the film and has no caption yet. Ask again until it is ready. */
+  async writeCaptions(projectId: string, document: ProjectDocument, isRetry: boolean) {
+    return (await request<{ captions: CaptionReport }>('POST', `/projects/${projectId}/captions`, { document, isRetry })).captions;
   },
   async listMedia(projectId: string) {
     return (await request<{ assets: Asset[] }>('GET', `/projects/${projectId}/media`)).assets;

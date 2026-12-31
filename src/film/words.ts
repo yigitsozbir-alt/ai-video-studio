@@ -1,4 +1,4 @@
-import type { EditJob, EditMoment, EditStage } from '@/core/edit';
+import type { EditJob, EditMoment, EditStage, EditStep } from '@/core/edit';
 
 export const STAGE_NAMES: Record<EditStage, string> = {
   preparing: 'Hazırlık',
@@ -14,15 +14,20 @@ export function momentText({ status, moment }: Pick<EditJob, 'status' | 'moment'
   return stepText(moment);
 }
 
+/** What the computer is doing while it gets to know the footage. */
+export function analysisText(step: EditStep | null): string {
+  if (step === 'fetching') return 'Konuşma tanıma modeli indiriliyor';
+  if (step === 'listening') return 'Sesler dinleniyor';
+  if (step === 'transcribing') return 'Konuşmalar yazıya dökülüyor';
+  return 'Görüntü ve ses ölçülüyor';
+}
+
 function stepText({ stage, step, shots }: EditMoment): string {
   switch (stage) {
     case 'preparing':
       return 'Çekimler hazırlanıyor';
     case 'analysing':
-      if (step === 'fetching') return 'Konuşma tanıma modeli indiriliyor';
-      if (step === 'listening') return 'Sesler dinleniyor';
-      if (step === 'transcribing') return 'Konuşmalar yazıya dökülüyor';
-      return 'Görüntü ve ses ölçülüyor';
+      return analysisText(step);
     case 'watching':
       return step === 'opening' ? 'Çekimler açılıyor' : 'Claude çekimleri izliyor';
     case 'directing':

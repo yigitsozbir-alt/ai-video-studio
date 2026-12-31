@@ -129,7 +129,9 @@
 
 /* The editor on larger screens. */
 @utility studio-grid {
+  position: relative;
   display: grid;
+  overflow: clip;
   height: 100dvh;
   grid-template:
     'top top top' 48px
@@ -142,6 +144,7 @@
 @utility studio-grid-compact {
   position: relative;
   display: grid;
+  overflow: clip;
   height: 100dvh;
   grid-template:
     'top' 48px

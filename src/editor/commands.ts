@@ -13,6 +13,7 @@ import {
   SquareSplitHorizontal,
   TextCursorInput,
   Trash2,
+  Type,
   Undo2,
   type LucideIcon,
 } from 'lucide-react';
@@ -191,6 +192,12 @@ export const commands = {
       const { selectedId } = editor.store.getState();
       if (selectedId) applyResult(editor, duplicateClip(editor.document, selectedId));
     },
+  },
+  addTitle: {
+    label: 'Yazı ekle',
+    icon: Type,
+    keys: 'T',
+    run: (editor) => editor.addTitle(),
   },
   detachAudio: {
     label: 'Sesi videodan ayır',

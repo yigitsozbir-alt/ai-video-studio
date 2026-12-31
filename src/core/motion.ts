@@ -88,6 +88,21 @@ export function stretchEffects(effects: ClipEffect[], ratio: number): ClipEffect
   }));
 }
 
+/** The strongest one of a kind counts. */
+export const effectAmount = (effects: readonly ClipEffect[], kind: ClipEffect['kind']): number =>
+  Math.max(0, ...effects.filter((effect) => effect.kind === kind).map(({ amount }) => amount));
+
+/**
+ * Makes all effects of a kind stronger or weaker. The first one of its kind
+ * lasts as long as the clip, and 0 takes them away.
+ */
+export function withEffect(effects: readonly ClipEffect[], kind: ClipEffect['kind'], amount: number): ClipEffect[] {
+  if (amount <= 0) return effects.filter((effect) => effect.kind !== kind);
+  const now = effectAmount(effects, kind);
+  if (now === 0) return [...effects.filter((effect) => effect.kind !== kind), { kind, amount, at: 0, duration: null }];
+  return effects.map((effect) => (effect.kind === kind ? { ...effect, amount: clamp((effect.amount * amount) / now, 0, 1) } : effect));
+}
+
 /** Strength of an effect at a frame, 0 outside of its time. Short ones die away like an impact. */
 export function effectLevel(effect: ClipEffect, clipDuration: number, frame: number): number {
   const length = effect.duration ?? Math.max(1, clipDuration - effect.at);

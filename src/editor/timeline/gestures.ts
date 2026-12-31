@@ -128,6 +128,11 @@ export class TimelineGestures {
     return this.#gesture !== null && this.#gesture.type !== 'pending';
   }
 
+  /** True from the moment something is touched, whatever comes of it. */
+  get isPressed(): boolean {
+    return this.#gesture !== null;
+  }
+
   /** True while a clip is held. Scrolling then has nothing to do with the playhead. */
   get isHoldingClip(): boolean {
     const type = this.#gesture?.type;
@@ -315,6 +320,8 @@ export class TimelineGestures {
   }
 
   #startTrim(clip: Clip, edge: Edge): void {
+    // A text that is still being written counts as finished.
+    this.#editor.commitPreview();
     const { document, playback } = this.#editor;
     const located = locateClip(document, clip.id);
     if (!located) return;

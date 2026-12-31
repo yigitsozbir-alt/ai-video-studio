@@ -1,8 +1,9 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import { api, messageOf } from '@/client/api';
+import { ApiError, api, detailOf, messageOf } from '@/client/api';
 import type { Library } from '@/client/library';
 import type { Upload } from '@/client/uploads';
 import { isPending, type Asset, type MediaMap } from '@/core/asset';
+import type { CaptionReport } from '@/core/captions';
 import { clipEnd, type ProjectDocument } from '@/core/document';
 import type { ImportItem, ImportResult } from '@/core/drive';
 import { isSameJson } from '@/core/equal';
@@ -11,7 +12,16 @@ import { commit, createHistory, redo, rewrite, undo, type History } from '@/core
 import { createId } from '@/core/ids';
 import type { StoredProject } from '@/core/project';
 import { clamp } from '@/core/time';
-import { addAsset, addAssetAt, locateClip, removeAssetClips, settle, type Target } from '@/core/timeline';
+import {
+  addAsset,
+  addAssetAt,
+  addCaptionLines,
+  addTitle,
+  locateClip,
+  removeAssetClips,
+  settle,
+  type Target,
+} from '@/core/timeline';
 import type { ClipSource } from '@/remotion/props';
 import { Autosave, type SaveStatus } from './autosave';
 import { Playback } from './playback';
@@ -32,7 +42,17 @@ export interface EditorState {
   save: SaveStatus;
   /** Newest first. Null until they were loaded once. */
   exports: ExportJob[] | null;
+  captions: CaptionWriting;
   notice: { id: string; text: string } | null;
+}
+
+/** Captions that are being written from what is said. */
+interface CaptionWriting {
+  /** Null while nothing is being written. */
+  progress: Extract<CaptionReport, { isReady: false }> | null;
+  problem: { message: string; detail: string | null } | null;
+  /** Lines that were hard to understand, until somebody has corrected them. */
+  unsure: readonly string[];
 }
 
 /** Where a clip goes when nobody pointed at a place, or the place itself. */
@@ -47,6 +67,9 @@ interface PendingPlacement {
 export const documentOf = (state: EditorState): ProjectDocument => state.draft ?? state.history.present;
 
 const EXPORT_POLL_MS = 1000;
+const CAPTION_POLL_MS = 1500;
+/** Requests in a row that may not reach the server before writing captions is given up. */
+const MAX_LOST = 5;
 const DEFAULT_ZOOM = 60;
 /** At this scale a single frame is easy to hit with the mouse. */
 const PIXELS_PER_FRAME_MAX = 24;
@@ -80,6 +103,7 @@ export class Editor {
   #draggedAssetId: string | null = null;
   #placements: PendingPlacement[] = [];
   #exportTimer: ReturnType<typeof setTimeout> | undefined;
+  #unwrittenTitle: string | null = null;
 
   constructor(project: StoredProject, library: Library) {
     this.projectId = project.id;
@@ -95,6 +119,7 @@ export class Editor {
       zoom: DEFAULT_ZOOM,
       save: { type: 'saved' },
       exports: null,
+      captions: { progress: null, problem: null, unsure: [] },
       notice: null,
     }));
     this.#autosave = new Autosave({
@@ -119,12 +144,12 @@ export class Editor {
     document.addEventListener(
       'visibilitychange',
       () => {
-        if (document.visibilityState === 'hidden') this.#autosave.flushOnExit();
+        if (document.visibilityState === 'hidden') this.#leave();
         else void this.#autosave.check();
       },
       { signal },
     );
-    window.addEventListener('pagehide', () => this.#autosave.flushOnExit(), { signal });
+    window.addEventListener('pagehide', () => this.#leave(), { signal });
     window.addEventListener('online', () => void this.#autosave.flush(), { signal });
     window.addEventListener(
       'beforeunload',
@@ -135,12 +160,18 @@ export class Editor {
     );
     void this.refreshExports();
     return () => {
-      this.#autosave.flushOnExit();
+      this.#leave();
       this.#autosave.dispose();
       closeLibrary();
       this.#abort.abort();
       clearTimeout(this.#exportTimer);
     };
+  }
+
+  /** Nobody may come back to this page, so a text that is being written counts as finished. */
+  #leave(): void {
+    this.commitPreview();
+    this.#autosave.flushOnExit();
   }
 
   get document(): ProjectDocument {
@@ -155,8 +186,13 @@ export class Editor {
   /* Editing                                                           */
   /* ---------------------------------------------------------------- */
 
-  /** Applies a change as one undo step. */
+  /** Applies a change as one undo step. What is only shown so far, such as a text that is being written, is kept. */
   edit(change: (document: ProjectDocument) => ProjectDocument): void {
+    this.commitPreview();
+    this.#apply(change);
+  }
+
+  #apply(change: (document: ProjectDocument) => ProjectDocument): void {
     this.store.setState(({ history, selectedId }) => {
       const next = commit(history, change(history.present));
       return { history: next, draft: null, selectedId: existing(next.present, selectedId) };
@@ -174,7 +210,7 @@ export class Editor {
   /** Turns what `preview` shows into one undo step. */
   commitPreview(): void {
     const { draft } = this.store.getState();
-    if (draft) this.edit(() => settle(draft));
+    if (draft) this.#apply(() => settle(draft));
   }
 
   cancelPreview(): void {
@@ -204,6 +240,7 @@ export class Editor {
   }
 
   #travel(step: (history: History<ProjectDocument>) => History<ProjectDocument>): void {
+    this.commitPreview();
     this.store.setState(({ history, selectedId }) => {
       const next = step(history);
       return { history: next, draft: null, selectedId: existing(next.present, selectedId) };
@@ -213,6 +250,86 @@ export class Editor {
   #replaceDocument(document: ProjectDocument): void {
     this.store.setState({ history: createHistory(document), draft: null, selectedId: null });
     this.#library.refresh();
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Words                                                             */
+  /* ---------------------------------------------------------------- */
+
+  /** Moves the playhead to where a change to a clip can be seen, if it is somewhere else. */
+  lookAt(clipId: string, place: 'clip' | 'cut'): void {
+    const clip = locateClip(this.document, clipId)?.clip;
+    const { frame, isPlaying } = this.playback.store.getState();
+    if (!clip || clip.kind === 'audio' || isPlaying) return;
+    // At the cut, both pictures of a transition can be seen.
+    if (place === 'cut') this.playback.seek(clip.start);
+    // In the middle, nothing is still coming or already going.
+    else if (frame < clip.start || frame >= clipEnd(clip)) this.playback.seek(clip.start + clip.duration / 2);
+  }
+
+  /** Adds a title at the playhead, and lets its text field take the focus. */
+  addTitle(): void {
+    this.commitPreview();
+    const { document, clipId } = addTitle(this.document, 'Yazınız', this.playback.frame);
+    this.edit(() => document);
+    this.#unwrittenTitle = clipId;
+    this.select(clipId);
+    const clip = locateClip(this.document, clipId)!.clip;
+    this.playback.setDuration(Math.max(this.playback.duration, clipEnd(clip)));
+    // Titles come in slowly, so the first frame would still be empty.
+    this.playback.seek(clip.start + clip.duration / 2);
+  }
+
+  /** True once for a title that was just added. */
+  takeUnwrittenTitle(clipId: string): boolean {
+    if (this.#unwrittenTitle !== clipId) return false;
+    this.#unwrittenTitle = null;
+    return true;
+  }
+
+  /** Writes captions for everything that is said in the video and has none yet. The server may have to listen to it first. */
+  async writeCaptions(): Promise<void> {
+    const { captions } = this.store.getState();
+    if (captions.progress) return;
+    const change = (next: Partial<CaptionWriting>) =>
+      this.store.setState((state) => ({ captions: { ...state.captions, ...next } }));
+    change({ progress: { isReady: false, step: 'waiting', fraction: 0 }, problem: null });
+    let isRetry = captions.problem !== null;
+    try {
+      for (let lost = 0; !this.#abort.signal.aborted; ) {
+        try {
+          const report = await api.writeCaptions(this.projectId, this.document, isRetry);
+          if (report.isReady) return this.#addCaptions(report);
+          change({ progress: report });
+          isRetry = false;
+          lost = 0;
+        } catch (error) {
+          lost += 1;
+          if (!(error instanceof ApiError) || error.status !== 0 || lost > MAX_LOST) throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, CAPTION_POLL_MS));
+      }
+    } catch (error) {
+      change({ problem: { message: messageOf(error), detail: detailOf(error) } });
+    } finally {
+      change({ progress: null });
+    }
+  }
+
+  #addCaptions({ style, lines, unsure, heard }: Extract<CaptionReport, { isReady: true }>): void {
+    if (lines.length > 0) this.edit((document) => addCaptionLines(document, { style, lines }));
+    this.store.setState((state) => ({ captions: { ...state.captions, unsure: [...state.captions.unsure, ...unsure] } }));
+    if (heard === 0) {
+      const hasLines = (this.document.captions?.lines.length ?? 0) > 0;
+      this.notify(hasLines ? 'Videoda altyazısı eksik olan bir konuşma yok.' : 'Videoda anlaşılır bir konuşma duyulmadı.');
+    }
+  }
+
+  /** Somebody has looked at these words. */
+  approveCaption(lineId: string): void {
+    this.store.setState((state) => ({
+      captions: { ...state.captions, unsure: state.captions.unsure.filter((id) => id !== lineId) },
+    }));
   }
 
   /* ---------------------------------------------------------------- */
@@ -333,10 +450,11 @@ export class Editor {
   }
 
   #insert(assetId: string, placement: Placement, options?: { overlay?: boolean }): string | null {
+    this.commitPreview();
     const result =
       'trackId' in placement
-        ? addAssetAt(this.store.getState().history.present, assetId, this.media, placement)
-        : addAsset(this.store.getState().history.present, assetId, this.media, { ...placement, ...options });
+        ? addAssetAt(this.document, assetId, this.media, placement)
+        : addAsset(this.document, assetId, this.media, { ...placement, ...options });
     if (!result) return null;
     this.edit(() => result.document);
     return result.clipId;
@@ -450,6 +568,7 @@ export class Editor {
 
   /** Sends pending changes now. */
   save(): Promise<void> {
+    this.commitPreview();
     return this.#autosave.flush();
   }
 

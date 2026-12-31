@@ -9,6 +9,7 @@ import {
   DEFAULT_CAPTION_STYLE,
   DEFAULT_LAYOUT,
   DEFAULT_TEXT_STYLE,
+  documentDuration,
   isPlayingClip,
   isVisualClip,
   laneOf,
@@ -25,12 +26,14 @@ import {
   type Captions,
   type CaptionStyle,
   type Clip,
+  type ClipEffect,
   type ClipLayout,
   type ColorCorrection,
   type FrameRate,
   type Look,
   type MediaClip,
   type Motion,
+  type Pane,
   type ProjectDocument,
   type ProjectSettings,
   type TextClip,
@@ -40,7 +43,7 @@ import {
   type VideoClip,
 } from './document.ts';
 import { createId } from './ids.ts';
-import { shiftEffects, shiftMotion, stretchEffects, stretchMotion } from './motion.ts';
+import { shiftEffects, shiftMotion, stretchEffects, stretchMotion, withEffect } from './motion.ts';
 import { handlesOf, longestDuration } from './source-time.ts';
 import { clamp, sourceFrameCount } from './time.ts';
 
@@ -258,10 +261,15 @@ export function createTitle(text: string, fps: number, change: Partial<Omit<Text
   };
 }
 
-/** Adds a title at the playhead, on top of the picture. */
+/** Adds a title at the playhead, on top of the picture. It does not make the video longer. */
 export function addTitle(document: ProjectDocument, text: string, at: number): AddResult {
   const { fps } = document.settings;
-  const clip = createTitle(text, fps, { start: Math.max(0, Math.round(at)), fadeOut: Math.round(fps * 0.3) });
+  const end = documentDuration(document) || Number.POSITIVE_INFINITY;
+  const length = TITLE_SECONDS * fps;
+  // In the last second nobody could read it, so there it starts earlier.
+  const start = Math.max(0, end - at < fps ? end - length : Math.round(at));
+  const duration = Math.min(length, end - start);
+  const clip = createTitle(text, fps, { start, duration, fadeOut: Math.min(duration, Math.round(fps * 0.3)) });
   return { document: placeInLane(document, clip), clipId: clip.id };
 }
 
@@ -524,7 +532,11 @@ export interface ClipPatch {
   layout?: Partial<ClipLayout>;
   motion?: Motion | null;
   transition?: Transition | null;
-  color?: Partial<ColorCorrection>;
+  /** Null removes every correction. */
+  color?: Partial<ColorCorrection> | null;
+  /** Strength of all effects of a kind. */
+  effect?: Pick<ClipEffect, 'kind' | 'amount'>;
+  pane?: Pane | null;
   text?: string;
   style?: Partial<TextStyle>;
   animation?: TextClip['animation'];
@@ -548,8 +560,10 @@ export function updateClip(document: ProjectDocument, clipId: string, patch: Cli
     if (patch.motion !== undefined) next.motion = patch.motion;
     if (patch.transition !== undefined) next.transition = patch.transition;
   }
-  if ((next.kind === 'video' || next.kind === 'image') && patch.color) {
-    next.color = tidyColor({ ...(next.color ?? NEUTRAL_COLOR), ...patch.color });
+  if (next.kind === 'video' || next.kind === 'image') {
+    if (patch.color !== undefined) next.color = patch.color && tidyColor({ ...(next.color ?? NEUTRAL_COLOR), ...patch.color });
+    if (patch.effect) next.effects = withEffect(next.effects, patch.effect.kind, patch.effect.amount);
+    if (patch.pane !== undefined) next.pane = patch.pane;
   }
   if (next.kind === 'text') {
     if (patch.text !== undefined && patch.text.trim() !== '') next.text = patch.text.slice(0, 500);
@@ -648,6 +662,14 @@ export function updateCaptions(
     ...document,
     captions: { ...current, ...patch, style: { ...current.style, ...patch.style } },
   };
+}
+
+/** Adds lines that are not there yet, in the style that the captions have already. */
+export function addCaptionLines(document: ProjectDocument, { style, lines }: Pick<Captions, 'style' | 'lines'>): ProjectDocument {
+  const current = document.captions ?? { hidden: false, style, lines: [] };
+  const known = new Set(current.lines.map(({ id }) => id));
+  const added = lines.filter(({ id }) => !known.has(id));
+  return { ...document, captions: { ...current, hidden: false, lines: [...current.lines, ...added] } };
 }
 
 /** Changes the wording of a caption. An empty text removes the line. */

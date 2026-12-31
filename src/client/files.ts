@@ -26,6 +26,17 @@ export function pickFiles(accept: string): Promise<File[]> {
   });
 }
 
+/** Hands a text over as a file. */
+export function saveText(name: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  // Safari still reads it after the click.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export function formatPercent(fraction: number): string {
   return `%${Math.floor(Math.min(1, Math.max(0, fraction)) * 100)}`;
 }

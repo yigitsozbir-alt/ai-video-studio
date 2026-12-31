@@ -1,5 +1,6 @@
 import { DEFAULT_LAYOUT, MAX_OFFSET, MAX_SCALE, type ClipLayout, type Motion, type MotionKey } from '../core/document.ts';
 import { fittedSize, panRange, panTo, type Size } from '../core/framing.ts';
+import { MOVE_AMOUNT } from '../core/slow-move.ts';
 import { clamp } from '../core/time.ts';
 import type { PictureItem } from './plan.ts';
 
@@ -41,7 +42,6 @@ export interface Camera {
 }
 
 export const LAYOUT_FITS = { fill: 'cover', whole: 'contain', blur: 'blur' } as const;
-export const MOVE_AMOUNT = 0.08;
 
 const MIDDLE: Point = { x: 0.5, y: 0.5 };
 

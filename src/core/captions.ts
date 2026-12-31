@@ -1,4 +1,4 @@
-import { isPlayingClip, type CaptionLine, type ProjectDocument } from './document.ts';
+import { isPlayingClip, type CaptionLine, type CaptionStyle, type ProjectDocument } from './document.ts';
 import { clipFrameAt, sourceRange } from './source-time.ts';
 
 /** A word on the timeline, in frames. */
@@ -6,6 +6,8 @@ export interface CueWord {
   text: string;
   from: number;
   to: number;
+  /** Which word of its line it is. Words that were cut out of the edit are missing in between. */
+  index: number;
 }
 
 /** Words that are on screen together. */
@@ -17,6 +19,19 @@ export interface Cue {
   /** False when the time of single words is only estimated. */
   isTimed: boolean;
 }
+
+/** What is said in a film and has no caption yet, or how far the computer is with listening to it. */
+export type CaptionReport =
+  | { isReady: false; step: 'waiting' | 'measuring' | 'fetching' | 'listening' | 'transcribing'; fraction: number }
+  | {
+      isReady: true;
+      style: CaptionStyle;
+      lines: CaptionLine[];
+      /** Lines that were hard to understand, by id. */
+      unsure: string[];
+      /** How many of the lines can be heard in the film as it is now. */
+      heard: number;
+    };
 
 export const wordsOf = (text: string): string[] => text.split(/\s+/).filter((word) => word !== '');
 
@@ -63,9 +78,11 @@ export function captionCues(document: Pick<ProjectDocument, 'captions' | 'settin
       const [start, end] = [Math.max(line.start, range.start), Math.min(line.end, range.end)];
       if (end <= start) continue;
       const isTimed = line.times.length > 0;
-      const played = isTimed ? wordsInRange(line, range) : timedWords({ ...line, start, end });
-      if (played.length === 0) continue;
-      const words = played.map((word) => ({ text: word.text, from: place(word.start), to: place(word.end) }));
+      const words = timedWords(isTimed ? line : { ...line, start, end })
+        .map((word, index) => ({ ...word, index }))
+        .filter((word) => !isTimed || isInside((word.start + word.end) / 2, range))
+        .map((word) => ({ text: word.text, from: place(word.start), to: place(word.end), index: word.index }));
+      if (words.length === 0) continue;
       const [from, to] = [words[0]!.from, words.at(-1)!.to];
 
       const previous = drafts.at(-1);
@@ -99,12 +116,15 @@ export function captionCues(document: Pick<ProjectDocument, 'captions' | 'settin
 }
 
 function estimateFrames(text: string, from: number, to: number): CueWord[] {
-  return timedWords({ text, times: [], start: from, end: to }).map((word) => ({
+  return timedWords({ text, times: [], start: from, end: to }).map((word, index) => ({
     text: word.text,
     from: Math.round(word.start),
     to: Math.round(word.end),
+    index,
   }));
 }
+
+const isInside = (second: number, range: { start: number; end: number }) => second >= range.start && second < range.end;
 
 interface TimedWord {
   text: string;
@@ -127,13 +147,6 @@ export function timedWords(line: Pick<CaptionLine, 'text' | 'times' | 'start' | 
   });
 }
 
-function wordsInRange(line: CaptionLine, range: { start: number; end: number }): TimedWord[] {
-  return timedWords(line).filter(({ start, end }) => {
-    const middle = (start + end) / 2;
-    return middle >= range.start && middle < range.end;
-  });
-}
-
 /** Splits evenly, so no single word is left over at the end. */
 function splitCue(cue: Cue, limit: number): Cue[] {
   const parts = Math.ceil(cue.words.length / limit);
@@ -147,33 +160,108 @@ function splitCue(cue: Cue, limit: number): Cue[] {
   });
 }
 
+/** Capitals and punctuation do not make it another word. */
+const bareWord = (word: string) => word.toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}]/gu, '') || word;
+
+/**
+ * Pairs the words that stayed the same, as many as possible, and closes with
+ * the ends of both. What lies between two pairs was changed, added or removed.
+ */
+function pairsOf(before: readonly string[], after: readonly string[]): Array<[number, number]> {
+  const [old, next] = [before.map(bareWord), after.map(bareWord)];
+  // How many words of the rest stayed, for every place in both.
+  const same = Array.from({ length: old.length + 1 }, () => new Uint16Array(next.length + 1));
+  for (let i = old.length - 1; i >= 0; i -= 1) {
+    for (let j = next.length - 1; j >= 0; j -= 1) {
+      same[i]![j] = old[i] === next[j] ? same[i + 1]![j + 1]! + 1 : Math.max(same[i + 1]![j]!, same[i]![j + 1]!);
+    }
+  }
+  const pairs: Array<[number, number]> = [];
+  for (let [i, j] = [0, 0]; i < old.length && j < next.length; ) {
+    if (old[i] === next[j]) pairs.push([i++, j++]);
+    else if (same[i + 1]![j]! >= same[i]![j + 1]!) i += 1;
+    else j += 1;
+  }
+  return [...pairs, [old.length, next.length]];
+}
+
+/** Seconds that a word needs to be seen when captions show one at a time. */
+const LEAST_WORD = 0.15;
+
+/** Words that share a time. */
+interface Span {
+  words: string[];
+  start: number;
+  end: number;
+  /** Nobody heard these words, so they have no time of their own. */
+  isAdded: boolean;
+}
+
 /** Keeps the times useful when the wording of a line changes. */
 export function retimeLine(line: CaptionLine, text: string): CaptionLine {
   const [before, after] = [wordsOf(line.text), wordsOf(text)];
-  if (line.times.length !== before.length * 2 || after.length === 0) return { ...line, text, times: [] };
-  if (before.length === after.length) return { ...line, text };
-  // Words at both ends that stayed keep their times. The changed ones share the time in between.
-  let head = 0;
-  while (head < Math.min(before.length, after.length) && before[head] === after[head]) head += 1;
-  let tail = 0;
-  while (tail < Math.min(before.length, after.length) - head && before.at(-1 - tail) === after.at(-1 - tail)) tail += 1;
-  const start = head > 0 ? line.times[head * 2 - 1]! : line.times[0]!;
-  const end = tail > 0 ? line.times[(before.length - tail) * 2]! : line.times.at(-1)!;
-  const middle = timedWords({
-    text: after.slice(head, after.length - tail).join(' '),
-    times: [],
-    start,
-    end: Math.max(start, end),
-  });
-  return {
-    ...line,
-    text,
-    times: [
-      ...line.times.slice(0, head * 2),
-      ...middle.flatMap((word) => [word.start, word.end]),
-      ...line.times.slice((before.length - tail) * 2),
-    ],
+  const isTimed = before.length > 0 && line.times.length === before.length * 2;
+  if (!isTimed || after.length === 0) return { ...line, text, times: [] };
+
+  const startOf = (index: number) => line.times[index * 2]!;
+  const endOf = (index: number) => line.times[index * 2 + 1]!;
+  const spans: Span[] = [];
+  const add = (span: Span) => {
+    const last = spans.at(-1);
+    const isShort = [last, span].some((one) => one?.isAdded && one.end - one.start < LEAST_WORD * one.words.length);
+    // There is hardly any time between two words, so an added one shares that of its neighbour.
+    if (last && isShort) spans[spans.length - 1] = { words: [...last.words, ...span.words], start: last.start, end: span.end, isAdded: false };
+    else spans.push(span);
   };
+  let [i, j] = [0, 0];
+  for (const [nextI, nextJ] of pairsOf(before, after)) {
+    const words = after.slice(j, nextJ);
+    const replaced = nextI - i;
+    if (words.length === replaced) {
+      for (const [index, word] of words.entries()) add({ words: [word], start: startOf(i + index), end: endOf(i + index), isAdded: false });
+    } else if (replaced > 0) {
+      if (words.length > 0) add({ words, start: startOf(i), end: endOf(nextI - 1), isAdded: false });
+    } else {
+      const start = i > 0 ? endOf(i - 1) : startOf(0);
+      add({ words, start, end: nextI < before.length ? Math.max(start, startOf(nextI)) : start, isAdded: true });
+    }
+    if (nextI < before.length) add({ words: [after[nextJ]!], start: startOf(nextI), end: endOf(nextI), isAdded: false });
+    [i, j] = [nextI + 1, nextJ + 1];
+  }
+  const times = spans.flatMap(({ words, start, end }) =>
+    words.length === 1
+      ? [start, end]
+      : timedWords({ text: words.join(' '), times: [], start, end }).flatMap((word) => [word.start, word.end]),
+  );
+  return { ...line, text, times };
+}
+
+/**
+ * The text of a line after somebody changed the part of it that can be heard.
+ * Words that were cut out of the edit were not in front of them, so those stay.
+ */
+export function rewordLine(line: CaptionLine, heard: readonly CueWord[], text: string): string {
+  const written = wordsOf(text);
+  if (heard.length === 0) return line.text;
+  /** What stands in the place of every heard word. */
+  const places = heard.map((): string[] => []);
+  let [i, j] = [0, 0];
+  for (const [nextI, nextJ] of pairsOf(heard.map((word) => word.text), written)) {
+    const words = written.slice(j, nextJ);
+    const changed = nextI - i;
+    // An added word goes behind the one before it, or in front of the first one.
+    if (changed === 0) places[Math.max(0, i - 1)]!.push(...words);
+    for (let index = 0; index < changed; index += 1) {
+      const [from, to] = [index, index + 1].map((part) => Math.round((part * words.length) / changed));
+      places[i + index]!.push(...words.slice(from, to));
+    }
+    if (nextI < heard.length) places[nextI]!.push(written[nextJ]!);
+    [i, j] = [nextI + 1, nextJ + 1];
+  }
+  const changes = new Map(heard.map(({ index }, place) => [index, places[place]!]));
+  return wordsOf(line.text)
+    .flatMap((word, index) => changes.get(index) ?? [word])
+    .join(' ');
 }
 
 /** The word that is being spoken, or was spoken last. -1 before the first one. */

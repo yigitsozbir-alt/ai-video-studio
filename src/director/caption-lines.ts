@@ -1,5 +1,5 @@
 import type { SpokenLine } from '../core/analysis.ts';
-import { retimeLine, timedWords } from '../core/captions.ts';
+import { retimeLine, timedWords, type CaptionReport } from '../core/captions.ts';
 import {
   ASPECT_RATIOS,
   DEFAULT_CAPTION_STYLE,
@@ -117,12 +117,44 @@ export function captionsFor(plan: Plan, document: ProjectDocument, sources: Sour
   return { captions: { hidden: false, style, lines }, notes, problems };
 }
 
+/**
+ * What is said in a film and has no caption yet, for somebody who writes the
+ * captions by hand. They see every line, so the uncertain ones are offered too.
+ */
+export function missingLines(document: ProjectDocument, sources: SourceMap): Extract<CaptionReport, { isReady: true }> {
+  const style = document.captions?.style ?? captionStyleOf(document.settings.aspect);
+  const known = new Set(document.captions?.lines.map(({ id }) => id));
+  const limit = lettersAtOnce(style, document);
+  const found = heardSources(document, sources).flatMap(({ source, ranges }) =>
+    (source.listening?.lines ?? []).flatMap((line, index) => {
+      if (captionIdsOf(source, index).some((id) => known.has(id))) return [];
+      const parts = partsOf(captionLine(source, index, line, undefined, false), style, limit);
+      const isHeard = ({ start, end }: CaptionLine) => ranges.some((range) => start < range.end && end > range.start);
+      return parts.map((part) => ({ part, isSure: isSure(line), isHeard: isHeard(part) }));
+    }),
+  );
+  return {
+    ...{ isReady: true, style, lines: found.map(({ part }) => part) },
+    unsure: found.filter((one) => !one.isSure).map(({ part }) => part.id),
+    heard: found.filter((one) => one.isHeard).length,
+  };
+}
+
+/** Whether a line of a source can be heard in the film, at least a part of it. */
+export function audibleLines(document: ProjectDocument, sources: SourceMap): (source: Source, line: SpokenLine) => boolean {
+  const ranges = new Map(heardSources(document, sources).map((one) => [one.source.assetId, one.ranges]));
+  return ({ assetId }, line) => ranges.get(assetId)?.some(({ start, end }) => line.start < end && line.end > start) ?? false;
+}
+
 /** Sources that can be heard in the film, with the seconds of them that are used. */
 function heardSources(
   document: ProjectDocument,
   sources: SourceMap,
 ): Array<{ source: Source; ranges: Array<{ start: number; end: number }> }> {
-  const clips = document.tracks.flatMap((track) => track.clips).filter(isPlayingClip);
+  const clips = document.tracks
+    .filter(({ muted }) => !muted)
+    .flatMap((track) => track.clips)
+    .filter(isPlayingClip);
   return [...sources.values()].flatMap((source) => {
     const own = clips.filter((clip) => clip.assetId === source.assetId && !clip.muted && clip.volume > 0);
     return own.length === 0 ? [] : [{ source, ranges: own.map((clip) => sourceRange(clip, document.settings.fps)) }];

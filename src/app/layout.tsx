@@ -13,6 +13,8 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
+  // The picture stays visible above the keyboard while a title is written.
+  interactiveWidget: 'resizes-content',
   themeColor: '#0f0f10',
 };
 
