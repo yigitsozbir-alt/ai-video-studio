@@ -47,6 +47,41 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  # Konuşma tanıma, gerçek modellerle. Adında Türkçe harf, boşluk ve kesme işareti olan bir klasörde.
+  speech:
+    name: Konuşma tanıma (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    defaults:
+      run:
+        working-directory: Işıl'ın işleri
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: Işıl'ın işleri
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Işıl'ın işleri/package-lock.json
+      - run: npm ci
+      # Modeller her sistemde aynı dosyalardır.
+      - uses: actions/cache@v5
+        with:
+          path: Işıl'ın işleri/data/models
+          key: konusma-modelleri-${{ hashFiles('**/src/analysis/models.ts') }}
+          enableCrossOsArchive: true
+      - run: npm run models
+        env:
+          SPEECH_MODEL: base
+      - run: npx vitest run --project integration tests/integration/analysis.test.ts
+        env:
+          TEST_MODEL_DIR: data/models
+
   # Derlenmiş uygulama, masaüstü ve telefon boyutunda, Chromium ve Safari'nin motoru WebKit ile.
   browser:
     name: Tarayıcı testleri (${{ matrix.name }})

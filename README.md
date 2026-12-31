@@ -33,7 +33,7 @@ Next.js, TypeScript, Remotion ve FFmpeg üzerine kurulu. Kendi bilgisayarınızd
 
 ## Kurulum
 
-Gerekenler: Node.js 22.18 veya yenisi, 8 GB bellek (konuşma tanıma tek başına 2 GB kullanır), 10 GB boş yer. FFmpeg ve Chrome ayrıca kurulmaz, paketlerle gelir. Linux’ta geliştirildi ve denendi, macOS ve Windows’ta denenmedi.
+Gerekenler: Node.js 22.18 veya yenisi, 8 GB bellek (konuşma tanıma tek başına 2 GB kullanır), 10 GB boş yer. FFmpeg ve Chrome ayrıca kurulmaz, paketlerle gelir. Linux, macOS ve Windows’ta çalışır, testleri de üçünde çalıştırılır.
 
 ```bash
 git clone https://github.com/yigitsozbir-alt/ai-video-studio.git
@@ -181,7 +181,7 @@ Bağlantı, isteğin içine de yapıştırılabilir. Dosyalar aktarılınca kurg
 **Güvenlik**
 
 - Yalnızca okuma izni istenir. Drive ile konuşan tek modül (`src/server/google/api.ts`) yalnız `GET` gönderebilir, bu izinle değişiklik ve silme isteklerini Google da reddeder. Render edilen video Drive’a yazılmaz, ayrı bir dosya olarak indirilir.
-- OAuth, PKCE ve tek kullanımlık `state` değeriyle yapılır. Google’ın verdiği anahtarlar AES-256-GCM ile şifrelenip sunucuda saklanır, tarayıcıya gönderilmez. Şifreyi `TOKEN_SECRET` ayarı veya istemcinin gizli anahtarı açar, `data/` klasörünün bir kopyası tek başına yetmez. “Bağlantıyı kes” hem kaydı siler hem izni Google’da geri çeker.
+- OAuth, PKCE ve tek kullanımlık `state` değeriyle yapılır. Google’ın verdiği anahtarlar AES-256-GCM ile şifrelenip sunucuda saklanır, tarayıcıya gönderilmez. Şifreyi `TOKEN_SECRET` ayarı veya istemcinin gizli anahtarı açar, `data/` klasörünün bir kopyası tek başına yetmez. Linux ve macOS’ta bu dosyaları yalnız uygulamayı çalıştıran kullanıcı okuyabilir. Windows’ta bunu klasörün izinleri belirler, bu yüzden uygulamayı kendi kullanıcı klasörünüze kurun. “Bağlantıyı kes” hem kaydı siler hem izni Google’da geri çeker.
 - Dosyalar 64 MB’lık parçalarla doğrudan diske akar, belleğe yüklenmez. Bağlantı kopar veya sunucu yeniden başlarsa aktarım kaldığı bayttan sürer, bitince Google’ın verdiği özetle karşılaştırılır.
 
 ## Testler
@@ -196,7 +196,7 @@ npm run test:e2e           # gerçek tarayıcıda, derlenmiş uygulamayla
 - **Entegrasyon testleri** gerçek FFmpeg ve gerçek render ile çalışır. Test videolarının her karesinde bir barkod vardır, bu sayede çıkan MP4’teki her karenin hangi videonun kaçıncı karesi olduğu okunur.
 - **Tarayıcı testleri** masaüstü ve telefon boyutunda bütün akışı yürütür: yükleme, kurgu, indirme, sözle düzeltme, Drive, timeline, kopan bağlantı, iki pencere, elektrik kesintisi. Timeline’daki parmak hareketleri dışında hepsi Safari’nin motoru WebKit ile de çalışır: `npx playwright install --with-deps webkit`, sonra `E2E_WEBKIT=1 npm run test:e2e`.
 
-GitHub Actions hepsini her gönderimde çalıştırır, tarayıcı testlerini iki motorla da.
+GitHub Actions hepsini her gönderimde çalıştırır: birim ve entegrasyon testlerini Linux, macOS ve Windows’ta, konuşma tanımayı gerçek modellerle yine üçünde, tarayıcı testlerini Chromium ve WebKit ile.
 
 Claude’un ve Google’ın yerine, onların protokolünü konuşan yerel sunucular geçer. Bunlar akışı ve hataları sınar, kurgunun niteliğini değil.
 
@@ -220,6 +220,8 @@ Claude’un ve Google’ın yerine, onların protokolünü konuşan yerel sunucu
 - Tek dosya 4 GB’ı (`MAX_UPLOAD_MB`) ve 24 saati, bir Drive aktarımı 300 dosyayı geçemez.
 
 ## Sorun giderme
+
+**`npm run build`, `globals.css` hatasıyla duruyor.** Projenin bulunduğu klasörün yolunda `#` işareti vardır, Tailwind CSS böyle bir yolu okuyamaz. Klasörün adını değiştirin. Türkçe harf, boşluk, `%` ve kesme işareti sorun çıkarmaz.
 
 **“Görüntüyü çizen Chrome başlatılamadı.”** Kareleri Chrome Headless Shell çizer, `npm run build` sırasında veya ilk render’da iner. Sunucunun internete çıkışı kapalıysa kendiniz kurup yolunu `RENDER_BROWSER_EXECUTABLE` ile verin. Linux sunucularda sistem kitaplıkları eksik olabilir. Ubuntu 24.04 için:
 
