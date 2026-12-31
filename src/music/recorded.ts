@@ -1,12 +1,7 @@
-import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import path from 'node:path';
 import { SoundBankLoader, SpessaLog, SpessaSynthProcessor } from 'spessasynth_core';
+import { collectionWith } from './collection.ts';
 import { RATE, silence, type Stereo } from './dsp.ts';
 import type { PlayedNote } from './synth.ts';
-
-/** Instruments of "MuseScore General", a collection of recordings under the MIT licence. */
-const COLLECTION = path.join(path.dirname(createRequire(import.meta.url).resolve('@librescore/sf3')), 'MuseScore_General_Lite.sf3.wasm');
 
 /** A place in the collection, by the numbers of the General MIDI standard. */
 export interface Recording {
@@ -17,24 +12,39 @@ export interface Recording {
   shift?: number;
 }
 
-/** Reading the collection takes a second, so there is one player for everything. */
-let shared: Promise<SpessaSynthProcessor> | undefined;
+/** Name of the file a recording is in where every instrument is a file of its own. What shares recordings is in the same one. */
+export const fileOf = ({ program, isKit = false }: Recording): string => (isKit ? `kit-${program}` : String(program));
 
-async function open(): Promise<SpessaSynthProcessor> {
-  const file = await readFile(COLLECTION);
+/** Reading a collection takes a second, so every one of them gets a player that stays. */
+const players = new Map<string, Promise<SpessaSynthProcessor>>();
+
+function playerFor(recording: Recording): Promise<SpessaSynthProcessor> {
+  const { name, read } = collectionWith(recording);
+  let player = players.get(name);
+  if (!player) {
+    player = open(read);
+    players.set(name, player);
+    // Without a connection it may work the next time.
+    player.catch(() => players.delete(name));
+  }
+  return player;
+}
+
+async function open(read: () => Promise<ArrayBuffer>): Promise<SpessaSynthProcessor> {
+  const collection = await read();
   // A new player complains that it has no instruments yet.
   SpessaLog.setLogLevel(false, false, false);
   const player = new SpessaSynthProcessor(RATE, { eventsEnabled: false, effectsEnabled: false });
   await player.ready;
-  player.soundBankManager.addSoundBank(SoundBankLoader.fromArrayBuffer(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength)), 'main');
+  player.soundBankManager.addSoundBank(SoundBankLoader.fromArrayBuffer(collection), 'main');
   SpessaLog.setLogLevel(false, true, false);
   return player;
 }
 
 /** Plays notes on a recorded instrument. `length` is in samples. */
-export async function playRecorded({ program, bank = 0, isKit = false, shift = 0 }: Recording, notes: readonly PlayedNote[], length: number): Promise<Stereo> {
-  shared ??= open();
-  const player = await shared;
+export async function playRecorded(recording: Recording, notes: readonly PlayedNote[], length: number): Promise<Stereo> {
+  const { program, bank = 0, isKit = false, shift = 0 } = recording;
+  const player = await playerFor(recording);
   player.stopAll(true);
   player.reset();
   // The tenth channel plays drums, every other one a single instrument.

@@ -96,7 +96,7 @@ export async function record(performance: Performance, { signal }: { signal: Abo
 }
 
 /** Lets other work of the process go on between two steps. */
-const breathe = () => new Promise<void>((resolve) => setImmediate(resolve));
+const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 async function play({ instrument, notes }: PlayedPart, length: number, seed: string): Promise<Stereo> {
   const { sound } = instrument;

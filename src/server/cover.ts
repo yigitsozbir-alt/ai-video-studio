@@ -1,8 +1,8 @@
 import { readFrame } from '../director/frames.ts';
+import { toCover, type RawPicture } from '../director/pictures.ts';
 import { toolchains } from './ffmpeg.ts';
 import { writeInPlace } from './files.ts';
 import { mapLimited } from './parallel.ts';
-import { sharp } from './sharp.ts';
 
 /** A picture is good enough when it shows nearly as much as the best one. */
 const ENOUGH = 0.92;
@@ -28,12 +28,18 @@ export async function makeFilmCover(film: Film, moments: readonly number[], targ
   const side = Math.min(LONGEST, Math.max(film.width, film.height));
   const signal = AbortSignal.timeout(60_000);
   const pictures = await mapLimited(moments, 3, async (second) => {
-    const { data, ...size } = await readFrame({ kind: 'video', ...film }, second, { width: side, height: side }, { tools, signal });
-    const picture = sharp(data, { raw: { ...size, channels: 3 } });
-    // Low for dark, empty and blurred pictures.
-    return { picture, detail: (await picture.stats()).entropy };
+    const picture = await readFrame({ kind: 'video', ...film }, second, { width: side, height: side }, { tools, signal });
+    return { picture, detail: detailOf(picture) };
   });
   const best = Math.max(...pictures.map(({ detail }) => detail));
   const { picture } = pictures.find(({ detail }) => detail >= best * ENOUGH)!;
-  await writeInPlace(target, await picture.webp({ quality: 82 }).toBuffer());
+  await writeInPlace(target, await toCover(picture));
+}
+
+/** Bits that the light of a pixel tells on average. Low for dark, empty and blurred pictures. */
+function detailOf({ data }: RawPicture): number {
+  const counts = new Uint32Array(256);
+  for (let at = 0; at < data.length; at += 3) counts[Math.round(0.2126 * data[at]! + 0.7152 * data[at + 1]! + 0.0722 * data[at + 2]!)]! += 1;
+  const shares = Array.from(counts, (count) => (count * 3) / data.length).filter((share) => share > 0);
+  return shares.reduce((sum, share) => sum - share * Math.log2(share), 0);
 }

@@ -50,6 +50,13 @@ export function toJpeg({ data, width, height }: RawPicture): Promise<Buffer> {
     .toBuffer();
 }
 
+/** What a finished film shows in lists and before it plays. */
+export function toCover({ data, width, height }: RawPicture): Promise<Buffer> {
+  return sharp(data, { raw: { width, height, channels: 3 } })
+    .webp({ quality: 82 })
+    .toBuffer();
+}
+
 /** Opens a picture that was drawn for the film. */
 export async function openPicture(picture: Buffer): Promise<RawPicture> {
   const { data, info } = await sharp(picture).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
