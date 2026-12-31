@@ -6,6 +6,7 @@ import * as exportFileRoute from '../../src/app/api/projects/[projectId]/exports
 import * as exportRoute from '../../src/app/api/projects/[projectId]/exports/[jobId]/route.ts';
 import * as exportsRoute from '../../src/app/api/projects/[projectId]/exports/route.ts';
 import * as assetRoute from '../../src/app/api/projects/[projectId]/media/[assetId]/route.ts';
+import { installedHeadlessShell } from '../../src/chat/browser.ts';
 import type { Asset } from '../../src/core/asset.ts';
 import {
   createDocument,
@@ -24,7 +25,6 @@ import { preparationIdle } from '../../src/server/assets.ts';
 import { exportsIdle } from '../../src/server/exports.ts';
 import { sharp } from '../../src/server/sharp.ts';
 import { call, createProject, expectFailure, listMedia, upload } from '../support/api.ts';
-import { installedHeadlessShell } from '../support/browser.ts';
 import { ffmpegBundled, makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';
 
 const BROWSER = installedHeadlessShell();

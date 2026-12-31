@@ -92,6 +92,26 @@ describe('a data folder', () => {
     expect(next.waited).toBeLessThan(TIMES.silence);
   });
 
+  it.runIf(process.platform === 'linux')('is taken over at once although nobody has noticed the crash', async () => {
+    // The parent never asks how its child ended, so the number of that stays taken.
+    const code = `
+      const { claimDataFolder } = await import(${JSON.stringify(MODULE)});
+      await claimDataFolder(${JSON.stringify(TIMES)});
+      console.log(process.pid);
+      setInterval(() => {}, 1000);
+    `;
+    const parent = spawn('sh', ['-c', '"$0" "$@" & exec sleep 60', process.execPath, '--input-type=module', '-e', code], {
+      ...{ env: { ...process.env, DATA_DIR: data }, stdio: ['ignore', 'pipe', 'ignore'] },
+    });
+    running.push(parent);
+    const pid = Number(await once(parent.stdout!, 'data'));
+    process.kill(pid, 'SIGKILL');
+    const next = await start();
+    expect(next.isMine).toBe(true);
+    expect(next.waited).toBeLessThan(TIMES.silence);
+    expect(process.kill(pid, 0)).toBe(true);
+  });
+
   it('is taken over from another computer only when that one is silent', async () => {
     const claim = JSON.stringify({ id: 'other', pid: 1, host: 'another computer' });
     await mkdir(data);

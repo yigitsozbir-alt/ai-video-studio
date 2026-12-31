@@ -2,11 +2,12 @@
 
 Ham çekimlerinizi verip nasıl bir video istediğinizi yazarsınız, kurguyu yapay zekâ yapar. Claude çekimleri izler, en iyi anları seçer, kurguyu planlar, müziği besteler, çıkan videoyu izleyip düzeltir. Sonuç MP4 olarak iner. Timeline yalnızca incelemek ve elle düzeltmek isteyenler içindir, kullanmak gerekmez.
 
-Next.js, TypeScript, Remotion ve FFmpeg üzerine kurulu. Kendi bilgisayarınızda veya sunucunuzda çalışır, telefondan da kullanılır.
+Next.js, TypeScript, Remotion ve FFmpeg üzerine kurulu. Kendi bilgisayarınızda veya sunucunuzda çalışır, telefondan da kullanılır. Bilgisayarınız yoksa filmi [Claude sohbetinden](#telefondan-bilgisayarsız) yaptırabilirsiniz.
 
 > **Durum:** Bütün akış çalışıyor: yükleme ve Google Drive, analiz, kurgu, müzik, altyazı, render, sözle düzeltme, timeline. Testler Claude’un ve Google’ın yerine geçen yerel sunucularla yapılır. Neyin gerçek hizmetlerle denenmediği [Testler](#testler) bölümünde yazılı.
 
 - [Neler yapar](#neler-yapar)
+- [Telefondan, bilgisayarsız](#telefondan-bilgisayarsız)
 - [Kurulum](#kurulum)
 - [Mimari](#mimari)
 - [Claude](#claude)
@@ -30,6 +31,22 @@ Next.js, TypeScript, Remotion ve FFmpeg üzerine kurulu. Kendi bilgisayarınızd
 **Sözle değiştirir.** “Müzik daha sakin olsun, açılıştaki yazıyı kaldır” demek yeter. Eski sürümler durur, istediğinize dönersiniz. Elle yaptığınız değişiklikler sonraki isteklerde korunur.
 
 **Timeline’ı vardır.** Kesme, sıralama, katmanlar, ses, hız, geçiş, renk, yazı ve altyazı düzeltme; fareyle, klavyeyle ve parmakla. Aynı yerden 720p, 1080p ve 4K dışa aktarılır.
+
+## Telefondan, bilgisayarsız
+
+Kurulum ve API anahtarı gerekmez. Filmi bir sohbetteki Claude yapar: çekimleri izler, kurguyu kurar, müziği besteler. Bu depodaki uygulama da onun bulut makinesinde arka planda çalışır, ölçer ve render eder.
+
+1. Claude uygulamasında **Code** bölümünü açın, tarayıcıda [claude.ai/code](https://claude.ai/code).
+2. Bu depoyu seçip yeni bir oturum başlatın.
+3. Videoları ve fotoğrafları ekleyin veya bir Google Drive bağlantısı yapıştırın. Nasıl bir film istediğinizi yazın, örneğin “Tatilden bir dakikalık, neşeli, dikey bir video”.
+4. Film bitince sohbete MP4 olarak gelir. Dosyayı açın, paylaş menüsünden **Videoyu Kaydet** deyin.
+5. Değişikliği aynı sohbete yazın: “Müzik daha sakin olsun, sondaki yazıyı kaldır.”
+
+- Oturumun makinesi geçicidir, bir süre kullanılmazsa içindekilerle birlikte silinir. Bitmiş filmi hemen kaydedin.
+- Drive’daki klasör “Bağlantıya sahip olan herkes” ile paylaşılmış olmalıdır, Görüntüleyici yetkisi yeter. Claude hesabınızda Google Drive bağlayıcısı açık olmalı, oturumun ortamı da `drive.usercontent.google.com` adresine izin vermelidir.
+- Claude’un bulut oturumlarını içeren bir planı gerekir. Kullanım o planın kotasından düşer, çok çekim çok kota harcar.
+
+Claude’a ne yapacağını [`.claude/skills/film`](.claude/skills/film/SKILL.md) anlatır. Uygulamanın Claude’a soracağı her şey `scripts/film.ts` ile bir soruya dönüşür, yanıtlar diskte durur: oturum yarıda kesilse de film kaldığı yerden sürer.
 
 ## Kurulum
 
@@ -140,6 +157,7 @@ Hazır kurgu kalıpları yoktur. Claude’a ulaşılamıyorsa uygulama bunu söy
 | `src/remotion` | Önizleme ve MP4’ün ortak kompozisyonu |
 | `src/worker` | Ayrı süreçlerde çalışan analiz, kurgu ve render |
 | `src/server` | Depolama, yükleme, kuyruklar, Google Drive |
+| `src/chat` | Bir sohbetteki Claude ile film yapmak: sorular, yanıtlar, paylaşılan dosyaları indirme |
 | `src/app` | Sayfalar ve API uçları |
 | `src/home`, `src/film`, `src/drive`, `src/footage`, `src/editor` | Arayüz |
 
@@ -193,7 +211,7 @@ npm run test:e2e           # gerçek tarayıcıda, derlenmiş uygulamayla
 ```
 
 - **Birim testleri** çekirdeği, derleyiciyi ve müziği sınar. Düzenleme işlemleri rastgele dizilerle denenir: hiçbir işlem çakışma, boşluk veya kaynağın dışına taşan klip bırakmamalıdır.
-- **Entegrasyon testleri** gerçek FFmpeg ve gerçek render ile çalışır. Test videolarının her karesinde bir barkod vardır, bu sayede çıkan MP4’teki her karenin hangi videonun kaçıncı karesi olduğu okunur.
+- **Entegrasyon testleri** gerçek FFmpeg ve gerçek render ile çalışır. Test videolarının her karesinde bir barkod vardır, bu sayede çıkan MP4’teki her karenin hangi videonun kaçıncı karesi olduğu okunur. Sohbetten film yapmak da baştan sona, yalnızca komutuyla ve süreci ortasında öldürülerek sınanır.
 - **Tarayıcı testleri** masaüstü ve telefon boyutunda bütün akışı yürütür: yükleme, kurgu, indirme, sözle düzeltme, Drive, timeline, kopan bağlantı, iki pencere, elektrik kesintisi. Timeline’daki parmak hareketleri dışında hepsi Safari’nin motoru WebKit ile de çalışır: `npx playwright install --with-deps webkit`, sonra `E2E_WEBKIT=1 npm run test:e2e`.
 
 GitHub Actions hepsini her gönderimde çalıştırır: birim ve entegrasyon testlerini Linux, macOS ve Windows’ta, konuşma tanımayı gerçek modellerle yine üçünde, tarayıcı testlerini Chromium ve WebKit ile.

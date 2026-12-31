@@ -87,12 +87,21 @@ function parse(text: string): Claim | null {
 
 function isRunning(pid: number): boolean {
   // Numbers are used again, in a container even at every start.
-  if (pid === process.pid) return false;
+  if (pid === process.pid || isDefunct(pid)) return false;
   try {
     return process.kill(pid, 0);
   } catch (error) {
     // It exists, but belongs to somebody else.
     return hasErrorCode(error, 'EPERM');
+  }
+}
+
+/** Whether it has ended, and only its number is still taken. In containers often nothing cleans that up. Linux tells. */
+function isDefunct(pid: number): boolean {
+  try {
+    return /\) Z [^)]*$/.test(readFileSync(`/proc/${pid}/stat`, 'latin1'));
+  } catch {
+    return false;
   }
 }
 

@@ -3,6 +3,7 @@ import type { IncomingMessage } from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { installedHeadlessShell } from '../../src/chat/browser.ts';
 import type { MediaInfo } from '../../src/core/asset.ts';
 import {
   createDocument,
@@ -28,7 +29,7 @@ import { sceneOf } from '../../src/core/scene.ts';
 import { createClip, createTitle } from '../../src/core/timeline.ts';
 import { sharp } from '../../src/server/sharp.ts';
 import { openStudio, type Studio } from '../../src/worker/studio.ts';
-import { installedHeadlessShell, openBrowsers } from '../support/browser.ts';
+import { openBrowsers } from '../support/browser.ts';
 import { askLocal } from '../support/local.ts';
 import { decodeBarcode, makeVideo, readFrames, temporaryDirectory } from '../support/media.ts';
 

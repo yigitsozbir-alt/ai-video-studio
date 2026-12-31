@@ -11,6 +11,7 @@ import type {
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { z } from 'zod';
 import type { Cost, Effort } from '../core/edit.ts';
+import { config } from '../server/config.ts';
 
 /** Everything that is said to Claude goes through here: repeats, refusals, errors and what it costs. */
 
@@ -70,7 +71,7 @@ export class Claude {
     this.model = model;
     this.#signal = signal;
     // Busy moments and rate limits are waited out by the client itself.
-    this.#client = client ?? new Anthropic({ maxRetries: 6 });
+    this.#client = client ?? new Anthropic({ maxRetries: 6, timeout: config.claudeTimeout });
   }
 
   /** Costs nothing. Finds out whether there is a key, and whether it may use the model. */

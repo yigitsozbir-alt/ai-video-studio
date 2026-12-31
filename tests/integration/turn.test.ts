@@ -7,6 +7,7 @@ import * as exportsRoute from '../../src/app/api/projects/[projectId]/exports/ro
 import * as fileRoute from '../../src/app/api/projects/[projectId]/media/[assetId]/[file]/route.ts';
 import * as assetRoute from '../../src/app/api/projects/[projectId]/media/[assetId]/route.ts';
 import * as projectRoute from '../../src/app/api/projects/[projectId]/route.ts';
+import { installedHeadlessShell } from '../../src/chat/browser.ts';
 import type { Asset, QuarterTurns } from '../../src/core/asset.ts';
 import type { ProjectDocument } from '../../src/core/document.ts';
 import { isRunning, type ExportJob } from '../../src/core/export.ts';
@@ -17,7 +18,6 @@ import { editsIdle } from '../../src/server/edits.ts';
 import { exportsIdle } from '../../src/server/exports.ts';
 import { startFfmpeg, toolchains } from '../../src/server/ffmpeg.ts';
 import { call, createProject, expectFailure, listMedia, upload } from '../support/api.ts';
-import { installedHeadlessShell } from '../support/browser.ts';
 import { Failure, FakeClaude, REFUSAL } from '../support/claude.ts';
 import { finished, getProject, listEdits, projectWith, start, videoOf } from '../support/edits.ts';
 import { simple } from '../support/film.ts';

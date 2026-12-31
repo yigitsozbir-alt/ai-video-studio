@@ -1,21 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
-import path from 'node:path';
-
-/**
- * Chrome Headless Shell that Playwright already installed, if there is one, so
- * tests need no second download. Otherwise exports fetch their own.
- */
-export function installedHeadlessShell(): string | undefined {
-  const root = process.env.PLAYWRIGHT_BROWSERS_PATH;
-  if (process.env.RENDER_BROWSER_EXECUTABLE) return process.env.RENDER_BROWSER_EXECUTABLE;
-  if (!root || !existsSync(root)) return undefined;
-  for (const name of readdirSync(root).toSorted().toReversed()) {
-    const file = path.join(root, name, 'chrome-headless-shell-linux64/chrome-headless-shell');
-    if (existsSync(file)) return file;
-  }
-  return undefined;
-}
 
 /** Process ids of the browsers that this process has opened. */
 export function openBrowsers(): number[] {

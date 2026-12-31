@@ -267,7 +267,7 @@ const note = { what: 'A bar code.', shot: 'wide', subject: 'the bars', upright: 
 /** Names of the recordings in the questions about which way is up. */
 export const namesIn = (text: string): string[] => [...text.matchAll(/^(?:Photo|Video) (\S+):$/gm)].map(([, name]) => name!);
 
-function usualAnswer({ fields, text }: Question): unknown {
+export function usualAnswer({ fields, text }: Pick<Question, 'fields' | 'text'>): unknown {
   if (fields.includes('moments')) {
     const [, label, duration] = /^Video (\S+), file .*? ([\d.]+) s long/.exec(text)!;
     const end = Number(duration);

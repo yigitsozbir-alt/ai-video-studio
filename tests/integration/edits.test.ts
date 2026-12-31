@@ -12,6 +12,7 @@ import * as assetRoute from '../../src/app/api/projects/[projectId]/media/[asset
 import * as restoreRoute from '../../src/app/api/projects/[projectId]/restore/route.ts';
 import * as projectRoute from '../../src/app/api/projects/[projectId]/route.ts';
 import * as projectsRoute from '../../src/app/api/projects/route.ts';
+import { installedHeadlessShell } from '../../src/chat/browser.ts';
 import { documentDuration } from '../../src/core/document.ts';
 import type { AssetUses, EditJob } from '../../src/core/edit.ts';
 import type { ExportJob } from '../../src/core/export.ts';
@@ -23,7 +24,6 @@ import { editsIdle } from '../../src/server/edits.ts';
 import { exportsIdle } from '../../src/server/exports.ts';
 import { resumeWork } from '../../src/server/startup.ts';
 import { call, createProject, expectFailure, listMedia, upload } from '../support/api.ts';
-import { installedHeadlessShell } from '../support/browser.ts';
 import { Failure, FakeClaude, REFUSAL } from '../support/claude.ts';
 import { ask, BRIEF, editIn, finished, getEdit, getProject, listEdits, projectWith, start, videoOf } from '../support/edits.ts';
 import { compose, FINISH, simple, submit } from '../support/film.ts';

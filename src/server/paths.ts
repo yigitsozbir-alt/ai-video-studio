@@ -17,6 +17,9 @@ import { HttpError } from './errors.ts';
  *   data/uploads/<upload>/upload.json, data
  *   data/google/<session>.json   encrypted tokens of a connected account
  *   data/models/<model>/         speech models, see src/analysis/models.ts
+ *   data/chat/film.json          the film that is being made in a chat, see src/chat
+ *   data/chat/<number>/          a question about it and its answer
+ *   data/films/<title>.mp4       the films that were made in a chat
  *   data/server.json             the server that uses this folder
  *   data/trash/                  folders that are just being deleted
  *
@@ -44,6 +47,8 @@ export const paths = {
   upload: (uploadId: string) => path.join(paths.uploads(), checked(uploadId)),
   googleAccounts: () => path.join(config.dataDir, 'google'),
   secretKey: () => path.join(config.dataDir, 'secret.key'),
+  chat: () => path.join(config.dataDir, 'chat'),
+  films: () => path.join(config.dataDir, 'films'),
   claim: () => path.join(config.dataDir, 'server.json'),
   trash: () => path.join(config.dataDir, 'trash'),
 };

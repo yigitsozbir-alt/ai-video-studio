@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { installedHeadlessShell } from '../../src/chat/browser.ts';
 import type { MediaInfo } from '../../src/core/asset.ts';
 import { createDocument, createTrack, DEFAULT_LAYOUT, NEUTRAL_LOOK, type ImageClip, type ProjectDocument } from '../../src/core/document.ts';
 import { sceneOf } from '../../src/core/scene.ts';
@@ -10,7 +11,6 @@ import { sharp } from '../../src/server/sharp.ts';
 import { drawParts } from '../../src/worker/parts.ts';
 import { reducePhotos } from '../../src/worker/photos.ts';
 import type { PictureFiles } from '../../src/worker/studio.ts';
-import { installedHeadlessShell } from '../support/browser.ts';
 import { ffmpegBundled, temporaryDirectory } from '../support/media.ts';
 
 const { signal } = new AbortController();

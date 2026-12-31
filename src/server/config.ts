@@ -47,6 +47,10 @@ export const config = {
   get claudeConcurrency() {
     return positiveInteger('AI_CONCURRENCY', 4);
   },
+  /** Milliseconds for one answer of Claude. */
+  get claudeTimeout() {
+    return positiveInteger('AI_TIMEOUT', 600) * 1000;
+  },
   /** Pictures of all footage together that Claude watches before it edits. */
   get claudePictures() {
     return positiveInteger('AI_PICTURES', 1000);
@@ -91,6 +95,10 @@ export const config = {
   },
   get googleSignInUrl() {
     return process.env.GOOGLE_SIGN_IN_URL || 'https://accounts.google.com';
+  },
+  /** Where a browser gets files that everybody with the link may see. */
+  get googleDownloadUrl() {
+    return process.env.GOOGLE_DOWNLOAD_URL || 'https://drive.usercontent.google.com';
   },
   /** Milliseconds before the first repeat of a failed request to Google. */
   get googleRetryDelay() {
