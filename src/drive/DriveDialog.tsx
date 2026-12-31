@@ -9,11 +9,11 @@ import { formatBytes } from '@/core/size';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { Dialog } from '@/ui/Dialog';
+import { Notice } from '@/ui/Notice';
 import { Segmented } from '@/ui/Segmented';
 import { AccountTab } from './AccountTab';
-import { LinkTab } from './LinkTab';
-import { Notice } from './Notice';
 import type { Selection } from './ItemList';
+import { LinkTab } from './LinkTab';
 
 type Tab = 'link' | 'account';
 
@@ -21,10 +21,12 @@ interface DriveDialogProps {
   /** Starts the transfer of the chosen files. It runs on the server from then on. */
   onImport: (items: ImportItem[]) => Promise<ImportResult>;
   onClose: () => void;
+  /** Links that are looked up right away. */
+  links?: string;
 }
 
 /** Brings files in from Google Drive: behind shared links, or from a connected account. */
-export function DriveDialog({ onImport, onClose }: DriveDialogProps) {
+export function DriveDialog({ onImport, onClose, links }: DriveDialogProps) {
   const google = useGoogle();
   const [tab, setTab] = useState<Tab>('link');
   const [chosen, setChosen] = useState<ReadonlyMap<string, DriveItem>>(new Map());
@@ -97,7 +99,7 @@ export function DriveDialog({ onImport, onClose }: DriveDialogProps) {
       {google.error && <Notice message={google.error} className="mt-4" />}
       {/* Both stay mounted, so switching between them loses nothing. */}
       <div className={cx('mt-5', tab !== 'link' && 'hidden')}>
-        <LinkTab google={google.status} selection={selection} />
+        <LinkTab google={google.status} selection={selection} links={links} />
       </div>
       <div className={cx('mt-5', tab !== 'account' && 'hidden')}>
         <AccountTab google={google.status} onChanged={google.refresh} selection={selection} />

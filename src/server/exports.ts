@@ -10,12 +10,15 @@ import { config } from './config.ts';
 import { HttpError } from './errors.ts';
 import { listDirectory, readJson, writeJson } from './files.ts';
 import { paths } from './paths.ts';
-import { getProject } from './projects.ts';
+import { fingerprintOf, getProject } from './projects.ts';
 import { JobQueue } from './queue.ts';
 import { singleton } from './singleton.ts';
 import { runInProcess } from './worker-process.ts';
 
-type StoredExport = Omit<ExportJob, 'stage' | 'progress' | 'url'>;
+type StoredExport = Omit<ExportJob, 'stage' | 'progress' | 'url'> & {
+  /** Fingerprint of the timeline. Missing in the records of older versions. */
+  timeline?: string;
+};
 
 const CRF: Record<ExportQuality, number> = { standard: 23, high: 17 };
 
@@ -27,7 +30,7 @@ const jobKey = (projectId: string, jobId: string) => `${projectId}/${jobId}`;
 const jobFile = (projectId: string, jobId: string) => path.join(paths.export(projectId, jobId), 'job.json');
 const videoFile = (projectId: string, jobId: string) => path.join(paths.export(projectId, jobId), 'video.mp4');
 
-function toJob(projectId: string, stored: StoredExport): ExportJob {
+function toJob(projectId: string, { timeline: _timeline, ...stored }: StoredExport): ExportJob {
   const current = progress.get(jobKey(projectId, stored.id));
   return {
     ...stored,
@@ -39,6 +42,18 @@ function toJob(projectId: string, stored: StoredExport): ExportJob {
 
 /** Newest first. */
 export async function listExports(projectId: string): Promise<ExportJob[]> {
+  return (await storedExports(projectId)).map((job) => toJob(projectId, job));
+}
+
+/** What was rendered from exactly this timeline: a finished video, or else the newest attempt. */
+export async function exportOf(projectId: string, document: ProjectDocument): Promise<ExportJob | null> {
+  const timeline = fingerprintOf(document);
+  const same = (await storedExports(projectId)).filter((job) => job.timeline === timeline);
+  const job = same.find(({ status }) => status === 'done') ?? same[0];
+  return job ? toJob(projectId, job) : null;
+}
+
+async function storedExports(projectId: string): Promise<StoredExport[]> {
   const ids = await listDirectory(paths.exports(projectId));
   const jobs = await Promise.all(
     ids.map(async (id) => {
@@ -50,10 +65,7 @@ export async function listExports(projectId: string): Promise<ExportJob[]> {
       return finish(projectId, job, { status: 'failed', error });
     }),
   );
-  return jobs
-    .filter((job) => job !== null)
-    .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .map((job) => toJob(projectId, job));
+  return jobs.filter((job) => job !== null).toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 async function finish(projectId: string, job: StoredExport, change: Partial<StoredExport>): Promise<StoredExport> {
@@ -86,6 +98,7 @@ export async function createExport(
     fps,
     duration: frames / fps,
     size: null,
+    timeline: fingerprintOf(document),
   };
   const directory = paths.export(projectId, job.id);
   const files = await collectSources(projectId, assets, path.join(directory, 'source'));

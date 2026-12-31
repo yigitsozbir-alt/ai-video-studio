@@ -5,8 +5,8 @@ import { announceGoogleChange, openGoogleSignIn } from '@/client/google';
 import type { DriveItem, DriveSection, GoogleStatus } from '@/core/drive';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
+import { Notice } from '@/ui/Notice';
 import { ItemList, type Selection } from './ItemList';
-import { Notice } from './Notice';
 
 const SECTIONS: Array<{ value: DriveSection; label: string }> = [
   { value: 'recent', label: 'Son videolar' },

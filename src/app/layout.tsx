@@ -4,7 +4,7 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: { default: 'AI Video Studio', template: '%s · AI Video Studio' },
-  description: 'Tarayıcıda video kesin, ses ekleyin ve MP4 olarak dışa aktarın',
+  description: 'Çekimlerinizi ekleyin ve nasıl bir video istediğinizi yazın, yapay zekâ kurgulasın',
   applicationName: 'AI Video Studio',
   appleWebApp: { capable: true, title: 'Video Studio', statusBarStyle: 'black' },
 };

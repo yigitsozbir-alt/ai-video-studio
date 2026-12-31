@@ -1,22 +1,24 @@
 'use client';
 
-import { Copy, EllipsisVertical, Film, LoaderCircle, Plus, Trash2, type LucideIcon } from 'lucide-react';
+import { Copy, EllipsisVertical, Film, LoaderCircle, Trash2, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, messageOf } from '@/client/api';
 import type { ProjectSummary } from '@/core/project';
 import { formatDuration } from '@/core/time';
 import { Button } from '@/ui/Button';
 import { Dialog, DialogActions } from '@/ui/Dialog';
+import { When } from '@/ui/When';
+
+/** Milliseconds between two looks while the AI is working on something. */
+const POLL = 5000;
 
 const changedAt = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 
+/** Everything that was made or begun here. Missing as long as there is nothing. */
 export function ProjectList({ initial }: { initial: ProjectSummary[] }) {
-  const router = useRouter();
   const [projects, setProjects] = useState(initial);
   const [error, setError] = useState<string | null>(null);
-  const [isCreating, setIsCreating] = useState(false);
   const [doomed, setDoomed] = useState<ProjectSummary | null>(null);
 
   const refresh = useCallback(async () => {
@@ -28,7 +30,7 @@ export function ProjectList({ initial }: { initial: ProjectSummary[] }) {
     }
   }, []);
 
-  // The browser may show this page from its cache after leaving the editor.
+  // The browser may show this page from its cache when somebody comes back to it.
   useEffect(() => {
     void Promise.resolve().then(refresh);
     const onShow = () => document.visibilityState === 'visible' && void refresh();
@@ -36,16 +38,12 @@ export function ProjectList({ initial }: { initial: ProjectSummary[] }) {
     return () => document.removeEventListener('visibilitychange', onShow);
   }, [refresh]);
 
-  const create = async () => {
-    setIsCreating(true);
-    try {
-      const project = await api.createProject('Adsız proje');
-      router.push(`/projects/${project.id}`);
-    } catch (failure) {
-      setError(messageOf(failure));
-      setIsCreating(false);
-    }
-  };
+  const isEditing = projects.some((project) => project.isEditing);
+  useEffect(() => {
+    if (!isEditing) return;
+    const timer = setInterval(() => document.visibilityState === 'visible' && void refresh(), POLL);
+    return () => clearInterval(timer);
+  }, [isEditing, refresh]);
 
   const duplicate = async (project: ProjectSummary) => {
     try {
@@ -67,53 +65,42 @@ export function ProjectList({ initial }: { initial: ProjectSummary[] }) {
     }
   };
 
+  if (projects.length === 0 && !error) return null;
   return (
-    <>
-      <div className="flex items-center justify-between gap-4">
-        <h1 className="text-xl font-medium">Projeler</h1>
-        <Button tone="primary" icon={isCreating ? undefined : Plus} disabled={isCreating} onClick={() => void create()}>
-          {isCreating && <LoaderCircle size={16} strokeWidth={1.75} className="animate-spin" aria-hidden />}
-          Yeni proje
-        </Button>
-      </div>
+    <section aria-labelledby="projects" className="mt-12 sm:mt-16">
+      <h2 id="projects" className="text-lg font-medium">
+        Videolarınız
+      </h2>
       {error && (
         <p role="alert" className="mt-4 rounded-lg bg-raised px-4 py-3 text-sm text-bad">
           {error}
         </p>
       )}
-      {projects.length === 0 ? (
-        <div className="mt-6 grid justify-items-center gap-1 rounded-2xl border border-line px-6 py-20 text-center">
-          <Film size={28} strokeWidth={1.5} className="mb-3 text-faint" aria-hidden />
-          <p className="font-medium">Henüz proje yok</p>
-          <p className="max-w-xs text-sm text-soft">Yeni bir proje açıp video yükleyerek başlayın</p>
-        </div>
-      ) : (
-        <ul className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(min(100%,232px),1fr))] gap-4 sm:gap-5">
-          {projects.map((project) => (
-            <ProjectCard
-              key={project.id}
-              project={project}
-              onDuplicate={() => void duplicate(project)}
-              onRemove={() => setDoomed(project)}
-            />
-          ))}
-        </ul>
-      )}
+      <ul className="mt-5 grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-[repeat(auto-fill,minmax(232px,1fr))] sm:gap-5">
+        {projects.map((project) => (
+          <ProjectCard
+            key={project.id}
+            project={project}
+            onDuplicate={() => void duplicate(project)}
+            onRemove={() => setDoomed(project)}
+          />
+        ))}
+      </ul>
       {doomed && (
-        <Dialog title="Projeyi sil" onClose={() => setDoomed(null)}>
+        <Dialog title="Videoyu sil" onClose={() => setDoomed(null)}>
           <p className="text-sm text-soft">
-            <span className="font-medium break-words text-ink">{doomed.name}</span> yüklediğiniz medya ve oluşturulan videolarla
-            birlikte silinecek. Bu işlem geri alınamaz.
+            <span className="font-medium break-words text-ink">{doomed.name}</span> yüklediğiniz çekimler ve oluşturulan tüm
+            sürümlerle birlikte silinir. Bu işlem geri alınamaz.
           </p>
           <DialogActions>
             <Button tone="danger" onClick={() => void remove(doomed)}>
-              Projeyi sil
+              Videoyu sil
             </Button>
             <Button onClick={() => setDoomed(null)}>Vazgeç</Button>
           </DialogActions>
         </Dialog>
       )}
-    </>
+    </section>
   );
 }
 
@@ -143,15 +130,24 @@ function ProjectCard({
           ) : (
             <Film size={24} strokeWidth={1.5} className="text-faint" aria-hidden />
           )}
-          <span className="absolute right-2 bottom-2 rounded-sm bg-black/70 px-1.5 text-xs leading-5 tabular-nums">
-            {formatDuration(project.duration)}
-          </span>
+          {project.duration > 0 && !project.isEditing && (
+            <span className="absolute right-2 bottom-2 rounded-sm bg-black/70 px-1.5 text-xs leading-5 tabular-nums">
+              {formatDuration(project.duration)}
+            </span>
+          )}
         </span>
         <span className="mt-2.5 block truncate pr-10 text-sm font-medium">{project.name}</span>
-        <span className="block truncate pr-10 text-xs text-faint">
-          <time dateTime={project.updatedAt} suppressHydrationWarning>
-            {changedAt.format(new Date(project.updatedAt))}
-          </time>
+        <span className="flex h-4 min-w-0 items-center gap-1.5 pr-10 text-xs text-faint">
+          {project.isEditing ? (
+            <>
+              <LoaderCircle size={12} strokeWidth={2} className="shrink-0 animate-spin text-mark" aria-hidden />
+              <span className="truncate">Kurgu hazırlanıyor</span>
+            </>
+          ) : (
+            <span className="truncate">
+              <When at={project.updatedAt} format={changedAt} />
+            </span>
+          )}
         </span>
       </Link>
       <ProjectMenu name={project.name} onDuplicate={onDuplicate} onRemove={onRemove} />

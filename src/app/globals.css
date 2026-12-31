@@ -27,6 +27,17 @@
   --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
   --default-transition-timing-function: var(--ease-settle);
   --default-transition-duration: 150ms;
+
+  /* For work whose end nobody can tell. */
+  --animate-search: search 1.8s ease-in-out infinite alternate;
+  @keyframes search {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(200%);
+    }
+  }
 }
 
 @layer base {
@@ -63,6 +74,7 @@
     ::before,
     ::after {
       animation-duration: 1ms !important;
+      animation-iteration-count: 1 !important;
       transition-duration: 1ms !important;
     }
   }

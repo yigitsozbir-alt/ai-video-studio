@@ -1,5 +1,6 @@
 import path from 'node:path';
-import type { EditMoment, EditResult } from '../core/edit.ts';
+import type { EditMoment, EditResult, EditShot } from '../core/edit.ts';
+import type { PlacedShot } from '../director/compile.ts';
 import { Claude, ClaudeError, Refusal } from '../director/claude.ts';
 import { describeDocument } from '../director/describe.ts';
 import { direct, type EarlierEdit, type Edit } from '../director/direct.ts';
@@ -93,8 +94,9 @@ async function makeFilm(job: DirectJob, claude: Claude, signal: AbortSignal, rep
       },
       onVersion: (_, { shots: placed, document }) => {
         at('directing');
-        const seconds = placed.at(-1)!.end / document.settings.fps;
-        report({ type: 'news', news: { kind: 'version', shots: placed.length, seconds } });
+        const { fps } = document.settings;
+        const draft = shotsOf(placed, fps).map(({ assetId, from, to, seconds }) => ({ assetId, from, to, seconds }));
+        report({ type: 'news', news: { kind: 'version', shots: draft, seconds: placed.at(-1)!.end / fps } });
         paid();
       },
       onReview: () => {
@@ -139,10 +141,13 @@ function resultOf({ plan, compiled: { shots, document }, summary, decisions, mis
   return {
     ...{ title: plan.title, summary, decisions, missing, aspect },
     seconds: shots.at(-1)!.end / fps,
-    shots: shots.map(({ shot, source, pieces, start, end }) => ({
-      ...{ id: shot.id, why: shot.why, assetId: source?.assetId ?? null },
-      ...{ from: pieces[0]!.from, to: pieces.at(-1)!.to },
-      ...{ start: start / fps, seconds: (end - start) / fps },
-    })),
+    shots: shotsOf(shots, fps),
   };
 }
+
+const shotsOf = (shots: readonly PlacedShot[], fps: number): EditShot[] =>
+  shots.map(({ shot, source, pieces, start, end }) => ({
+    ...{ id: shot.id, why: shot.why, assetId: source?.assetId ?? null },
+    ...{ from: pieces[0]!.from, to: pieces.at(-1)!.to },
+    ...{ start: start / fps, seconds: (end - start) / fps },
+  }));

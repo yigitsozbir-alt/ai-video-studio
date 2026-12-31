@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, rm } from 'node:fs/promises';
 import { assetOf, createDocument, documentDuration, documentSchema, type ProjectDocument } from '../core/document.ts';
 import { createId } from '../core/ids.ts';
@@ -9,6 +10,11 @@ import { paths } from './paths.ts';
 
 const projectLock = (projectId: string) => `project:${projectId}`;
 
+/** The same for timelines that look and sound the same, whatever their projects are called. */
+export function fingerprintOf(document: ProjectDocument): string {
+  return createHash('sha256').update(JSON.stringify({ ...documentSchema.parse(document), name: '' })).digest('hex');
+}
+
 export async function getProject(projectId: string): Promise<StoredProject> {
   const project = await readJson<StoredProject>(paths.projectFile(projectId));
   if (!project) throw new HttpError(404, 'project_not_found', 'Proje bulunamadı. Silinmiş olabilir.');
@@ -16,7 +22,7 @@ export async function getProject(projectId: string): Promise<StoredProject> {
   return { ...project, document: documentSchema.parse(project.document) };
 }
 
-/** Whether the AI is working on a project is not known here. */
+/** Whether the AI is working on a project is not known here, nor the footage of one without a timeline. */
 export async function listProjects(): Promise<Array<Omit<ProjectSummary, 'isEditing'>>> {
   const ids = await listDirectory(paths.projects());
   const projects = await Promise.all(
@@ -38,18 +44,17 @@ export async function listProjects(): Promise<Array<Omit<ProjectSummary, 'isEdit
       name: document.name,
       duration: documentDuration(document) / document.settings.fps,
       aspect: document.settings.aspect,
-      coverUrl: coverUrl(id, document),
+      coverUrl: coverUrl(id, firstPicture(document)),
     }));
 }
 
+export const coverUrl = (projectId: string, assetId: string | null): string | null =>
+  assetId && `/api/projects/${projectId}/media/${assetId}/cover.jpg`;
+
 /** The first picture of the main track, or of an overlay when that one is empty. */
-function coverUrl(projectId: string, document: ProjectDocument): string | null {
-  const assetId = document.tracks
-    .toReversed()
-    .flatMap((track) => (track.kind === 'video' ? track.clips : []))
-    .map(assetOf)
-    .find((id) => id !== null);
-  return assetId ? `/api/projects/${projectId}/media/${assetId}/cover.jpg` : null;
+function firstPicture(document: ProjectDocument): string | null {
+  const clips = document.tracks.toReversed().flatMap((track) => (track.kind === 'video' ? track.clips : []));
+  return clips.map(assetOf).find((id) => id !== null) ?? null;
 }
 
 export async function createProject(name: string, document?: ProjectDocument): Promise<StoredProject> {
@@ -109,6 +114,11 @@ export async function replaceDocument(
     await writeJson(paths.projectFile(projectId), next);
     return next;
   });
+}
+
+/** Apart from the timeline, so that it cannot get in the way of somebody who is working on it. */
+export function renameProject(projectId: string, name: string): Promise<StoredProject> {
+  return replaceDocument(projectId, async ({ document, editId = null }) => ({ document: { ...document, name }, editId }));
 }
 
 export async function deleteProject(projectId: string): Promise<void> {

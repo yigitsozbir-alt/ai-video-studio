@@ -1,20 +1,24 @@
-import type { AspectRatio } from './document.ts';
+import { z } from 'zod';
+import { ASPECT_RATIO_IDS, documentDuration, isMediaClip, isPlayingClip, type AspectRatio, type ProjectDocument } from './document.ts';
 import type { ExportJob } from './export.ts';
+import { sourceRange } from './source-time.ts';
+import { mainTrack } from './timeline.ts';
 
 /** A film that the AI makes from the footage of a project, from the wish to the finished video. */
 
-/** What the person wants. Null leaves a decision to the AI. */
-export interface Brief {
-  /** In their own words. */
-  request: string;
-  aspect: AspectRatio | null;
-  seconds: number | null;
-  captions: boolean | null;
-  music: boolean | null;
-}
-
 export const MOST_REQUEST = 4000;
 export const FILM_SECONDS = { least: 3, most: 3600 } as const;
+
+/** What the person wants. Null leaves a decision to the AI. */
+export const briefSchema = z.object({
+  /** In their own words. */
+  request: z.string().max(MOST_REQUEST),
+  aspect: z.enum(ASPECT_RATIO_IDS).nullable(),
+  seconds: z.number().min(FILM_SECONDS.least).max(FILM_SECONDS.most).nullable(),
+  captions: z.boolean().nullable(),
+  music: z.boolean().nullable(),
+});
+export type Brief = z.infer<typeof briefSchema>;
 
 /** How thoroughly the model thinks. */
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -54,9 +58,12 @@ export type EditNews =
   | { kind: 'watched'; assetId: string; name: string; summary: string }
   /** What the director is doing, in its own words. */
   | { kind: 'note'; text: string }
-  | { kind: 'version'; shots: number; seconds: number }
+  | { kind: 'version'; seconds: number; shots: DraftShot[] }
   | { kind: 'review' };
 export type EditEvent = { at: string } & EditNews;
+
+/** Tells whether somebody knows all of these events already. */
+export const stampOf = (events: readonly EditEvent[]): string => `${events.length} ${events.at(-1)?.at ?? ''}`.trim();
 
 export interface EditShot {
   id: string;
@@ -69,6 +76,27 @@ export interface EditShot {
   start: number;
   seconds: number;
   why: string;
+}
+
+/** What is seen in a film that is still being made. */
+export type DraftShot = Pick<EditShot, 'assetId' | 'from' | 'to' | 'seconds'>;
+
+/** What is seen on a timeline, whoever made it. */
+export function shotsOf(document: ProjectDocument): DraftShot[] {
+  const { fps } = document.settings;
+  const shots: DraftShot[] = [];
+  let at = 0;
+  const leaveEmptyUntil = (frame: number) => {
+    if (frame > at) shots.push({ assetId: null, from: 0, to: 0, seconds: (frame - at) / fps });
+  };
+  for (const clip of mainTrack(document).clips.toSorted((a, b) => a.start - b.start)) {
+    leaveEmptyUntil(clip.start);
+    const { start, end } = isPlayingClip(clip) ? sourceRange(clip, fps) : { start: 0, end: 0 };
+    shots.push({ assetId: isMediaClip(clip) ? clip.assetId : null, from: start, to: end, seconds: clip.duration / fps });
+    at = clip.start + clip.duration;
+  }
+  leaveEmptyUntil(documentDuration(document));
+  return shots;
 }
 
 /** The film in words. */
@@ -108,6 +136,8 @@ export interface EditJob {
   /** True when it changes a film that was there, instead of making a new one. */
   isChange: boolean;
   createdAt: string;
+  /** When the work began, the last time. Null before that. */
+  startedAt: string | null;
   finishedAt: string | null;
   /** Null when nothing is being done. For a failed edit, where it stopped. */
   moment: EditMoment | null;
@@ -121,6 +151,9 @@ export interface EditJob {
   cost: Cost | null;
 }
 
+/** An edit as it is sent to somebody who follows it. The events are null when they know all of them. */
+export type EditUpdate = Omit<EditJob, 'events'> & { events: EditEvent[] | null };
+
 /** A timeline that was changed by hand and then made way for another one. */
 export interface KeptTimeline {
   id: string;
@@ -132,6 +165,8 @@ export interface KeptTimeline {
 
 /** Everything about the films of a project. */
 export interface EditList {
+  /** Name of the project. */
+  name: string;
   /** Newest first. */
   edits: EditJob[];
   kept: KeptTimeline[];
@@ -142,5 +177,10 @@ export interface EditList {
     /** True when it was changed by hand since, or made by hand. */
     isByHand: boolean;
     isEmpty: boolean;
+    /** Seconds. */
+    seconds: number;
+    shots: DraftShot[];
+    /** What was rendered from exactly this timeline: a finished video, or else the newest attempt. */
+    video: ExportJob | null;
   };
 }

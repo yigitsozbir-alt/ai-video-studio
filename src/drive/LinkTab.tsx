@@ -1,10 +1,10 @@
 import { LoaderCircle } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { api, detailOf, messageOf } from '@/client/api';
 import { findDriveLinks, type GoogleStatus, type LinkResult } from '@/core/drive';
 import { Button } from '@/ui/Button';
+import { Notice } from '@/ui/Notice';
 import { ItemList, type Selection } from './ItemList';
-import { Notice } from './Notice';
 
 type State =
   | { type: 'idle' }
@@ -12,21 +12,31 @@ type State =
   | { type: 'done'; result: LinkResult }
   | { type: 'failed'; message: string; detail: string | null };
 
+interface LinkTabProps {
+  google: GoogleStatus | null;
+  selection: Selection;
+  /** Links that are looked up right away. */
+  links?: string;
+}
+
 /** Lists what is behind links that people share. */
-export function LinkTab({ google, selection }: { google: GoogleStatus | null; selection: Selection }) {
+export function LinkTab({ google, selection, links: given = '' }: LinkTabProps) {
   const inputId = useId();
-  const [text, setText] = useState('');
-  const [state, setState] = useState<State>({ type: 'idle' });
+  const [text, setText] = useState(given);
+  const [state, setState] = useState<State>({ type: given === '' ? 'idle' : 'reading' });
   const wasPasted = useRef(false);
   const running = useRef<AbortController | null>(null);
   useEffect(() => () => running.current?.abort(), []);
 
-  const read = async (links: string) => {
+  const read = (links: string) => {
+    if (state.type === 'done') selection.change(state.result.items, false);
+    setState({ type: 'reading' });
+    void look(links);
+  };
+  const look = async (links: string) => {
     running.current?.abort();
     const abort = new AbortController();
     running.current = abort;
-    if (state.type === 'done') selection.change(state.result.items, false);
-    setState({ type: 'reading' });
     try {
       const result = await api.readDriveLinks(links, abort.signal);
       setState({ type: 'done', result });
@@ -35,6 +45,11 @@ export function LinkTab({ google, selection }: { google: GoogleStatus | null; se
       if (!abort.signal.aborted) setState({ type: 'failed', message: messageOf(error), detail: detailOf(error) });
     }
   };
+
+  const lookAtGiven = useEffectEvent(() => {
+    if (given !== '') void look(given);
+  });
+  useEffect(() => lookAtGiven(), []);
 
   const canRead = google === null || google.canReadLinks || google.account !== null;
   if (!canRead) {
@@ -49,7 +64,7 @@ export function LinkTab({ google, selection }: { google: GoogleStatus | null; se
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (text.trim() !== '') void read(text);
+          if (text.trim() !== '') read(text);
         }}
       >
         <label htmlFor={inputId} className="text-sm text-soft">
@@ -70,7 +85,7 @@ export function LinkTab({ google, selection }: { google: GoogleStatus | null; se
             onChange={(event) => {
               const next = event.target.value;
               setText(next);
-              if (wasPasted.current && findDriveLinks(next).some(({ reference }) => reference)) void read(next);
+              if (wasPasted.current && findDriveLinks(next).some(({ reference }) => reference)) read(next);
               wasPasted.current = false;
             }}
             className="scrollbar-quiet min-h-11 w-full min-w-0 flex-1 resize-none rounded-lg bg-raised px-3 py-2 text-base outline-offset-0 placeholder:text-faint md:text-sm"

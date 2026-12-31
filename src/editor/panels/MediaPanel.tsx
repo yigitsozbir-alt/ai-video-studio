@@ -1,28 +1,13 @@
-import {
-  CircleAlert,
-  CloudDownload,
-  Film,
-  Image as ImageIcon,
-  Layers2,
-  Music2,
-  Plus,
-  RotateCw,
-  Trash2,
-  Upload as UploadIcon,
-  X,
-} from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { ACCEPT_ALL, formatPercent, pickFiles } from '@/client/files';
-import type { Upload } from '@/client/uploads';
-import { isPending, type Asset } from '@/core/asset';
-import { formatBytes } from '@/core/size';
-import { formatDuration } from '@/core/time';
+import { CloudDownload, Layers2, Plus, Trash2, Upload as UploadIcon } from 'lucide-react';
+import { useState } from 'react';
+import { ACCEPT_ALL, pickFiles } from '@/client/files';
+import type { Asset } from '@/core/asset';
 import { usesAsset } from '@/core/timeline';
 import { DriveDialog } from '@/drive/DriveDialog';
+import { AssetCaption, AssetPicture, TileButton, UploadTile } from '@/footage/tiles';
 import { Button, IconButton } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { Dialog, DialogActions } from '@/ui/Dialog';
-import { Progress } from '@/ui/Progress';
 import { useEditor, useEditorState } from '../context';
 import { ASSET_DRAG_TYPE } from '../timeline/gestures';
 
@@ -93,7 +78,12 @@ export function MediaPanel({ isCompact = false, onAdded }: MediaPanelProps) {
         ) : (
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-x-2 gap-y-3">
             {uploads.toReversed().map((item) => (
-              <UploadTile key={item.id} upload={item} />
+              <UploadTile
+                key={item.id}
+                upload={item}
+                onRetry={() => editor.retryUpload(item.id)}
+                onRemove={() => editor.removeUpload(item.id)}
+              />
             ))}
             {assets.toReversed().map((asset) => (
               <AssetTile key={asset.id} asset={asset} isCompact={isCompact} onAdd={add} onRemove={remove} />
@@ -131,8 +121,6 @@ export function MediaPanel({ isCompact = false, onAdded }: MediaPanelProps) {
   );
 }
 
-const KIND_ICONS = { video: Film, audio: Music2, image: ImageIcon };
-
 function AssetTile({
   asset,
   isCompact,
@@ -151,7 +139,6 @@ function AssetTile({
       (state.draft ?? state.history.present).tracks.some((track) => track.kind === 'video' && track.clips.length > 0),
   );
   const isReady = asset.status === 'ready';
-  const Icon = KIND_ICONS[asset.kind];
   return (
     <li
       data-asset={asset.id}
@@ -164,18 +151,7 @@ function AssetTile({
       onDragEnd={() => editor.setDraggedAsset(null)}
       className={cx('group min-w-0', isReady && 'md:cursor-grab')}
     >
-      <Frame>
-        {asset.coverUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element -- served by our own API in the right size
-          <img src={asset.coverUrl} alt="" draggable={false} loading="lazy" className="size-full object-contain" />
-        ) : (
-          <Icon size={22} strokeWidth={1.5} className={asset.kind === 'audio' ? 'text-sound' : 'text-faint'} aria-hidden />
-        )}
-        {isReady && asset.media && asset.kind !== 'image' && (
-          <span className="absolute right-1 bottom-1 rounded-sm bg-black/70 px-1 text-[11px] leading-4 tabular-nums">
-            {formatDuration(asset.media.duration)}
-          </span>
-        )}
+      <AssetPicture asset={asset}>
         {isReady && (
           <div
             // On phones the whole picture works like the plus button.
@@ -202,14 +178,6 @@ function AssetTile({
             )}
           </div>
         )}
-        {isPending(asset) && (
-          <div className="absolute inset-x-2 bottom-2">
-            <Progress
-              value={asset.progress}
-              label={`${asset.name} ${asset.status === 'importing' ? 'aktarılıyor' : 'hazırlanıyor'}`}
-            />
-          </div>
-        )}
         <TileButton
           label={`${asset.name}: sil`}
           title="Sil"
@@ -218,109 +186,8 @@ function AssetTile({
         >
           <Trash2 size={14} strokeWidth={1.75} aria-hidden />
         </TileButton>
-      </Frame>
-      <p className="mt-1 truncate text-xs text-soft" title={asset.name}>
-        {asset.name}
-      </p>
-      {isPending(asset) && (
-        <p className="text-xs text-faint tabular-nums">
-          {asset.status === 'importing' ? 'Drive’dan alınıyor' : 'Hazırlanıyor'} {formatPercent(asset.progress)}
-        </p>
-      )}
-      {asset.status === 'failed' && (
-        <Failure message={asset.error ?? 'Dosya hazırlanamadı.'} onRetry={() => void editor.retryAsset(asset.id)} />
-      )}
+      </AssetPicture>
+      <AssetCaption asset={asset} onRetry={() => void editor.retryAsset(asset.id)} />
     </li>
-  );
-}
-
-function UploadTile({ upload }: { upload: Upload }) {
-  const editor = useEditor();
-  const fraction = upload.size > 0 ? upload.sent / upload.size : 0;
-  return (
-    <li className="min-w-0">
-      <Frame>
-        <UploadIcon size={20} strokeWidth={1.5} className="text-faint" aria-hidden />
-        <div className="absolute inset-x-2 bottom-2">
-          <Progress value={fraction} label={`${upload.name} yükleniyor`} />
-        </div>
-        <TileButton
-          label={`${upload.name}: yüklemeyi iptal et`}
-          title="İptal et"
-          onClick={() => editor.removeUpload(upload.id)}
-          className="absolute top-1 right-1 bg-black/70 text-ink"
-        >
-          <X size={15} strokeWidth={1.75} aria-hidden />
-        </TileButton>
-      </Frame>
-      <p className="mt-1 truncate text-xs text-soft" title={upload.name}>
-        {upload.name}
-      </p>
-      {upload.status === 'failed' ? (
-        <Failure message={upload.error ?? 'Yüklenemedi.'} onRetry={() => editor.retryUpload(upload.id)} />
-      ) : (
-        <p className="truncate text-xs text-faint tabular-nums">
-          {upload.status === 'waiting' && 'Sırada'}
-          {upload.status === 'retrying' && 'Bağlantı bekleniyor'}
-          {upload.status === 'sending' && `${formatPercent(fraction)} / ${formatBytes(upload.size)}`}
-        </p>
-      )}
-    </li>
-  );
-}
-
-function Frame({ children }: { children: ReactNode }) {
-  return (
-    <div className="relative grid aspect-video place-items-center overflow-hidden rounded-lg bg-bench ring-1 ring-line ring-inset">
-      {children}
-    </div>
-  );
-}
-
-function TileButton({
-  label,
-  title,
-  onClick,
-  className,
-  children,
-}: {
-  label: string;
-  title: string;
-  onClick: () => void;
-  className: string;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={title}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-      className={cx('grid size-8 place-items-center rounded-md active:scale-95 md:size-7', className)}
-    >
-      {children}
-    </button>
-  );
-}
-
-function Failure({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <div role="alert" className="mt-0.5 text-xs">
-      <p className="flex gap-1 text-bad">
-        <CircleAlert size={13} strokeWidth={1.75} className="mt-px shrink-0" aria-hidden />
-        <span className="min-w-0 break-words">{message}</span>
-      </p>
-      <button
-        type="button"
-        onClick={onRetry}
-        className="mt-1 flex h-8 items-center gap-1 rounded-md text-soft hover:text-ink md:h-6"
-      >
-        <RotateCw size={13} strokeWidth={1.75} aria-hidden />
-        Yeniden dene
-      </button>
-    </div>
   );
 }

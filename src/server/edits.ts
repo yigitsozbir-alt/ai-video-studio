@@ -1,10 +1,22 @@
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { isDeepStrictEqual } from 'node:util';
 import { isPending } from '../core/asset.ts';
 import { assetOf, documentDuration, documentSchema, type ProjectDocument } from '../core/document.ts';
-import type { Brief, Cost, EditError, EditJob, EditList, EditMoment, EditStage, EditStatus, KeptTimeline } from '../core/edit.ts';
+import {
+  shotsOf,
+  stampOf,
+  type Brief,
+  type Cost,
+  type EditError,
+  type EditJob,
+  type EditList,
+  type EditMoment,
+  type EditStage,
+  type EditStatus,
+  type EditUpdate,
+  type KeptTimeline,
+} from '../core/edit.ts';
 import type { ExportJob } from '../core/export.ts';
 import { createId } from '../core/ids.ts';
 import { UNNAMED, type ProjectSummary, type StoredProject } from '../core/project.ts';
@@ -17,11 +29,11 @@ import { addSounds, listAssets } from './assets.ts';
 import { claudeProblem } from './claude.ts';
 import { config } from './config.ts';
 import { HttpError } from './errors.ts';
-import { createExport, deleteExport, getExport, knownCause, listExports } from './exports.ts';
+import { createExport, deleteExport, exportOf, getExport, knownCause, listExports } from './exports.ts';
 import { listDirectory, readJson, writeJson } from './files.ts';
 import { withLock } from './lock.ts';
 import { paths } from './paths.ts';
-import { getProject, listProjects, replaceDocument } from './projects.ts';
+import { coverUrl, fingerprintOf, getProject, listProjects, replaceDocument } from './projects.ts';
 import { JobQueue } from './queue.ts';
 import { singleton } from './singleton.ts';
 import { runInProcess } from './worker-process.ts';
@@ -78,7 +90,18 @@ export function refuseWhileEditing(projectId: string): void {
 }
 
 export async function projectSummaries(): Promise<ProjectSummary[]> {
-  return (await listProjects()).map((project) => ({ ...project, isEditing: isEditing(project.id) }));
+  return Promise.all(
+    (await listProjects()).map(async (project) => ({
+      ...project,
+      coverUrl: project.coverUrl ?? coverUrl(project.id, await firstFootage(project.id)),
+      isEditing: isEditing(project.id),
+    })),
+  );
+}
+
+async function firstFootage(projectId: string): Promise<string | null> {
+  const footage = (await listStoredAssets(projectId)).filter(({ kind, status }) => kind !== 'audio' && status === 'ready');
+  return footage[0]?.id ?? null;
 }
 
 /** An edit that is being worked on. Its changes are written down one after the other. */
@@ -94,11 +117,13 @@ class Running {
   }
 
   change(change: Partial<StoredEdit>): Promise<void> {
-    const next = { ...this.edit, ...change };
-    this.edit = next;
-    // A problem with one change was told to whoever waited for it.
-    this.#writing = this.#writing.catch(() => {}).then(() => writeJson(this.#file, next));
-    return this.#writing;
+    this.edit = { ...this.edit, ...change };
+    return this.#write(this.edit);
+  }
+
+  /** How it ended. This shows only once it has left the queue, because before that it cannot be started again. */
+  end(change: Partial<StoredEdit>): Promise<void> {
+    return this.#write({ ...this.edit, ...change, finishedAt: now() });
   }
 
   /** For changes that nobody waits for. */
@@ -116,6 +141,12 @@ class Running {
 
   written(): Promise<void> {
     return this.#writing.catch(() => {});
+  }
+
+  #write(edit: StoredEdit): Promise<void> {
+    // A problem with one change was told to whoever waited for it.
+    this.#writing = this.#writing.catch(() => {}).then(() => writeJson(this.#file, edit));
+    return this.#writing;
   }
 }
 
@@ -165,18 +196,32 @@ async function requireEdit(projectId: string, editId: string): Promise<StoredEdi
 
 export async function listEdits(projectId: string): Promise<EditList> {
   const project = await getProject(projectId);
-  const [edits, kept, exports] = await Promise.all([storedEdits(projectId), keptTimelines(projectId), listExports(projectId)]);
   const { document, editId = null } = project;
-  const isEmpty = documentDuration(document) === 0;
+  const [edits, kept, exports, video] = await Promise.all([
+    storedEdits(projectId),
+    keptTimelines(projectId),
+    listExports(projectId),
+    exportOf(projectId, document),
+  ]);
+  const seconds = secondsOf(document);
+  const isEmpty = seconds === 0;
   return {
+    name: document.name,
     edits: edits.map((edit) => toEdit(projectId, edit, exports)),
-    kept: kept.map(({ document: timeline, ...record }) => ({ ...record, seconds: documentDuration(timeline) / timeline.settings.fps })),
-    current: { editId, isEmpty, isByHand: !isEmpty && !(await isFilmOf(projectId, editId, document)) },
+    kept: kept.map(({ document: timeline, ...record }) => ({ ...record, seconds: secondsOf(timeline) })),
+    current: {
+      ...{ editId, isEmpty, seconds, video, shots: shotsOf(document) },
+      isByHand: !isEmpty && !(await isFilmOf(projectId, editId, document)),
+    },
   };
 }
 
-export async function getEdit(projectId: string, editId: string): Promise<EditJob> {
-  return toEdit(projectId, await requireEdit(projectId, editId), await listExports(projectId));
+const secondsOf = (document: ProjectDocument): number => documentDuration(document) / document.settings.fps;
+
+/** For somebody who follows it. `known` is the stamp of the events that they have. */
+export async function getEdit(projectId: string, editId: string, known?: string): Promise<EditUpdate> {
+  const edit = toEdit(projectId, await requireEdit(projectId, editId), await listExports(projectId));
+  return { ...edit, events: stampOf(edit.events) === known ? null : edit.events };
 }
 
 /* ------------------------------------------------------------------ */
@@ -198,7 +243,7 @@ export async function createEdit(projectId: string, { brief, isChange }: { brief
     await requireClaude();
     const edit: StoredEdit = {
       ...{ id: createId(), number: (edits[0]?.number ?? 0) + 1, status: 'queued', brief, isChange },
-      ...{ createdAt: now(), finishedAt: null, events: [], warnings: [], error: null, result: null, cost: null },
+      ...{ createdAt: now(), startedAt: null, finishedAt: null, events: [], warnings: [], error: null, result: null, cost: null },
       ...{ stage: null, attempts: 0, requests: [], labels: {}, exportId: null },
     };
     await mkdir(paths.edit(projectId, edit.id), { recursive: true });
@@ -220,7 +265,7 @@ export async function retryEdit(projectId: string, editId: string): Promise<Edit
     if (edit.status !== 'failed') return toEdit(projectId, edit, await listExports(projectId));
     if (edits.some(isOpen)) throw new HttpError(409, 'edit_running', 'Bu proje için zaten bir kurgu hazırlanıyor.');
     if (!(await readJson<Film>(filmFile(projectId, editId)))) await requireClaude();
-    const next: StoredEdit = { ...edit, status: 'queued', stage: null, attempts: 0, error: null, finishedAt: null };
+    const next: StoredEdit = { ...edit, status: 'queued', stage: null, attempts: 0, error: null, startedAt: null, finishedAt: null };
     await enqueue(projectId, next);
     return toEdit(projectId, next, []);
   });
@@ -262,16 +307,16 @@ async function enqueue(projectId: string, stored: StoredEdit): Promise<void> {
     active.set(key, running);
     try {
       await isWritten;
-      await running.change({ status: 'working', attempts: stored.attempts + 1 });
+      await running.change({ status: 'working', attempts: stored.attempts + 1, startedAt: now() });
       await makeVideo(projectId, running, signal);
-      await running.change({ status: 'done', finishedAt: now() });
+      await running.end({ status: 'done' });
       // The project has its own copies of whatever plays in the film.
       await rm(path.join(paths.edit(projectId, stored.id), 'sounds'), { recursive: true, force: true });
     } catch (error) {
       // Cancelled means deleted: whoever asked for it removes the folder.
       if (signal.aborted) return;
       if (!(error instanceof HttpError)) console.error(`Edit ${key} failed`, error);
-      await running.change({ status: 'failed', stage: running.moment?.stage ?? null, error: explain(error), finishedAt: now() });
+      await running.end({ status: 'failed', stage: running.moment?.stage ?? null, error: explain(error) });
     } finally {
       await running.written();
       active.delete(key);
@@ -454,13 +499,9 @@ async function renderVideo(projectId: string, running: Running, document: Projec
 /* Timelines                                                           */
 /* ------------------------------------------------------------------ */
 
-/** Renaming a project does not change its film. */
-const isSameTimeline = (a: ProjectDocument, b: ProjectDocument): boolean =>
-  isDeepStrictEqual({ ...documentSchema.parse(a), name: '' }, { ...documentSchema.parse(b), name: '' });
-
 async function isFilmOf(projectId: string, editId: string | null, document: ProjectDocument): Promise<boolean> {
   const film = editId ? await readJson<Film>(filmFile(projectId, editId)) : null;
-  return film !== null && isSameTimeline(film.document, document);
+  return film !== null && fingerprintOf(film.document) === fingerprintOf(document);
 }
 
 /** The newest first. */
@@ -473,7 +514,8 @@ async function keptTimelines(projectId: string): Promise<StoredTimeline[]> {
 /** Puts a timeline aside before another one takes its place, unless it can be had again anyway. */
 async function keepTimeline(projectId: string, { document, editId = null }: StoredProject): Promise<void> {
   if (documentDuration(document) === 0 || (await isFilmOf(projectId, editId, document))) return;
-  if ((await keptTimelines(projectId)).some((kept) => isSameTimeline(kept.document, document))) return;
+  const fingerprint = fingerprintOf(document);
+  if ((await keptTimelines(projectId)).some((kept) => fingerprintOf(kept.document) === fingerprint)) return;
   const timeline: StoredTimeline = { id: createId(), at: now(), editId, document };
   await mkdir(paths.kept(projectId), { recursive: true });
   await writeJson(paths.keptFile(projectId, timeline.id), timeline);

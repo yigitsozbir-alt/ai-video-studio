@@ -12,7 +12,7 @@ import type { MediaMap } from '../../src/core/asset.ts';
 import type { ProjectDocument } from '../../src/core/document.ts';
 import { addAsset } from '../../src/core/timeline.ts';
 import { preparationIdle } from '../../src/server/assets.ts';
-import type { StoredProject } from '../../src/core/project.ts';
+import type { ProjectSummary, StoredProject } from '../../src/core/project.ts';
 import { call, createProject, expectFailure, listMedia, send, startUpload, upload, uploadOf } from '../support/api.ts';
 import { makeVideo, readFrames, temporaryDirectory, tone } from '../support/media.ts';
 
@@ -54,7 +54,7 @@ describe('projects', () => {
     });
 
     const opened = await call(projectRoute.GET, 'GET', { projectId: project.id });
-    expect(await opened.json()).toEqual({ project, assets: [] });
+    expect(await opened.json()).toEqual({ project, assets: [], isEditing: false });
 
     expect((await call(projectRoute.DELETE, 'DELETE', { projectId: project.id })).status).toBe(204);
     await expectFailure(await call(projectRoute.GET, 'GET', { projectId: project.id }), 404, 'project_not_found');
@@ -72,6 +72,25 @@ describe('projects', () => {
 
     // Once it has seen the newer version, the other device can save again.
     expect((await save(project.id, rename('Telefon'), conflict.project!.revision)).status).toBe(200);
+  });
+
+  it('get another name without disturbing the timeline', async () => {
+    const { id, document } = await createProject('Eski ad');
+    const rename = (projectId: string, name: string) => call(projectRoute.PATCH, 'PATCH', { projectId }, { body: { name } });
+    const { project } = (await (await rename(id, '  Yeni ad ')).json()) as { project: StoredProject };
+    expect(project).toMatchObject({ revision: 2, document: { ...document, name: 'Yeni ad' } });
+    // Somebody who has it open elsewhere notices.
+    await expectFailure(await save(id, document, 1), 409, 'project_conflict');
+    await expectFailure(await rename(id, ' '), 400, 'invalid_request');
+    await expectFailure(await rename('a'.repeat(16), 'Yok'), 404, 'project_not_found');
+  });
+
+  it('show their footage as long as there is no film', async () => {
+    const { id } = await createProject();
+    const { id: assetId } = await upload(id, video);
+    await preparationIdle();
+    const { projects } = (await (await call(projectsRoute.GET, 'GET', {})).json()) as { projects: ProjectSummary[] };
+    expect(projects.find((project) => project.id === id)).toMatchObject({ duration: 0, coverUrl: `/api/projects/${id}/media/${assetId}/cover.jpg` });
   });
 
   it('let only one of several simultaneous saves win', async () => {

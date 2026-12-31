@@ -3,9 +3,11 @@ import { route } from '@/server/http';
 
 type Context = RouteContext<'/api/projects/[projectId]/edits/[editId]'>;
 
-export const GET = route(async (_request, { params }: Context) => {
+/** With the stamp of the events that the caller knows as `?known=`, they are only sent when there are new ones. */
+export const GET = route(async (request, { params }: Context) => {
   const { projectId, editId } = await params;
-  return Response.json({ edit: await getEdit(projectId, editId) });
+  const known = new URL(request.url).searchParams.get('known') ?? undefined;
+  return Response.json({ edit: await getEdit(projectId, editId, known) });
 });
 
 /** Also stops an edit that is being made. */

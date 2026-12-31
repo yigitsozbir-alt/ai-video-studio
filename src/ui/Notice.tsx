@@ -1,5 +1,5 @@
 import { CircleAlert } from 'lucide-react';
-import { cx } from '@/ui/cx';
+import { cx } from './cx';
 
 /** A problem in our words, with Google's own words below it. */
 export function Notice({ message, detail, className }: { message: string; detail?: string | null; className?: string }) {

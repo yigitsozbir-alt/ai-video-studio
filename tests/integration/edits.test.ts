@@ -7,12 +7,14 @@ import * as editRoute from '../../src/app/api/projects/[projectId]/edits/[editId
 import * as retryRoute from '../../src/app/api/projects/[projectId]/edits/[editId]/retry/route.ts';
 import * as editsRoute from '../../src/app/api/projects/[projectId]/edits/route.ts';
 import * as exportFileRoute from '../../src/app/api/projects/[projectId]/exports/[jobId]/file/route.ts';
+import * as exportsRoute from '../../src/app/api/projects/[projectId]/exports/route.ts';
 import * as assetRoute from '../../src/app/api/projects/[projectId]/media/[assetId]/route.ts';
 import * as restoreRoute from '../../src/app/api/projects/[projectId]/restore/route.ts';
 import * as projectRoute from '../../src/app/api/projects/[projectId]/route.ts';
 import * as projectsRoute from '../../src/app/api/projects/route.ts';
 import { documentDuration } from '../../src/core/document.ts';
-import type { EditJob, EditList } from '../../src/core/edit.ts';
+import { stampOf, type EditEvent, type EditJob, type EditList, type EditUpdate } from '../../src/core/edit.ts';
+import type { ExportJob } from '../../src/core/export.ts';
 import { UNNAMED, type ProjectSummary, type StoredProject } from '../../src/core/project.ts';
 import { mainTrack, trimClip } from '../../src/core/timeline.ts';
 import { preparationIdle } from '../../src/server/assets.ts';
@@ -67,20 +69,29 @@ async function start(...[projectId, change]: Parameters<typeof ask>): Promise<Ed
   return editIn(response);
 }
 
-const getEdit = async (projectId: string, editId: string) => editIn(await call(editRoute.GET, 'GET', { projectId, editId }));
+async function followEdit(projectId: string, editId: string, known?: string): Promise<EditUpdate> {
+  const query = known === undefined ? '' : `?${new URLSearchParams({ known })}`;
+  return ((await (await call(editRoute.GET, 'GET', { projectId, editId }, { query })).json()) as { edit: EditUpdate }).edit;
+}
+const getEdit = (projectId: string, editId: string) => followEdit(projectId, editId) as Promise<EditJob>;
 const listEdits = async (projectId: string) => (await (await call(editsRoute.GET, 'GET', { projectId })).json()) as EditList;
 const getProject = async (projectId: string) =>
   ((await (await call(projectRoute.GET, 'GET', { projectId })).json()) as { project: StoredProject }).project;
 
 /** Watches an edit the way the page does. */
-async function finished(projectId: string, { id: editId }: EditJob): Promise<EditJob & { stages: string[] }> {
+async function finished(projectId: string, { id: editId }: Pick<EditJob, 'id'>): Promise<EditJob & { stages: string[] }> {
   const stages: string[] = [];
+  let events: EditEvent[] = [];
   for (;;) {
-    const edit = await getEdit(projectId, editId);
+    const update = await followEdit(projectId, editId, stampOf(events));
+    if (update.events) expect(stampOf(update.events)).not.toBe(stampOf(events));
+    events = update.events ?? events;
+    const edit = { ...update, events };
     const stage = edit.moment?.stage;
     if (stage && edit.status === 'working' && stages.at(-1) !== stage) stages.push(stage);
     if (edit.status === 'done' || edit.status === 'failed') return { ...edit, stages };
-    await sleep(50);
+    // Often enough to ask for the next thing the moment that this one is over.
+    await sleep(5);
   }
 }
 
@@ -170,7 +181,7 @@ describe('a film', () => {
     // What it did, in the order in which it happened.
     const kinds = edit.events.map(({ kind }) => kind);
     expect(kinds).toEqual(['watched', 'watched', 'note', 'note', 'note', 'version', 'note', 'review']);
-    expect(edit.events[5]).toMatchObject({ shots: 3, seconds: 3 });
+    expect(edit).toEqual({ ...(await getEdit(projectId, first.id)), stages: edit.stages });
     expect(edit.result).toMatchObject({ title: 'Çubukların dansı', summary: 'Çubuklar dans eder.', missing: null, aspect: '16:9', seconds: 3 });
     const assets = await listMedia(projectId);
     expect(edit.result!.shots).toEqual([
@@ -178,6 +189,8 @@ describe('a film', () => {
       { id: 's2', assetId: assets[1]!.id, from: 1, to: 2, start: 1, seconds: 1, why: 'Vuruşa oturur.' },
       { id: 's3', assetId: assets[0]!.id, from: 2, to: 3, start: 2, seconds: 1, why: 'Kapanış.' },
     ]);
+    const drafts = edit.result!.shots.map(({ assetId, from, to, seconds }) => ({ assetId, from, to, seconds }));
+    expect(edit.events[5]).toMatchObject({ kind: 'version', seconds: 3, shots: drafts });
     expect(edit.cost).toMatchObject({ requests: claude.requests, output: claude.requests * 50 });
     expect(edit.cost!.dollars).toBeGreaterThan(0);
 
@@ -189,7 +202,8 @@ describe('a film', () => {
     const project = await getProject(projectId);
     expect(project).toMatchObject({ editId: first.id, document: { name: 'Çubukların dansı' } });
     expect(documentDuration(project.document)).toBe(90);
-    expect((await listEdits(projectId)).current).toEqual({ editId: first.id, isByHand: false, isEmpty: false });
+    const current = { editId: first.id, isByHand: false, isEmpty: false, seconds: 3, shots: drafts, video: edit.video };
+    expect((await listEdits(projectId)).current).toEqual(current);
   });
 
   it('comes as an MP4 with the pictures, the music and the sounds of the plan', async () => {
@@ -215,7 +229,15 @@ describe('a film', () => {
     const changed = trimClip(document, mainTrack(document).clips.at(-1)!.id, 'end', 81, media);
     const saved = await call(projectRoute.PUT, 'PUT', { projectId }, { body: { document: { ...changed, name: 'Benim filmim' }, baseRevision: revision } });
     expect(saved.status).toBe(200);
-    expect((await listEdits(projectId)).current).toEqual({ editId: first.id, isByHand: true, isEmpty: false });
+    // The video of the edit does not show it, until somebody renders the timeline once more.
+    const byHand = (await listEdits(projectId)).current;
+    expect(byHand).toMatchObject({ editId: first.id, isByHand: true, isEmpty: false, seconds: 3, video: null });
+    expect(byHand.shots.map(({ seconds }) => seconds)).toEqual([1, 1, 0.7, 0.3]);
+    const body = { document: changed, resolution: 720, quality: 'standard' };
+    const { export: video } = (await (await call(exportsRoute.POST, 'POST', { projectId }, { body })).json()) as { export: ExportJob };
+    expect((await listEdits(projectId)).current.video).toMatchObject({ id: video.id, status: expect.stringMatching(/queued|rendering/) as string });
+    await exportsIdle();
+    expect((await listEdits(projectId)).current.video).toMatchObject({ id: video.id, status: 'done' });
 
     let opening = '';
     claude.script = {
@@ -244,7 +266,7 @@ describe('a film', () => {
     expect(project.document.name).toBe('Benim filmim');
     const { edits, kept, current } = await listEdits(projectId);
     expect(edits.map(({ number }) => number)).toEqual([2, 1]);
-    expect(current).toEqual({ editId: second.id, isByHand: false, isEmpty: false });
+    expect(current).toMatchObject({ editId: second.id, isByHand: false, video: { id: second.video!.id } });
     expect(kept).toEqual([{ id: expect.any(String) as string, at: expect.any(String) as string, editId: first.id, seconds: 3 }]);
     // The same piece of music goes on playing. It is not added once more.
     expect((await listMedia(projectId)).filter(({ made }) => made)).toHaveLength(2);
@@ -260,10 +282,11 @@ describe('a film', () => {
     const { edits, kept } = await listEdits(projectId);
     const byHand = await restore({ kept: kept[0]!.id });
     expect(mainTrack(byHand.document).clips.map(({ duration }) => duration)).toEqual([30, 30, 21]);
-    expect((await listEdits(projectId)).current).toEqual({ editId: first.id, isByHand: true, isEmpty: false });
+    expect((await listEdits(projectId)).current).toMatchObject({ editId: first.id, isByHand: true, video: { height: 720 } });
 
     const original = await restore({ edit: edits[1]!.id });
     expect(documentDuration(original.document)).toBe(90);
+    expect((await listEdits(projectId)).current).toMatchObject({ editId: first.id, isByHand: false, video: { id: edits[1]!.video!.id } });
     // Everything that was on the timeline can be had again, so nothing is kept twice.
     expect((await listEdits(projectId)).kept).toEqual(kept);
     await expectFailure(await call(restoreRoute.POST, 'POST', { projectId }, { body: { edit: 'a'.repeat(16) } }), 404, 'version_not_found');
@@ -280,7 +303,7 @@ describe('a film', () => {
     await interrupted('aaaaaaaaaaaaaaaa', { number: 3, attempts: 1 });
     await interrupted('bbbbbbbbbbbbbbbb', { number: 4, attempts: 3 });
     await resumeWork();
-    const [resumed, givenUp] = await Promise.all(['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb'].map((id) => finished(projectId, { id } as EditJob)));
+    const [resumed, givenUp] = await Promise.all(['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb'].map((id) => finished(projectId, { id })));
     expect(resumed).toMatchObject({ status: 'done', video: { status: 'done' } });
     expect(givenUp).toMatchObject({ status: 'failed', error: { message: 'Sunucu birkaç kez yeniden başladığı için yarıda kaldı.' } });
     expect(claude.requests).toBe(0);
@@ -416,7 +439,8 @@ describe('when something is wrong', () => {
     const before = Date.now();
     expect((await call(editRoute.DELETE, 'DELETE', { projectId, editId })).status).toBe(204);
     expect(Date.now() - before).toBeLessThan(9000);
-    expect(await listEdits(projectId)).toEqual({ edits: [], kept: [], current: { editId: null, isByHand: false, isEmpty: true } });
+    const current = { editId: null, isByHand: false, isEmpty: true, seconds: 0, shots: [], video: null };
+    expect(await listEdits(projectId)).toEqual({ name: UNNAMED, edits: [], kept: [], current });
     expect(await readdir(path.join(root, 'data/projects', projectId, 'edits'))).toEqual([]);
     await expectFailure(await call(editRoute.GET, 'GET', { projectId, editId }), 404, 'edit_not_found');
 

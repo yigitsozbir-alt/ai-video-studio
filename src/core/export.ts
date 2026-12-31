@@ -8,6 +8,8 @@ export type ExportQuality = (typeof EXPORT_QUALITIES)[number];
 export type ExportStatus = 'queued' | 'rendering' | 'done' | 'failed';
 export type ExportStage = 'preparing' | 'rendering' | 'finishing';
 
+export const isRunning = (job: { status: ExportStatus }): boolean => job.status === 'queued' || job.status === 'rendering';
+
 /** One exported video as the browser sees it. */
 export interface ExportJob {
   id: string;

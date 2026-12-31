@@ -1,12 +1,12 @@
 import { ChevronLeft, CircleAlert, CircleCheck, Keyboard, LoaderCircle, Share } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
 import { formatPercent } from '@/client/files';
+import { isRunning } from '@/core/export';
 import { Button, IconButton } from '@/ui/Button';
+import { EditableName } from '@/ui/EditableName';
 import { LogoMark } from '@/ui/Logo';
 import { CommandButton } from './CommandButton';
 import { useDocument, useEditor, useEditorState } from './context';
-import { isRunning } from './editor';
 
 interface TopBarProps {
   isCompact: boolean;
@@ -15,18 +15,20 @@ interface TopBarProps {
 }
 
 export function TopBar({ isCompact, onExport, onShowShortcuts }: TopBarProps) {
+  const editor = useEditor();
+  const { name } = useDocument();
   return (
     <header className="flex min-w-0 items-center gap-1 border-b border-line bg-panel px-1 md:gap-2 md:px-3">
       <Link
-        href="/"
-        aria-label="Projelere dön"
-        title="Projelere dön"
+        href={`/projects/${editor.projectId}`}
+        aria-label="Videoya dön"
+        title="Videoya dön"
         className="flex h-11 shrink-0 items-center gap-1 rounded-lg px-1.5 text-soft transition-colors hover:bg-raised hover:text-ink md:h-9"
       >
         <ChevronLeft size={18} strokeWidth={1.75} aria-hidden />
         {!isCompact && <LogoMark />}
       </Link>
-      <ProjectName />
+      <EditableName label="Videonun adı" name={name} onRename={(next) => editor.rename(next)} />
       <SaveState isCompact={isCompact} />
       <div className="flex-1" />
       {isCompact ? (
@@ -39,38 +41,6 @@ export function TopBar({ isCompact, onExport, onShowShortcuts }: TopBarProps) {
       )}
       <ExportButton onClick={onExport} />
     </header>
-  );
-}
-
-function ProjectName() {
-  const editor = useEditor();
-  const { name } = useDocument();
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <input
-      aria-label="Proje adı"
-      value={draft ?? name}
-      maxLength={120}
-      spellCheck={false}
-      onFocus={() => setDraft(name)}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => {
-        if (draft !== null) editor.rename(draft);
-        setDraft(null);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') event.currentTarget.blur();
-        if (event.key === 'Escape') {
-          setDraft(name);
-          // The blur handler runs before the next render, so give it nothing to save.
-          event.currentTarget.value = name;
-          requestAnimationFrame(() => (document.activeElement as HTMLElement | null)?.blur());
-        }
-      }}
-      // At least 16px on phones, or Safari zooms in when the field is focused.
-      className="h-9 max-w-72 min-w-0 flex-[0_1_auto] truncate rounded-lg bg-transparent px-2 text-base font-medium hover:bg-raised focus:bg-raised md:text-sm"
-      style={{ fieldSizing: 'content' } as React.CSSProperties}
-    />
   );
 }
 

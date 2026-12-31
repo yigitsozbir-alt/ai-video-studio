@@ -61,7 +61,7 @@ function DeletedDialog() {
       <p className="text-sm text-soft">Proje başka bir sekmede ya da cihazda silindi, bu yüzden değişiklikler kaydedilemiyor.</p>
       <DialogActions>
         <Button tone="primary" onClick={() => router.push('/')}>
-          Projelere dön
+          Videolarınıza dönün
         </Button>
       </DialogActions>
     </Dialog>

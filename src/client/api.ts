@@ -9,6 +9,7 @@ import type {
   LinkResult,
 } from '@/core/drive';
 import type { ProjectDocument } from '@/core/document';
+import type { Brief, EditError, EditJob, EditList, EditUpdate } from '@/core/edit';
 import type { ExportJob, ExportQuality, ExportResolution } from '@/core/export';
 import type { ProjectSummary, StoredProject } from '@/core/project';
 
@@ -70,6 +71,9 @@ async function request<T>(method: string, path: string, json?: unknown, init?: R
 /** Browsers refuse larger bodies on requests that outlive the page. */
 const KEEPALIVE_BYTES = 60_000;
 
+/** Newest save of each project that has not been answered. */
+const saves = new Map<string, Promise<unknown>>();
+
 export const api = {
   async listProjects() {
     return (await request<{ projects: ProjectSummary[] }>('GET', '/projects')).projects;
@@ -78,13 +82,22 @@ export const api = {
     return (await request<{ project: StoredProject }>('POST', '/projects', { name })).project;
   },
   openProject(projectId: string) {
-    return request<{ project: StoredProject; assets: Asset[] }>('GET', `/projects/${projectId}`);
+    return request<{ project: StoredProject; assets: Asset[]; isEditing: boolean }>('GET', `/projects/${projectId}`);
+  },
+  async renameProject(projectId: string, name: string) {
+    return (await request<{ project: StoredProject }>('PATCH', `/projects/${projectId}`, { name })).project;
   },
   /** With `keepalive` the request outlives the page, if it is small enough. */
-  saveProject(projectId: string, document: ProjectDocument, baseRevision: number, keepalive = false) {
+  async saveProject(projectId: string, document: ProjectDocument, baseRevision: number, keepalive = false) {
     const body = { document, baseRevision };
     const fits = keepalive && new Blob([JSON.stringify(body)]).size < KEEPALIVE_BYTES;
-    return request<{ revision: number }>('PUT', `/projects/${projectId}`, body, { keepalive: fits });
+    const save = request<{ revision: number }>('PUT', `/projects/${projectId}`, body, { keepalive: fits });
+    saves.set(projectId, save);
+    try {
+      return await save;
+    } finally {
+      if (saves.get(projectId) === save) saves.delete(projectId);
+    }
   },
   deleteProject(projectId: string) {
     return request<void>('DELETE', `/projects/${projectId}`);
@@ -101,6 +114,33 @@ export const api = {
   },
   deleteMedia(projectId: string, assetId: string) {
     return request<void>('DELETE', `/projects/${projectId}/media/${assetId}`);
+  },
+  /** Why the server cannot make films, or null when it can. */
+  async claudeProblem() {
+    return (await request<{ problem: EditError | null }>('GET', '/claude')).problem;
+  },
+  /** Waits for a save that the page before may have left on its way. */
+  async listEdits(projectId: string) {
+    await saves.get(projectId)?.catch(() => {});
+    return request<EditList>('GET', `/projects/${projectId}/edits`);
+  },
+  async startEdit(projectId: string, wish: Brief & { isChange: boolean }) {
+    return (await request<{ edit: EditJob }>('POST', `/projects/${projectId}/edits`, wish)).edit;
+  },
+  /** `known` is the stamp of the events that are here already. */
+  async followEdit(projectId: string, editId: string, known: string) {
+    const query = new URLSearchParams({ known });
+    return (await request<{ edit: EditUpdate }>('GET', `/projects/${projectId}/edits/${editId}?${query}`)).edit;
+  },
+  async retryEdit(projectId: string, editId: string) {
+    return (await request<{ edit: EditJob }>('POST', `/projects/${projectId}/edits/${editId}/retry`)).edit;
+  },
+  deleteEdit(projectId: string, editId: string) {
+    return request<void>('DELETE', `/projects/${projectId}/edits/${editId}`);
+  },
+  /** Puts the film of an edit, or a timeline that was kept, back on the timeline. */
+  async restoreTimeline(projectId: string, version: { edit: string } | { kept: string }) {
+    return (await request<{ project: StoredProject }>('POST', `/projects/${projectId}/restore`, version)).project;
   },
   async listExports(projectId: string) {
     return (await request<{ exports: ExportJob[] }>('GET', `/projects/${projectId}/exports`)).exports;

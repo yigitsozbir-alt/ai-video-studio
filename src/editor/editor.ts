@@ -1,11 +1,12 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { api, messageOf } from '@/client/api';
-import { Uploader, type Upload } from '@/client/uploads';
+import type { Library } from '@/client/library';
+import type { Upload } from '@/client/uploads';
 import { isPending, type Asset, type MediaMap } from '@/core/asset';
 import { clipEnd, type ProjectDocument } from '@/core/document';
 import type { ImportItem, ImportResult } from '@/core/drive';
 import { isSameJson } from '@/core/equal';
-import type { ExportJob, ExportQuality, ExportResolution } from '@/core/export';
+import { isRunning, type ExportJob, type ExportQuality, type ExportResolution } from '@/core/export';
 import { commit, createHistory, redo, rewrite, undo, type History } from '@/core/history';
 import { createId } from '@/core/ids';
 import type { StoredProject } from '@/core/project';
@@ -45,7 +46,6 @@ interface PendingPlacement {
 
 export const documentOf = (state: EditorState): ProjectDocument => state.draft ?? state.history.present;
 
-const MEDIA_POLL_MS = 700;
 const EXPORT_POLL_MS = 1000;
 const DEFAULT_ZOOM = 60;
 /** At this scale a single frame is easy to hit with the mouse. */
@@ -75,22 +75,21 @@ export class Editor {
   timelineWidth = 800;
 
   readonly #autosave: Autosave;
-  readonly #uploader: Uploader;
+  readonly #library: Library;
   readonly #abort = new AbortController();
   #draggedAssetId: string | null = null;
   #placements: PendingPlacement[] = [];
   #exportTimer: ReturnType<typeof setTimeout> | undefined;
-  #mediaTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Changes with every local change to the asset list, to recognise outdated answers. */
-  #mediaVersion = 0;
 
-  constructor(project: StoredProject, assets: Asset[]) {
+  constructor(project: StoredProject, library: Library) {
     this.projectId = project.id;
+    this.#library = library;
+    const { assets, uploads } = library.store.getState();
     this.store = createStore<EditorState>(() => ({
       history: createHistory(project.document),
       draft: null,
       ...derive(assets),
-      uploads: [],
+      uploads,
       selectedId: null,
       isSnapping: true,
       zoom: DEFAULT_ZOOM,
@@ -105,20 +104,6 @@ export class Editor {
       onStatus: (save) => this.store.setState({ save }),
       onNewer: (newer) => this.#replaceDocument(newer.document),
     });
-    this.#uploader = new Uploader({
-      projectId: project.id,
-      onChange: (uploads) => this.store.setState({ uploads }),
-      onDone: (uploadId, asset) => {
-        const pending = this.#placements.find((entry) => entry.uploadId === uploadId);
-        if (pending) pending.assetId = asset.id;
-        this.#changeAssets((current) => [...current, asset]);
-        this.#watchMedia();
-      },
-      onRemoved: (uploadId) => {
-        this.#placements = this.#placements.filter((entry) => entry.uploadId !== uploadId);
-        this.#placeReadyAssets();
-      },
-    });
     this.store.subscribe((state, previous) => {
       if (state.history.present !== previous.history.present) this.#autosave.change(state.history.present);
       const [fps, before] = [documentOf(state).settings.fps, documentOf(previous).settings.fps];
@@ -130,15 +115,12 @@ export class Editor {
   /** Connects to the page. Returns the function that ends the session. */
   start(): () => void {
     const { signal } = this.#abort;
+    const closeLibrary = this.#openLibrary();
     document.addEventListener(
       'visibilitychange',
       () => {
-        if (document.visibilityState === 'hidden') {
-          this.#autosave.flushOnExit();
-        } else {
-          void this.#autosave.check();
-          this.#watchMedia();
-        }
+        if (document.visibilityState === 'hidden') this.#autosave.flushOnExit();
+        else void this.#autosave.check();
       },
       { signal },
     );
@@ -147,20 +129,16 @@ export class Editor {
     window.addEventListener(
       'beforeunload',
       (event) => {
-        const { uploads, save } = this.store.getState();
-        const isUploading = uploads.some((upload) => upload.status !== 'failed');
-        if (isUploading || (save.type === 'retrying' && this.#autosave.hasUnsavedChanges)) event.preventDefault();
+        if (this.store.getState().save.type === 'retrying' && this.#autosave.hasUnsavedChanges) event.preventDefault();
       },
       { signal },
     );
-    this.#watchMedia();
     void this.refreshExports();
     return () => {
       this.#autosave.flushOnExit();
       this.#autosave.dispose();
-      this.#uploader.dispose();
+      closeLibrary();
       this.#abort.abort();
-      clearTimeout(this.#mediaTimer);
       clearTimeout(this.#exportTimer);
     };
   }
@@ -234,7 +212,7 @@ export class Editor {
 
   #replaceDocument(document: ProjectDocument): void {
     this.store.setState({ history: createHistory(document), draft: null, selectedId: null });
-    this.#watchMedia();
+    this.#library.refresh();
   }
 
   /* ---------------------------------------------------------------- */
@@ -265,6 +243,28 @@ export class Editor {
   /* Media                                                             */
   /* ---------------------------------------------------------------- */
 
+  #openLibrary(): () => void {
+    const library = this.#library;
+    const unsubscribe = library.store.subscribe(({ assets, uploads }, previous) => {
+      if (uploads !== previous.uploads) this.store.setState({ uploads });
+      if (assets !== previous.assets) this.#setAssets(assets);
+    });
+    const close = library.open({
+      onArrived: (uploadId, asset) => {
+        const pending = this.#placements.find((entry) => entry.uploadId === uploadId);
+        if (pending) pending.assetId = asset.id;
+      },
+      onRemoved: (uploadId) => {
+        this.#placements = this.#placements.filter((entry) => entry.uploadId !== uploadId);
+        this.#placeReadyAssets();
+      },
+    });
+    return () => {
+      close();
+      unsubscribe();
+    };
+  }
+
   /**
    * Uploads files. With a placement they also become clips once they are ready,
    * in the order they were chosen.
@@ -272,7 +272,7 @@ export class Editor {
   upload(files: File[], placement?: Placement): void {
     if (files.length === 0) return;
     const where = this.#placementFor(placement);
-    const ids = this.#uploader.add(files);
+    const ids = this.#library.add(files);
     if (where) this.#placements.push(...ids.map((uploadId) => ({ uploadId, assetId: null, placement: where })));
   }
 
@@ -281,13 +281,11 @@ export class Editor {
    * page is closed. Like uploads, they become clips when there is a placement.
    */
   async importFromDrive(items: ImportItem[], placement?: Placement): Promise<ImportResult> {
-    const result = await api.importFromDrive(this.projectId, items);
+    const result = await this.#library.importFromDrive(items);
     const where = this.#placementFor(placement);
     if (where) {
       this.#placements.push(...result.assets.map(({ id }) => ({ uploadId: id, assetId: id, placement: where })));
     }
-    this.#changeAssets((current) => [...current, ...result.assets]);
-    this.#watchMedia();
     return result;
   }
 
@@ -299,11 +297,11 @@ export class Editor {
   }
 
   retryUpload(uploadId: string): void {
-    this.#uploader.retry(uploadId);
+    this.#library.retryUpload(uploadId);
   }
 
   removeUpload(uploadId: string): void {
-    this.#uploader.remove(uploadId);
+    this.#library.removeUpload(uploadId);
   }
 
   /** Adds a clip that uses the asset, selects it and shows its first frame. */
@@ -346,9 +344,7 @@ export class Editor {
 
   async retryAsset(assetId: string): Promise<void> {
     try {
-      const asset = await api.retryMedia(this.projectId, assetId);
-      this.#changeAssets((assets) => assets.map((other) => (other.id === assetId ? asset : other)));
-      this.#watchMedia();
+      await this.#library.retry(assetId);
     } catch (error) {
       this.notify(messageOf(error));
     }
@@ -366,7 +362,7 @@ export class Editor {
   /** Deletes a source and every clip that uses it. Undo does not bring them back. */
   async deleteAsset(assetId: string): Promise<void> {
     try {
-      await api.deleteMedia(this.projectId, assetId);
+      await this.#library.remove(assetId);
     } catch (error) {
       this.notify(messageOf(error));
       return;
@@ -375,46 +371,10 @@ export class Editor {
       const next = rewrite(history, (document) => removeAssetClips(document, assetId));
       return { history: next, draft: null, selectedId: existing(next.present, selectedId) };
     });
-    this.#changeAssets((assets) => assets.filter((asset) => asset.id !== assetId));
   }
 
-  /** Follows the preparation of new media until all of it is done. */
-  #watchMedia(): void {
-    clearTimeout(this.#mediaTimer);
-    if (this.#abort.signal.aborted) return;
-    const version = this.#mediaVersion;
-    const again = (delay: number) => {
-      if (this.#abort.signal.aborted) return;
-      clearTimeout(this.#mediaTimer);
-      this.#mediaTimer = setTimeout(() => this.#watchMedia(), delay);
-    };
-    api.listMedia(this.projectId).then(
-      (assets) => {
-        if (version !== this.#mediaVersion) return again(0);
-        this.#setAssets(assets);
-        if (assets.some(isPending)) again(MEDIA_POLL_MS);
-      },
-      () => {
-        if (this.store.getState().assets.some(isPending)) again(3000);
-      },
-    );
-  }
-
-  #changeAssets(change: (assets: Asset[]) => Asset[]): void {
-    this.#mediaVersion += 1;
-    this.#setAssets(change(this.store.getState().assets));
-  }
-
-  #setAssets(incoming: Asset[]): void {
+  #setAssets(assets: Asset[]): void {
     this.store.setState((state) => {
-      // Unchanged entries keep their identity, so polling does not redraw anything.
-      const known = new Map(state.assets.map((asset) => [asset.id, asset]));
-      const assets = incoming.map((asset) => {
-        const old = known.get(asset.id);
-        return old && isSameJson(old, asset) ? old : asset;
-      });
-      const isSame = assets.length === state.assets.length && assets.every((asset, index) => asset === state.assets[index]);
-      if (isSame) return state;
       const derived = derive(assets);
       return {
         assets,
@@ -513,10 +473,6 @@ export class Editor {
   dismissNotice(): void {
     this.store.setState({ notice: null });
   }
-}
-
-export function isRunning(job: ExportJob): boolean {
-  return job.status === 'queued' || job.status === 'rendering';
 }
 
 function existing(document: ProjectDocument, clipId: string | null): string | null {

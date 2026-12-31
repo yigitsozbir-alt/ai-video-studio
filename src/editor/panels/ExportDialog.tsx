@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { messageOf } from '@/client/api';
 import { formatPercent } from '@/client/files';
 import { documentDuration } from '@/core/document';
-import type { ExportJob, ExportQuality, ExportResolution } from '@/core/export';
+import { isRunning, type ExportJob, type ExportQuality, type ExportResolution } from '@/core/export';
 import { formatBytes } from '@/core/size';
 import { formatDuration } from '@/core/time';
 import { outputSize } from '@/remotion/props';
@@ -12,7 +12,6 @@ import { Dialog } from '@/ui/Dialog';
 import { Progress } from '@/ui/Progress';
 import { Segmented } from '@/ui/Segmented';
 import { useDocument, useEditor, useEditorState } from '../context';
-import { isRunning } from '../editor';
 
 const RESOLUTIONS: Array<{ value: ExportResolution; label: string }> = [
   { value: 720, label: '720p' },
