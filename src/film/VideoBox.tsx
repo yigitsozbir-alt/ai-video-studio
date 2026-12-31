@@ -39,8 +39,9 @@ export function VideoBox({ player, video, current, shots, assets, ratio, isBusy,
           <video
             key={video.id}
             ref={player}
-            // Without a time, phones show nothing until it is played.
-            src={`${video.url}#t=0.001`}
+            src={video.url}
+            // Phones show nothing else until it plays, and many films open on black.
+            poster={video.coverUrl ?? undefined}
             controls
             playsInline
             preload="metadata"

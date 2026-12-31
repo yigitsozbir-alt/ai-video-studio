@@ -52,6 +52,8 @@ test('makes a film from two videos and a wish, and changes it with words @phone 
     await expect(heading).toBeVisible({ timeout: 90_000 });
     await expect(page.getByText('Çubuklar dans eder.')).toBeVisible();
     await expect(page.getByText('0:03, 3 sahne, 1920×1080')).toBeVisible();
+    const cover = await page.request.get((await video.getAttribute('poster'))!);
+    expect(cover.headers()['content-type']).toBe('image/webp');
     await expect.poll(() => video.evaluate((one: HTMLVideoElement) => [one.videoWidth, Math.round(one.duration * 10)])).toEqual([1920, 30]);
     await video.evaluate((one: HTMLVideoElement) => (one.currentTime = 1.51));
     await expect.poll(() => readPicture(video)).toBe('2:45');

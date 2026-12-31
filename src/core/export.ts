@@ -30,4 +30,6 @@ export interface ExportJob {
   /** Bytes, once finished. */
   size: number | null;
   url: string | null;
+  /** A picture to show until it plays. */
+  coverUrl: string | null;
 }

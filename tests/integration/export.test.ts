@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as coverRoute from '../../src/app/api/projects/[projectId]/exports/[jobId]/cover/route.ts';
 import * as exportFileRoute from '../../src/app/api/projects/[projectId]/exports/[jobId]/file/route.ts';
 import * as exportRoute from '../../src/app/api/projects/[projectId]/exports/[jobId]/route.ts';
 import * as exportsRoute from '../../src/app/api/projects/[projectId]/exports/route.ts';
@@ -227,6 +228,29 @@ describe('exporting', () => {
     near(await pixel(16, 360, 640), green.map((value, index) => (value + red[index]!) / 2));
   });
 
+  it('has a cover, also when it opens on black', async () => {
+    const cover = async (job: ExportJob) => {
+      const response = await call(coverRoute.GET, 'GET', { projectId, jobId: job.id });
+      expect(response.headers.get('content-type')).toBe('image/webp');
+      return Buffer.from(await response.arrayBuffer());
+    };
+    const late = await startOk(documentOf([track('video', [clip(photo, { start: 60, duration: 30 })])]));
+    await expectFailure(await call(coverRoute.GET, 'GET', { projectId, jobId: late.id }), 409, 'export_not_ready');
+    const single = await startOk(documentOf([track('video', [clip(photo, { start: 0, duration: 1 })])]));
+    await exportsIdle();
+    for (const job of [late, single]) {
+      // Whoever asks first or at the same time gets the same picture.
+      const [picture, same] = await Promise.all([cover(job), cover(job)]);
+      expect(picture.equals(same)).toBe(true);
+      const { data, info } = await sharp(picture).raw().toBuffer({ resolveWithObject: true });
+      expect([info.width, info.height]).toEqual([1280, 720]);
+      const middle = (360 * 1280 + 640) * info.channels;
+      const distance = [0x20, 0xa0, 0x40].map((value, index) => Math.abs(value - data[middle + index]!));
+      expect(Math.max(...distance)).toBeLessThan(12);
+    }
+    await expectFailure(await call(coverRoute.GET, 'GET', { projectId, jobId: 'yok00000' }), 404, 'export_not_found');
+  });
+
   it('can be cancelled', async () => {
     const job = await startOk(documentOf([track('video', [clip(photo, { start: 0, duration: 30 * 120 })])]));
     await vi.waitFor(
@@ -249,7 +273,7 @@ describe('exporting', () => {
     const job = await startOk(documentOf([track('video', [clip(second, { start: 0, duration: 5 })])]));
     await exportsIdle();
     const failed = (await listExports()).find(({ id }) => id === job.id);
-    expect(failed).toMatchObject({ status: 'failed', url: null, error: expect.stringContaining('Video oluşturulamadı') });
+    expect(failed).toMatchObject({ status: 'failed', url: null, coverUrl: null, error: expect.stringContaining('Video oluşturulamadı') });
     expect(await readdir(path.join(root, 'data/projects', projectId, 'exports', job.id))).toEqual(['job.json']);
     await expectFailure(await call(exportFileRoute.GET, 'GET', { projectId, jobId: job.id }), 409, 'export_not_ready');
   });

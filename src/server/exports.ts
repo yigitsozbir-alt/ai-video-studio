@@ -1,5 +1,6 @@
-import { copyFile, link, mkdir, rm, stat } from 'node:fs/promises';
+import { access, copyFile, link, mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { coverFrames } from '../core/cover.ts';
 import { assetOf, documentDuration, type ProjectDocument } from '../core/document.ts';
 import type { ExportJob, ExportQuality, ExportResolution, ExportStage } from '../core/export.ts';
 import { createId } from '../core/ids.ts';
@@ -7,20 +8,26 @@ import { outputSize } from '../remotion/props.ts';
 import type { RenderJob, RenderReport } from '../worker/messages.ts';
 import { listStoredAssets, type StoredAsset } from './asset-store.ts';
 import { config } from './config.ts';
+import { makeFilmCover } from './cover.ts';
 import { HttpError } from './errors.ts';
 import { listDirectory, putInPlace, readJson, writeJson } from './files.ts';
+import { withLock } from './lock.ts';
 import { paths } from './paths.ts';
 import { fingerprintOf, getProject } from './projects.ts';
 import { JobQueue } from './queue.ts';
 import { singleton } from './singleton.ts';
 import { runInProcess } from './worker-process.ts';
 
-type StoredExport = Omit<ExportJob, 'stage' | 'progress' | 'url'> & {
+type StoredExport = Omit<ExportJob, 'stage' | 'progress' | 'url' | 'coverUrl'> & {
   /** What the timeline looked like. Missing in the records of older versions. */
   timeline?: string;
+  /** Seconds that could be the cover. Missing in the records of older versions. */
+  moments?: number[];
 };
 
 const CRF: Record<ExportQuality, number> = { standard: 23, high: 17 };
+/** The cover is one of so many pictures. */
+const MOMENTS = 8;
 
 // One at a time: a single render already uses every core.
 const queue = singleton('export-queue', () => new JobQueue(() => 1));
@@ -30,13 +37,15 @@ const jobKey = (projectId: string, jobId: string) => `${projectId}/${jobId}`;
 const jobFile = (projectId: string, jobId: string) => path.join(paths.export(projectId, jobId), 'job.json');
 const videoFile = (projectId: string, jobId: string) => path.join(paths.export(projectId, jobId), 'video.mp4');
 
-function toJob(projectId: string, { timeline: _timeline, ...stored }: StoredExport): ExportJob {
+function toJob(projectId: string, { timeline: _timeline, moments: _moments, ...stored }: StoredExport): ExportJob {
   const current = progress.get(jobKey(projectId, stored.id));
+  const address = stored.status === 'done' ? `/api/projects/${projectId}/exports/${stored.id}` : null;
   return {
     ...stored,
     stage: current?.stage ?? null,
     progress: stored.status === 'done' ? 1 : (current?.fraction ?? 0),
-    url: stored.status === 'done' ? `/api/projects/${projectId}/exports/${stored.id}/file` : null,
+    url: address && `${address}/file`,
+    coverUrl: address && `${address}/cover`,
   };
 }
 
@@ -108,6 +117,7 @@ export async function createExport(
     duration: frames / fps,
     size: null,
     timeline: lookOf(document, assets),
+    moments: coverFrames(document, MOMENTS).map((frame) => frame / fps),
   };
   const directory = paths.export(projectId, job.id);
   const files = await collectSources(projectId, assets, path.join(directory, 'source'));
@@ -226,12 +236,27 @@ export async function getExport(projectId: string, jobId: string): Promise<Expor
   return toJob(projectId, await requireExport(projectId, jobId));
 }
 
-export async function finishedExport(projectId: string, jobId: string): Promise<{ file: string; downloadName: string }> {
+async function requireFinished(projectId: string, jobId: string): Promise<StoredExport> {
   const job = await requireExport(projectId, jobId);
   if (job.status !== 'done') throw new HttpError(409, 'export_not_ready', 'Video henüz hazır değil.');
+  return job;
+}
+
+export async function finishedExport(projectId: string, jobId: string): Promise<{ file: string; downloadName: string }> {
+  const job = await requireFinished(projectId, jobId);
   // Characters that Windows does not allow in file names.
   const name = job.name.replace(/[\\/:*?"<>|]/g, '-');
   return { file: videoFile(projectId, jobId), downloadName: `${name}.mp4` };
+}
+
+/** The picture of a finished video. It is made when somebody first wants to see it. */
+export async function exportCover(projectId: string, jobId: string): Promise<string> {
+  const { duration, width, height, ...job } = await requireFinished(projectId, jobId);
+  const film = { file: videoFile(projectId, jobId), duration, width, height };
+  const moments = job.moments ?? Array.from({ length: MOMENTS }, (_, index) => ((index + 0.5) / MOMENTS) * duration);
+  const cover = path.join(paths.export(projectId, jobId), 'cover.webp');
+  await withLock(`cover ${jobKey(projectId, jobId)}`, () => access(cover).catch(() => makeFilmCover(film, moments, cover)));
+  return cover;
 }
 
 /** Stops every export of a project, before its folder is removed. */
