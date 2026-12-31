@@ -268,7 +268,9 @@ export function addTitle(document: ProjectDocument, text: string, at: number): A
 function closestAspect(width: number, height: number): AspectRatio {
   const distance = (id: AspectRatio) =>
     Math.abs(Math.log(ASPECT_RATIOS[id].width / ASPECT_RATIOS[id].height) - Math.log(width / height));
-  return ASPECT_RATIO_IDS.reduce((best, id) => (distance(id) < distance(best) ? id : best));
+  // Few want a film in 4:3, so it takes a picture of exactly that shape.
+  const usual = ASPECT_RATIO_IDS.filter((id) => id !== '4:3' || distance(id) < 0.03);
+  return usual.reduce((best, id) => (distance(id) < distance(best) ? id : best));
 }
 
 /** 50 and 60 fps sources map to half their rate, which halves export time. */

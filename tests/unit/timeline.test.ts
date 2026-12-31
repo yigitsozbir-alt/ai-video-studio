@@ -83,6 +83,12 @@ describe('adding media', () => {
     expect(document.settings).toMatchObject({ aspect: '9:16', fps: 24 });
   });
 
+  it('only takes the old shape of television for footage of exactly that shape', () => {
+    const aspectFor = (width: number, height: number) =>
+      addAsset(createDocument('Test'), VIDEO, { [VIDEO]: { ...media[VIDEO], width, height } }, { at: 0 })!.document.settings.aspect;
+    expect([aspectFor(1440, 1080), aspectFor(640, 480), aspectFor(3000, 2000), aspectFor(1920, 1200), aspectFor(1200, 1100)]).toEqual(['4:3', '4:3', '16:9', '16:9', '1:1']);
+  });
+
   it('respects a format the user chose before adding media', () => {
     const square = updateSettings(createDocument('Test'), { aspect: '1:1' });
     expect(addAsset(square, VIDEO, media, { at: 0 })!.document.settings.aspect).toBe('1:1');

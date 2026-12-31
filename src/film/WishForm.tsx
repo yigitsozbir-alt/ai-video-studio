@@ -37,6 +37,7 @@ const ASPECT_NAMES: Record<AspectRatio, string> = {
   '9:16': 'Dikey, 9:16',
   '1:1': 'Kare, 1:1',
   '4:5': 'Dikey, 4:5',
+  '4:3': 'Yatay, 4:3',
 };
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180, 300, 600];
 

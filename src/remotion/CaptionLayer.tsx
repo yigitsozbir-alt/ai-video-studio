@@ -4,8 +4,8 @@ import { activeWord, captionCues, type Cue } from '../core/captions.ts';
 import type { CaptionStyle, ProjectDocument } from '../core/document.ts';
 import { letterboxBars } from '../core/framing.ts';
 import { fitText } from './fit-text.ts';
-import { toDisplay } from './fonts.ts';
-import { letterStyle } from './TextLayer.tsx';
+import { fontFace, toDisplay } from './fonts.ts';
+import { letterStyle, lineHeightOf } from './TextLayer.tsx';
 
 export function CaptionLayer({ document }: { document: ProjectDocument }) {
   const frame = useCurrentFrame();
@@ -49,7 +49,7 @@ function Caption({ cue, style, frame, letterbox, language }: CaptionProps) {
   // The position counts from the edge of the picture, not from the bars around it.
   const { down } = letterboxBars(letterbox, width, height);
   const y = (down + style.y * (height - 2 * down)) / height;
-  const lineHeight = style.backing === 'box' ? 1.5 : 1.25;
+  const lineHeight = lineHeightOf(style, 1.25, 1.5);
   const isShort = style.wordsAtOnce !== null && style.wordsAtOnce <= 5;
   // Long lines of text are hard to follow, so wide pictures do not use their whole width.
   const maxWidth = Math.min(width * 0.86, height * (isShort ? 1.5 : 1.25));
@@ -82,8 +82,8 @@ function Caption({ cue, style, frame, letterbox, language }: CaptionProps) {
           scale: 0.9 + 0.1 * enter,
         }}
       >
-        <div style={{ whiteSpace: 'pre', textAlign: 'center', lineHeight, fontSize: size }}>
-          <span style={letterStyle(style, size)}>
+        <div style={{ whiteSpace: 'pre', textAlign: 'center', lineHeight, fontSize: size, ...fontFace(style.font, style.weight) }}>
+          <span style={letterStyle(style, size, lineHeight)}>
             {/* Every second part is the space or the line break between two words. */}
             {text.split(/(\s)/).map((part, index) => (
               <span key={index} style={index === active * 2 ? { color: style.highlight! } : undefined}>

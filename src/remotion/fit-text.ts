@@ -23,12 +23,24 @@ export interface FittedText {
 
 let measuring: CanvasRenderingContext2D | null | undefined;
 
-function widthOf(text: string, { font, weight, size, spacing }: TextBlock): number {
+function measure(text: string, { font, weight, size }: Pick<TextBlock, 'font' | 'weight' | 'size'>): TextMetrics | null {
   measuring ??= document.createElement('canvas').getContext('2d');
-  if (!measuring) return text.length * size * 0.6;
+  if (!measuring) return null;
   const face = fontFace(font, weight);
   measuring.font = `${face.fontWeight} ${size}px ${face.fontFamily}`;
-  return measuring.measureText(text).width + text.length * spacing * size;
+  return measuring.measureText(text);
+}
+
+function widthOf(text: string, block: TextBlock): number {
+  const width = measure(text, block)?.width ?? text.length * block.size * 0.6;
+  return width + text.length * block.spacing * block.size;
+}
+
+/** Height of the area behind the letters of a font that a background fills, as a multiple of their size. */
+export function backgroundHeight(font: FontId, weight: number): number {
+  const size = 100;
+  const { fontBoundingBoxAscent: above = Number.NaN, fontBoundingBoxDescent: below = Number.NaN } = measure('x', { font, weight, size }) ?? {};
+  return (above + below) / size || 1.3;
 }
 
 /** Fills one line after the other. */

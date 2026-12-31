@@ -4,7 +4,7 @@ import type { TextClip, TextStyle } from '../core/document.ts';
 import { motionAt } from '../core/motion.ts';
 import { fadeLevel } from '../core/sound.ts';
 import type { Piece } from '../core/transition.ts';
-import { fitText } from './fit-text.ts';
+import { backgroundHeight, fitText } from './fit-text.ts';
 import { fontFace, toDisplay } from './fonts.ts';
 import { pieceStyle } from './piece-style.ts';
 
@@ -36,8 +36,9 @@ export function TextLayer({ piece, offset, language }: TextLayerProps) {
   const room =
     style.align === 'left' ? free.right : style.align === 'right' ? free.left : 2 * Math.min(free.left, free.right);
   const maxWidth = Math.max(width * 0.2, room / Math.max(1, layout.scale));
+  const lineHeight = lineHeightOf(style, style.lineHeight, 1.4);
   const block = fitText(
-    { ...style, text: toDisplay(clip.text, style, language), size: style.size * Math.min(width, height) },
+    { ...style, lineHeight, text: toDisplay(clip.text, style, language), size: style.size * Math.min(width, height) },
     maxWidth,
     (height * (1 - 2 * MARGIN)) / Math.max(1, layout.scale),
   );
@@ -77,6 +78,7 @@ export function TextLayer({ piece, offset, language }: TextLayerProps) {
             text={block.text}
             style={style}
             size={block.size}
+            lineHeight={lineHeight}
             // Letters that move apart must not leave the picture.
             freeWidth={width * 0.96 - block.width}
             animation={clip.animation}
@@ -89,10 +91,23 @@ export function TextLayer({ piece, offset, language }: TextLayerProps) {
   );
 }
 
+/** Boxes behind lines need more room than letters alone, `least` or more. */
+export function lineHeightOf({ font, weight, backing }: Pick<TextStyle, 'font' | 'weight' | 'backing'>, wished: number, least: number): number {
+  return backing === 'box' ? Math.max(wished, least, backgroundHeight(font, weight) + 0.06) : wished;
+}
+
+/** Room above and below the letters in pixels, with which the boxes of two lines meet. Lines that are far apart have boxes of their own. */
+function boxRoom({ font, weight }: Pick<TextStyle, 'font' | 'weight'>, size: number, lineHeight: number): number {
+  const half = ((lineHeight - backgroundHeight(font, weight)) * size) / 2;
+  // One pixel more, because browsers round the height of the letters.
+  return half > size * 0.2 ? size * 0.12 : half + 1;
+}
+
 /** Look of the letters, shared by titles and captions. */
 export function letterStyle(
   style: Pick<TextStyle, 'font' | 'weight' | 'color' | 'backing' | 'backingColor'>,
   size: number,
+  lineHeight: number,
 ): CSSProperties {
   const base: CSSProperties = {
     ...fontFace(style.font, style.weight),
@@ -115,7 +130,7 @@ export function letterStyle(
       return {
         ...base,
         backgroundColor: style.backingColor,
-        padding: '0.12em 0.36em',
+        padding: `${boxRoom(style, size, lineHeight)}px 0.36em`,
         borderRadius: '0.14em',
         boxDecorationBreak: 'clone',
         WebkitBoxDecorationBreak: 'clone',
@@ -129,6 +144,7 @@ interface AnimatedTextProps {
   text: string;
   style: TextStyle;
   size: number;
+  lineHeight: number;
   freeWidth: number;
   animation: TextClip['animation'];
   /** Since the start of the clip. */
@@ -136,11 +152,11 @@ interface AnimatedTextProps {
   length: number;
 }
 
-function AnimatedText({ text, style, size, freeWidth, animation, seconds, length }: AnimatedTextProps) {
+function AnimatedText({ text, style, size, lineHeight, freeWidth, animation, seconds, length }: AnimatedTextProps) {
   // Short clips animate faster, so the text can still be read.
   const enter = easeOut(seconds / Math.min(0.6, length * 0.3));
   const outer: CSSProperties = {
-    lineHeight: style.backing === 'box' ? Math.max(1.4, style.lineHeight) : style.lineHeight,
+    lineHeight,
     textAlign: style.align,
     whiteSpace: 'pre',
   };
@@ -184,8 +200,9 @@ function AnimatedText({ text, style, size, freeWidth, animation, seconds, length
   }
 
   return (
-    <div style={{ ...outer, fontSize: size }}>
-      <span style={{ ...letterStyle(style, size), letterSpacing: `${spacing}em` }}>{content}</span>
+    // The same font as the letters, because every line is at least as high as the one around them asks for.
+    <div style={{ ...outer, ...fontFace(style.font, style.weight), fontSize: size }}>
+      <span style={{ ...letterStyle(style, size, lineHeight), letterSpacing: `${spacing}em` }}>{content}</span>
     </div>
   );
 }
