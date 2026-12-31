@@ -1,3 +1,4 @@
+import { HOST } from '@/core/host';
 import type { ProjectSummary } from '@/core/project';
 import { Logo } from '@/ui/Logo';
 import { ProjectList } from './ProjectList';
@@ -14,7 +15,8 @@ export function HomePage({ projects }: { projects: ProjectSummary[] }) {
           Çekimlerinizi ekleyin, nasıl bir video istediğinizi yazın
         </h1>
         <p className="mt-3 max-w-xl text-[15px] leading-6 text-soft sm:text-base">
-          Yapay zekâ çekimleri izler, en iyi anları seçip kurgular, müziği ve altyazıyı ekler. Size bitmiş bir MP4 kalır.
+          Yapay zekâ çekimleri izler, en iyi anları seçip kurgular, {HOST.hearsWords ? 'müziği ve altyazıyı ekler' : 'müziğini yazar'}. Size
+          bitmiş bir MP4 kalır.
         </p>
         <div className="mt-6 sm:mt-10">
           <Start />

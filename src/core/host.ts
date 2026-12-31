@@ -6,6 +6,8 @@
 export const HOST = {
   /** Google only gives keys to servers. */
   hasDrive: true,
+  /** Whether somebody's words can be understood, which captions need. */
+  hearsWords: true,
   /** Restarts after which a piece of work is given up, in case it is the reason for them. */
   attempts: 3,
   words: {

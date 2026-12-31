@@ -1,4 +1,5 @@
 import { MIN_SPEED } from '../core/document.ts';
+import { HOST } from '../core/host.ts';
 import { STEADY } from './beats.ts';
 import { describeLines, describePicture, describeSounds, eventsIn, hearingNote, loudMoments, nameOfSound, pictureFacts, uprightShare } from './facts.ts';
 import type { Footage } from './footage.ts';
@@ -19,8 +20,12 @@ const s = (second: number) => second.toFixed(1);
 
 export function describeFootage(footage: readonly Footage[]): string {
   const isShort = footage.reduce((sum, { observation }) => sum + (observation?.moments.length ?? 0), 0) > MANY;
-  return footage.map((item) => [heading(item), ...(item.kind === 'audio' ? soundFile(item) : pictures(item, isShort))].join('\n')).join('\n\n');
+  const items = footage.map((item) => [heading(item), ...(item.kind === 'audio' ? soundFile(item) : pictures(item, isShort))].join('\n'));
+  return [...(HOST.hearsWords || footage.every(({ media }) => !media.hasAudio) ? [] : [UNHEARD]), ...items].join('\n\n');
 }
+
+const UNHEARD =
+  'Nobody can listen to recordings here. So it is not known what can be heard in them and whether somebody speaks, and there can be no captions. When the wish needs that, do without it and say so in your summary.';
 
 function heading({ label, name, kind, media, recordedAt }: Footage): string {
   const facts = [

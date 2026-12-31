@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { ACCEPT_ALL, pickFiles } from '@/client/files';
+import { HOST } from '@/core/host';
 import { cx } from '@/ui/cx';
 import { Dialog } from '@/ui/Dialog';
 import { Segmented } from '@/ui/Segmented';
@@ -91,18 +92,20 @@ export function Studio() {
           className={cx('flex min-h-0 min-w-0 flex-col border-r border-line bg-panel', isDropping && 'ring-2 ring-mark ring-inset')}
           style={{ gridArea: 'media' }}
         >
-          <div className="shrink-0 px-3 pt-3">
-            <Segmented
-              label="Sol panel"
-              isLabelHidden
-              value={side}
-              options={[
-                { value: 'media', label: 'Medya' },
-                { value: 'captions', label: 'Altyazı' },
-              ]}
-              onChange={setSide}
-            />
-          </div>
+          {HOST.hearsWords && (
+            <div className="shrink-0 px-3 pt-3">
+              <Segmented
+                label="Sol panel"
+                isLabelHidden
+                value={side}
+                options={[
+                  { value: 'media', label: 'Medya' },
+                  { value: 'captions', label: 'Altyazı' },
+                ]}
+                onChange={setSide}
+              />
+            </div>
+          )}
           {side === 'media' ? (
             <div className="min-h-0 flex-1">
               <MediaPanel />

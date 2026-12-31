@@ -1,4 +1,5 @@
 import type { PictureMeasures, SoundEvent, SoundMeasures } from '../core/analysis.ts';
+import { HOST } from '../core/host.ts';
 import { SURE, type Source } from './source.ts';
 import { unwrittenSpeech } from './speech-cuts.ts';
 
@@ -144,6 +145,8 @@ export function describeSounds({ listening }: Pick<Source, 'listening'>, from: n
 /** What is not known about the sound of a source. Without it, silence in the notes would be taken for silence in the footage. */
 export function hearingNote({ media, listening }: Pick<Source, 'media' | 'listening'>): string[] {
   if (!media.hasAudio) return ['It has no sound.'];
+  // Where that is so for all of them, it is said once.
+  if (!HOST.hearsWords) return [];
   if (!listening) return ['Nobody could listen to it, so it is not known what can be heard and whether somebody speaks.'];
   const isSpoken = listening.events.some(({ name }) => /speech|conversation|narration|monologue/i.test(name));
   if (listening.lines.length === 0) return isSpoken ? ['Somebody speaks in it, but the words could not be understood.'] : [];

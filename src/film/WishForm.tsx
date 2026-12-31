@@ -176,7 +176,7 @@ function Options({ wish, onChange, isReadOnly }: Pick<WishFormProps, 'wish' | 'o
   const fromChoice = (choice: string) => (choice === AUTOMATIC ? null : choice === 'yes');
   const toChoice = (choice: boolean | null) => (choice === null ? AUTOMATIC : choice ? 'yes' : 'no');
   return (
-    <div className="mt-3 grid grid-cols-2 gap-2 xl:grid-cols-4">
+    <div className={cx('mt-3 grid grid-cols-2 gap-2', HOST.hearsWords ? 'xl:grid-cols-4' : 'xl:grid-cols-3')}>
       <Select
         label="Biçim"
         disabled={isReadOnly}
@@ -191,19 +191,22 @@ function Options({ wish, onChange, isReadOnly }: Pick<WishFormProps, 'wish' | 'o
         options={[automatic, ...LENGTHS.map((seconds) => ({ value: String(seconds), label: lengthName(seconds) }))]}
         onChange={(seconds) => onChange({ seconds: seconds === AUTOMATIC ? null : Number(seconds) })}
       />
-      <Select
-        label="Altyazı"
-        disabled={isReadOnly}
-        value={toChoice(wish.captions)}
-        options={yesOrNo}
-        onChange={(captions) => onChange({ captions: fromChoice(captions) })}
-      />
+      {HOST.hearsWords && (
+        <Select
+          label="Altyazı"
+          disabled={isReadOnly}
+          value={toChoice(wish.captions)}
+          options={yesOrNo}
+          onChange={(captions) => onChange({ captions: fromChoice(captions) })}
+        />
+      )}
       <Select
         label="Müzik"
         disabled={isReadOnly}
         value={toChoice(wish.music)}
         options={yesOrNo}
         onChange={(music) => onChange({ music: fromChoice(music) })}
+        className={cx(!HOST.hearsWords && 'col-span-2 xl:col-span-1')}
       />
     </div>
   );

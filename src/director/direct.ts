@@ -276,8 +276,8 @@ class Director {
     if (name === 'submit_plan' && this.#versions < LIMITS.versions) this.#keepDraft(cleaned);
     const parsed = tool.schema.safeParse(cleaned);
     if (!parsed.success) {
-      const hint = name === 'submit_plan' && this.#draft ? ' Correct them with change_plan, the rest of the plan is kept' : '';
-      throw new Mistake(listOf(`The input has problems.${hint}`, describeIssues(parsed.error, cleaned)));
+      const hint = name === 'submit_plan' && this.#draft ? '. Correct them with change_plan, the rest of the plan is kept' : '';
+      throw new Mistake(listOf(`The input has problems${hint}`, describeIssues(parsed.error, cleaned)));
     }
     if ((name === 'submit_plan' || name === 'change_plan') && this.#versions >= LIMITS.versions) {
       throw new Mistake('No more versions can be built. Call finish: the film stays as it was built last.');

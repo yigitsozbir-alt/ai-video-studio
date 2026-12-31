@@ -237,7 +237,7 @@ function factsAbout({ video, from, to, number, count }: Part): string {
     ...(analysis?.picture ? ['', 'Measured (seconds, then the camera and the picture):', ...pictureTimeline(analysis.picture, from, to)] : []),
     ...cutsNote(video, from, to),
     '',
-    ...(media.hasAudio ? [`Can be heard: ${sounds.join('; ') || 'nothing that was recognised'}`] : []),
+    ...(media.hasAudio && video.listening ? [`Can be heard: ${sounds.join('; ') || 'nothing that was recognised'}`] : []),
     ...hearingNote(video),
     ...(lines.length > 0 ? ['Is said:', ...lines] : []),
   ].join('\n');

@@ -7,6 +7,8 @@ export const metadata: Metadata = {
   description: 'Çekimlerinizi ekleyin ve nasıl bir video istediğinizi yazın, yapay zekâ kurgulasın',
   applicationName: 'AI Video Studio',
   appleWebApp: { capable: true, title: 'Video Studio', statusBarStyle: 'black' },
+  icons: { icon: '/icon.svg', apple: '/icon-180.png' },
+  manifest: '/manifest.webmanifest',
 };
 
 export const viewport: Viewport = {

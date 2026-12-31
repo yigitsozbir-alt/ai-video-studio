@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import NotFound from '@/app/not-found';
 import { api, ApiError, messageOf } from '@/client/api';
+import type { ProjectSummary } from '@/core/project';
 import { EditorLoader } from '@/editor/EditorLoader';
 import { LoadingScreen } from '@/editor/LoadingScreen';
 import { FilmPage } from '@/film/FilmPage';
@@ -10,6 +11,8 @@ import { LogoMark } from '@/ui/Logo';
 import { Notice } from '@/ui/Notice';
 import { useAddress } from './next/navigation.ts';
 import { start, type Start } from './start.ts';
+
+declare const VERSION: string;
 
 const TITLE = 'AI Video Studio';
 
@@ -49,7 +52,7 @@ export function App() {
 function Page() {
   const address = useAddress();
   const [, kind, id = '', part] = address.split('/');
-  if (address === '/') return <Loaded key="home" load={api.listProjects} show={(projects) => <HomePage projects={projects} />} />;
+  if (address === '/') return <Loaded key="home" load={api.listProjects} show={(projects) => <Home projects={projects} />} />;
   if (kind === 'projects' && part === undefined) {
     return (
       <Loaded
@@ -65,6 +68,15 @@ function Page() {
   }
   if (kind === 'projects' && part === 'edit') return <Loaded key={address} load={async () => id} titleOf={() => 'Timeline'} show={(projectId) => <EditorLoader projectId={projectId} />} />;
   return <NotFound />;
+}
+
+function Home({ projects }: { projects: ProjectSummary[] }) {
+  return (
+    <>
+      <HomePage projects={projects} />
+      <p className="pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center text-xs text-faint">Sürüm {VERSION}</p>
+    </>
+  );
 }
 
 interface LoadedProps<Data> {

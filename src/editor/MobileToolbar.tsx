@@ -1,6 +1,7 @@
 import { Captions, ChevronLeft, FolderOpen, Music2, SlidersHorizontal, SwatchBook } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
 import { ACCEPT_AUDIO, pickFiles } from '@/client/files';
+import { HOST } from '@/core/host';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { CommandTile, Tile } from './CommandButton';
@@ -94,7 +95,7 @@ export function MobileToolbar({ sheet, onSheet, onOpenMedia }: MobileToolbarProp
           <CommandTile id="split" />
           <CommandTile id="addTitle" onRun={() => onSheet('text')} />
           <Tile icon={Music2} label="Ses ekle" onClick={() => void addSound()} />
-          <Tile icon={Captions} label="Altyazı" isActive={sheet === 'captions'} onClick={() => onSheet('captions')} />
+          {HOST.hearsWords && <Tile icon={Captions} label="Altyazı" isActive={sheet === 'captions'} onClick={() => onSheet('captions')} />}
           <Tile icon={SwatchBook} label="Görünüm" isActive={sheet === 'look'} onClick={() => onSheet('look')} />
           <Tile icon={SlidersHorizontal} label="Biçim" isActive={sheet === 'project'} onClick={() => onSheet('project')} />
         </Tools>

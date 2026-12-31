@@ -40,8 +40,12 @@ export const WISH_EXAMPLES = [
     name: 'Reels',
     text: '20 saniyelik dikey bir Reels. En çarpıcı an başta gelsin, kısa ve büyük yazılar olsun.',
   },
-  {
-    name: 'Konuşma',
-    text: 'Konuşmadaki duraksamaları ve tekrarları çıkar, en önemli cümleleri bırak. Türkçe altyazı ekle.',
-  },
+  ...(HOST.hearsWords
+    ? [
+        {
+          name: 'Konuşma',
+          text: 'Konuşmadaki duraksamaları ve tekrarları çıkar, en önemli cümleleri bırak. Türkçe altyazı ekle.',
+        },
+      ]
+    : []),
 ];

@@ -3,10 +3,11 @@ import type { HOST as server } from '../../../core/host.ts';
 /** What is different when the phone does all the work itself. */
 export const HOST: typeof server = {
   hasDrive: false,
+  hearsWords: false,
   // Phones close pages in the background all the time, which says nothing about the work.
   attempts: 6,
   words: {
-    privacy: 'Videolarınız bu cihazda kalır. Claude’a yalnızca seçilen kareler, konuşma dökümü ve isteğiniz gönderilir.',
+    privacy: 'Videolarınız bu cihazda kalır. Claude’a yalnızca seçilen kareler ve isteğiniz gönderilir.',
     whileEditing: 'Bitene kadar bu sayfa açık kalsın. Başka uygulamaya geçerseniz kurgu durur, dönünce kaldığı yerden sürer.',
     unexpected: 'Beklenmeyen bir hata oluştu. Sayfayı yenileyip yeniden deneyin.',
     isFull: 'Cihazda yer kalmadı. Eski projeleri silip yeniden deneyin.',
