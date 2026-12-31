@@ -31,18 +31,23 @@ jobs:
 
   # Gerçek FFmpeg ve gerçek render. Chrome Headless Shell'i Remotion kendisi indirir.
   test:
-    name: Birim ve entegrasyon testleri (${{ matrix.os }})
+    name: Birim ve entegrasyon testleri (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
+        node: [22]
+        include:
+          # Node'un kendi sitesi bugün bu sürümü öneriyor.
+          - os: ubuntu-24.04
+            node: 26
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm test
