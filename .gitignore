@@ -3,6 +3,7 @@ node_modules/
 .remotion/
 /web/dist/
 /web/instruments/
+.netlify/
 next-env.d.ts
 *.tsbuildinfo
 

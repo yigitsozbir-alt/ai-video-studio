@@ -7,9 +7,12 @@ import { LoadingScreen } from '@/editor/LoadingScreen';
 import { FilmPage } from '@/film/FilmPage';
 import { HomePage } from '@/home/HomePage';
 import { Button } from '@/ui/Button';
-import { LogoMark } from '@/ui/Logo';
 import { Notice } from '@/ui/Notice';
+import { isInClaude } from './capability.ts';
+import { Door } from './Door.tsx';
+import { Message } from './Message.tsx';
 import { useAddress } from './next/navigation.ts';
+import { useVisit } from './site/visit.ts';
 import { start, type Start } from './start.ts';
 
 declare const VERSION: string;
@@ -18,9 +21,7 @@ const TITLE = 'AI Video Studio';
 
 export function App() {
   const [app, setApp] = useState<Start>({ state: 'starting' });
-  useEffect(() => {
-    void start(false).then(setApp);
-  }, []);
+  useEffect(() => start(false, setApp), []);
 
   if (app.state === 'starting') return null;
   if (app.state === 'unsupported') {
@@ -30,14 +31,24 @@ export function App() {
       </Message>
     );
   }
+  if (app.state === 'failed') {
+    return (
+      <Message title="Uygulama açılamadı" action={<Button onClick={() => window.location.reload()}>Yeniden dene</Button>}>
+        Tarayıcı, dosyaların durduğu yeri açamadı. Yeniden deneyin. Olmazsa tarayıcıyı kapatıp açın.
+        <span lang="en" className="mt-3 block text-xs break-words text-faint">
+          {app.details}
+        </span>
+      </Message>
+    );
+  }
   if (app.state === 'elsewhere') {
     return (
-      <Message title="Uygulama başka bir sekmede açık" action={<Button onClick={() => void start(true).then(setApp)}>Burada kullan</Button>}>
+      <Message title="Uygulama başka bir sekmede açık" action={<Button onClick={() => start(true, setApp)}>Burada kullan</Button>}>
         Dosyalar karışmasın diye aynı anda tek sekmede çalışır.
       </Message>
     );
   }
-  return (
+  const page = (
     <>
       {!app.isLasting() && (
         <div className="mx-auto max-w-6xl px-4 pt-3 sm:px-8">
@@ -47,6 +58,7 @@ export function App() {
       <Page />
     </>
   );
+  return isInClaude() ? page : <Door>{page}</Door>;
 }
 
 function Page() {
@@ -70,11 +82,21 @@ function Page() {
   return <NotFound />;
 }
 
+const money = (dollars: number) => dollars.toLocaleString('tr-TR', { style: 'currency', currency: 'USD' });
+
 function Home({ projects }: { projects: ProjectSummary[] }) {
+  const site = useVisit(({ visit }) => (visit?.state === 'open' && visit.site.model ? visit.site : null));
   return (
     <>
       <HomePage projects={projects} />
-      <p className="pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center text-xs text-faint">Sürüm {VERSION}</p>
+      <footer className="grid gap-1 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center text-xs text-faint tabular-nums">
+        {site && (
+          <p>
+            Claude için son 31 günde {money(site.spent)} harcandı{site.limit !== null && `, sınır ${money(site.limit)}`}
+          </p>
+        )}
+        <p>Sürüm {VERSION}</p>
+      </footer>
     </>
   );
 }
@@ -111,16 +133,5 @@ function Loaded<Data>({ load, show, titleOf }: LoadedProps<Data>) {
     <Message title="Sayfa açılamadı" action={<Button onClick={() => window.location.reload()}>Yenile</Button>}>
       {messageOf(result.error)}
     </Message>
-  );
-}
-
-function Message({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
-  return (
-    <main className="grid min-h-dvh place-content-center justify-items-center gap-2 px-6 text-center">
-      <LogoMark />
-      <h1 className="mt-3 text-lg font-medium text-balance">{title}</h1>
-      <p className="max-w-sm text-sm leading-6 text-pretty text-soft">{children}</p>
-      {action && <div className="mt-4">{action}</div>}
-    </main>
   );
 }

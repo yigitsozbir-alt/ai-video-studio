@@ -123,10 +123,12 @@ test('says what is wrong with a file and works with the others', async ({ page, 
   await expect(page.getByText('0:03')).toBeVisible();
 });
 
-test('does not promise a film where Claude cannot be asked', async ({ page, phone }) => {
+test('does not promise a film where Claude cannot be asked', async ({ page, phone, problems }) => {
   phone.isInClaude = false;
   await page.goto('/');
   await choose(button(page, 'Dosya seç'), await footageFor(phone));
   await projectOf(page);
   await expect(page.getByText('Kurguyu Claude yapıyor, ama bu sayfa ona ulaşamıyor.')).toBeVisible();
+  // Browsers report that nobody answers there.
+  expect(problems.splice(0).filter((problem) => !problem.includes('404 (Not Found)'))).toEqual([]);
 });

@@ -289,14 +289,11 @@ describe('answers of an edit', () => {
 
   it('are forgotten when they are what is wrong', async () => {
     app.answer = numbered;
-    await expect(keepingAnswers(folder, async () => work(['bir']).then(() => Promise.reject(new ClaudeError('Olmadı.'))))).rejects.toThrow('Olmadı.');
-    expect(await kept()).toEqual([]);
-
-    const broken = () => keepingAnswers(folder, async () => work(['bir']).then(() => Promise.reject(new Error('Çizilemedi.'))));
-    await expect(broken()).rejects.toThrow('Çizilemedi.');
+    const broken = () => keepingAnswers(folder, async () => work(['bir']).then(() => Promise.reject(new ClaudeError('Olmadı.'))));
+    await expect(broken()).rejects.toThrow('Olmadı.');
     expect(await kept()).toHaveLength(1);
     // The second time nothing new was said, so the same would happen for ever.
-    await expect(broken()).rejects.toThrow('Çizilemedi.');
+    await expect(broken()).rejects.toThrow('Olmadı.');
     expect(await kept()).toEqual([]);
   });
 

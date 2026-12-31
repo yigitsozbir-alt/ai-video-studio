@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from '../node/timers.ts';
 import { DiskError } from './disk.ts';
 import type { Change, Store, Stored } from './page-disk.ts';
 
@@ -5,6 +6,9 @@ import type { Change, Store, Stored } from './page-disk.ts';
 
 const NAMES = 'names';
 const CONTENTS = 'contents';
+
+/** Times that the database is asked before it is given up. */
+const TRIES = 3;
 
 export class IndexedDbStore implements Store {
   readonly #name: string;
@@ -14,14 +18,35 @@ export class IndexedDbStore implements Store {
     this.#name = name;
   }
 
-  /** Throws where nothing can be stored, as in some private windows. */
-  static async open(name: string): Promise<IndexedDbStore> {
+  /**
+   * Null where nothing can be stored, as in some private windows. Throws where
+   * something was stored before and cannot be reached now, because an empty app
+   * would look as if everything had been deleted.
+   */
+  static async open(name: string): Promise<IndexedDbStore | null> {
     const store = new IndexedDbStore(name);
-    // Some browsers have a database that does not take files.
-    await store.keep('trial', new Blob(['trial']));
-    if ((await (await store.contents('trial')).text()) !== 'trial') throw new Error('The database does not keep files');
-    await store.change({ put: [], remove: [], drop: ['trial'] });
-    return store;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        if ((await store.#run('readonly', NAMES, (names) => names.count())) === 0) await store.#tryOut();
+        rememberToHaveStored(name);
+        return store;
+      } catch (error) {
+        if (attempt < TRIES) {
+          await sleep(250 * attempt);
+          continue;
+        }
+        if (hasStored(name)) throw error;
+        console.warn('Nothing can be stored here:', error);
+        return null;
+      }
+    }
+  }
+
+  /** Some browsers have a database that does not take files. */
+  async #tryOut(): Promise<void> {
+    await this.keep('trial', new Blob(['trial']));
+    if ((await (await this.contents('trial')).text()) !== 'trial') throw new Error('The database does not keep files');
+    await this.change({ put: [], remove: [], drop: ['trial'] });
   }
 
   async load(): Promise<{ stored: Stored[]; contents: string[] }> {
@@ -33,6 +58,7 @@ export class IndexedDbStore implements Store {
   }
 
   async change({ put, remove, drop }: Change): Promise<void> {
+    await untilReadable();
     await this.#during('readwrite', [NAMES, CONTENTS], (transaction) => {
       const names = transaction.objectStore(NAMES);
       const contents = transaction.objectStore(CONTENTS);
@@ -43,6 +69,7 @@ export class IndexedDbStore implements Store {
   }
 
   async keep(id: string, contents: Blob): Promise<void> {
+    await untilReadable();
     await this.#run('readwrite', CONTENTS, (all) => all.put(contents, id));
   }
 
@@ -104,5 +131,37 @@ export class IndexedDbStore implements Store {
         resolve(database);
       };
     });
+  }
+}
+
+/**
+ * In a page that is being left Safari lets everything fail that is being read,
+ * and the app would write down that its files are broken. So nothing is written
+ * as long as even this cannot be read. Usually the page is gone a moment later.
+ */
+async function untilReadable(): Promise<void> {
+  for (;;) {
+    try {
+      await new Blob(['?']).text();
+      return;
+    } catch {
+      await sleep(250);
+    }
+  }
+}
+
+function rememberToHaveStored(name: string): void {
+  try {
+    localStorage.setItem(`${name}:stored`, 'yes');
+  } catch {
+    // Then it is taken for a browser that does not store anything.
+  }
+}
+
+function hasStored(name: string): boolean {
+  try {
+    return localStorage.getItem(`${name}:stored`) !== null;
+  } catch {
+    return false;
   }
 }

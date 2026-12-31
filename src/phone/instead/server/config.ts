@@ -1,4 +1,5 @@
 import type { config as server } from '../../../server/config.ts';
+import { isInClaude } from '../../capability.ts';
 
 /** The settings in a browser. Nobody has to set anything there. */
 export const config = {
@@ -10,7 +11,10 @@ export const config = {
   transcriber: null,
   claudeModel: 'claude',
   claudeEffort: 'high',
-  claudeConcurrency: 2,
+  /** Claude’s app answers two questions at a time. */
+  get claudeConcurrency() {
+    return isInClaude() ? 2 : 4;
+  },
   claudePictures: 300,
   editConcurrency: 1,
   renderConcurrency: 1,

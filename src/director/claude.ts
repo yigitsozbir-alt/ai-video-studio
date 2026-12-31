@@ -5,13 +5,18 @@ import type {
   BetaContentBlockParam,
   BetaMessage,
   BetaMessageParam,
+  BetaMessageStreamParams,
+  BetaRawMessageStreamEvent,
   BetaTool,
-  BetaUsage,
 } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { z } from 'zod';
-import type { Cost, Effort } from '../core/edit.ts';
+import type { Effort } from '../core/edit.ts';
 import { config } from '../server/config.ts';
+import { CostMeter } from './cost.ts';
+import { ClaudeError, Refusal } from './errors.ts';
+
+export { ClaudeError, Refusal };
 
 /** Everything that is said to Claude goes through here: repeats, refusals, errors and what it costs. */
 
@@ -25,23 +30,10 @@ export type Tool = BetaTool;
  */
 const FALLBACK = { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } as const;
 
-/** Answers without a stream have to be short enough to arrive before connections time out. */
-const MOST_AT_ONCE = 20_000;
+/** Answers of a fixed shape are never longer than this. */
+const MOST_TOKENS = 20_000;
 /** Repeats in a row of an answer that arrived broken. */
 const REPEATS = 2;
-
-export class ClaudeError extends Error {
-  /** What Claude or the connection said about it. */
-  readonly details: string | null;
-
-  constructor(message: string, details: string | null = null) {
-    super(message);
-    this.details = details;
-  }
-}
-
-/** Claude does not want to work with what it was shown. Asking again would not change that. */
-export class Refusal extends ClaudeError {}
 
 interface AskOptions<Schema extends z.ZodType> {
   system: string;
@@ -61,44 +53,48 @@ interface TurnOptions {
   onDraft?: (tool: string, json: string) => void;
 }
 
+interface ClaudeOptions {
+  model: string;
+  signal: AbortSignal;
+  client?: Anthropic;
+  /** Turns an error of the API into one that says what to do about it. */
+  explain?: (error: unknown, model: string) => Error;
+}
+
 export class Claude {
   readonly model: string;
   readonly cost = new CostMeter();
   readonly #client: Anthropic;
   readonly #signal: AbortSignal;
+  readonly #explain: NonNullable<ClaudeOptions['explain']>;
 
-  constructor({ model, signal, client }: { model: string; signal: AbortSignal; client?: Anthropic }) {
+  constructor({ model, signal, client, explain: words = explain }: ClaudeOptions) {
     this.model = model;
     this.#signal = signal;
+    this.#explain = words;
     // Busy moments and rate limits are waited out by the client itself.
     this.#client = client ?? new Anthropic({ maxRetries: 6, timeout: config.claudeTimeout });
   }
 
   /** Costs nothing. Finds out whether there is a key, and whether it may use the model. */
   async check(): Promise<void> {
-    await this.#explained(() => this.#client.models.retrieve(this.model, {}, { signal: this.#signal, maxRetries: 2 }));
+    try {
+      await this.#client.models.retrieve(this.model, {}, { signal: this.#signal, maxRetries: 2 });
+    } catch (error) {
+      this.#signal.throwIfAborted();
+      throw this.#explain(error, this.model);
+    }
   }
 
   /** A question with an answer of a fixed shape. */
-  async ask<Schema extends z.ZodType>({ system, content, schema, effort, maxTokens = MOST_AT_ONCE }: AskOptions<Schema>): Promise<z.infer<Schema>> {
+  async ask<Schema extends z.ZodType>({ system, content, schema, effort, maxTokens = MOST_TOKENS }: AskOptions<Schema>): Promise<z.infer<Schema>> {
     const { type, schema: shape } = betaZodOutputFormat(schema);
     for (let attempt = 0; ; attempt += 1) {
-      const message = await this.#explained(() =>
-        this.#client.beta.messages.create(
-          {
-            ...FALLBACK,
-            betas: [...FALLBACK.betas],
-            model: this.model,
-            max_tokens: maxTokens,
-            system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
-            messages: [{ role: 'user', content }],
-            output_config: { effort, format: { type, schema: shape } },
-          },
-          { signal: this.#signal },
-        ),
-      );
-      this.cost.add(message.model, message.usage);
-      if (message.stop_reason === 'refusal') throw refusal(message);
+      const message = await this.#message(system, {
+        max_tokens: maxTokens,
+        messages: [{ role: 'user', content }],
+        output_config: { effort, format: { type, schema: shape } },
+      });
       const answer = message.stop_reason === 'end_turn' ? schema.safeParse(jsonOf(message)) : null;
       if (answer?.success) return answer.data;
       if (attempt === REPEATS) {
@@ -109,33 +105,45 @@ export class Claude {
   }
 
   /** The next message of a conversation with tools. The caller adds it to the conversation. */
-  async turn({ system, tools, messages, effort, maxTokens, onDraft }: TurnOptions): Promise<BetaMessage> {
+  turn({ system, tools, messages, effort, maxTokens, onDraft }: TurnOptions): Promise<BetaMessage> {
+    let [tool, json] = ['', ''];
+    return this.#message(
+      system,
+      {
+        ...{ max_tokens: maxTokens, tools, messages, output_config: { effort } },
+        // Everything so far is read from the cache with the next message.
+        cache_control: { type: 'ephemeral' },
+      },
+      (event) => {
+        if (event.type === 'content_block_start' && event.content_block.type === 'tool_use') {
+          [tool, json] = [event.content_block.name, ''];
+        } else if (event.type === 'content_block_delta' && event.delta.type === 'input_json_delta') {
+          json += event.delta.partial_json;
+          onDraft?.(tool, json);
+        }
+      },
+    );
+  }
+
+  /** Asks, and waits until all of the answer has arrived. */
+  async #message(
+    system: string,
+    request: Omit<BetaMessageStreamParams, 'model' | 'system' | 'betas' | 'fallbacks'>,
+    onEvent?: (event: BetaRawMessageStreamEvent) => void,
+  ): Promise<BetaMessage> {
     for (let attempt = 0; ; attempt += 1) {
       try {
         const stream = this.#client.beta.messages.stream(
           {
             ...FALLBACK,
+            ...request,
             betas: [...FALLBACK.betas],
             model: this.model,
-            max_tokens: maxTokens,
             system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
-            tools,
-            messages,
-            output_config: { effort },
-            // Everything so far is read from the cache with the next message.
-            cache_control: { type: 'ephemeral' },
           },
           { signal: this.#signal },
         );
-        let [tool, json] = ['', ''];
-        stream.on('streamEvent', (event) => {
-          if (event.type === 'content_block_start' && event.content_block.type === 'tool_use') {
-            [tool, json] = [event.content_block.name, ''];
-          } else if (event.type === 'content_block_delta' && event.delta.type === 'input_json_delta') {
-            json += event.delta.partial_json;
-            onDraft?.(tool, json);
-          }
-        });
+        if (onEvent) stream.on('streamEvent', onEvent);
         const message = await stream.finalMessage();
         this.cost.add(message.model, message.usage);
         if (message.stop_reason === 'refusal') throw refusal(message);
@@ -143,19 +151,10 @@ export class Claude {
         if (attempt === REPEATS) throw new ClaudeError('Claude yanıtını tamamlayamadı.', 'schema_enforcement_failed');
       } catch (error) {
         this.#signal.throwIfAborted();
-        // The failed answer was never added to the conversation, so asking again is safe.
-        if (attempt === REPEATS || !isBroken(error)) throw explain(error, this.model);
+        // The failed answer was never added to a conversation, so asking again is safe.
+        if (attempt === REPEATS || !isBroken(error)) throw this.#explain(error, this.model);
         await sleep(2000 * (attempt + 1), undefined, { signal: this.#signal });
       }
-    }
-  }
-
-  async #explained<Result>(run: () => Promise<Result>): Promise<Result> {
-    try {
-      return await run();
-    } catch (error) {
-      this.#signal.throwIfAborted();
-      throw explain(error, this.model);
     }
   }
 }
@@ -225,37 +224,4 @@ export function explain(error: unknown, model: string): Error {
   if (status === 429) return new ClaudeError('Claude hesabının kullanım sınırına ulaşıldı. Biraz bekleyip yeniden deneyin.', details);
   if (status === undefined || status >= 500) return new ClaudeError('Claude şu anda yanıt veremiyor. Biraz sonra yeniden deneyin.', details);
   return new ClaudeError('Claude isteği kabul etmedi.', details);
-}
-
-/* ------------------------------------------------------------------ */
-/* Cost                                                                */
-/* ------------------------------------------------------------------ */
-
-/** Dollars for a million tokens. Models that are missing here are counted, but not priced. */
-const PRICES: Record<string, { input: number; output: number; read: number; write: number } | undefined> = {
-  'claude-fable-5-2': { input: 8, output: 40, read: 0.2, write: 10 },
-  'claude-opus-5-6': { input: 4, output: 20, read: 0.2, write: 5 },
-  'claude-sonnet-5-6': { input: 2, output: 10, read: 0.1, write: 2.5 },
-};
-
-export class CostMeter {
-  #cost: Cost = { requests: 0, input: 0, output: 0, dollars: 0 };
-
-  add(model: string, usage: Pick<BetaUsage, 'input_tokens' | 'output_tokens' | 'cache_read_input_tokens' | 'cache_creation_input_tokens'>): void {
-    const { input_tokens: fresh, output_tokens: output } = usage;
-    const [read, written] = [usage.cache_read_input_tokens ?? 0, usage.cache_creation_input_tokens ?? 0];
-    const price = PRICES[model];
-    const { requests, dollars } = this.#cost;
-    const added = price ? (fresh * price.input + output * price.output + read * price.read + written * price.write) / 1e6 : null;
-    this.#cost = {
-      requests: requests + 1,
-      input: this.#cost.input + fresh + read + written,
-      output: this.#cost.output + output,
-      dollars: dollars === null || added === null ? null : dollars + added,
-    };
-  }
-
-  get total(): Cost {
-    return { ...this.#cost };
-  }
 }

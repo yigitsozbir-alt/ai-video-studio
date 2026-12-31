@@ -34,9 +34,11 @@ export interface Turn extends Said {
 
 export interface Script {
   /** Answers a question whose answer has a fixed shape, now or later. The usual answers do when that is undefined. */
-  ask?: (question: Question) => unknown;
+  ask?: (question: Question, model?: string) => unknown;
   /** What the director does next. */
   turn: (turn: Turn) => Call[] | Promise<Call[]>;
+  /** Waited for in the middle of every answer that is streamed. */
+  pause?: () => Promise<void>;
 }
 
 /** An answer in which a safety check stopped the model. */
@@ -55,7 +57,7 @@ export class Failure extends Error {
 }
 
 const KEY = 'test-key';
-const MODELS = ['claude-opus-5-6', 'claude-sonnet-5-6'];
+const MODELS = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-4-8'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- requests are checked by hand here */
@@ -66,6 +68,10 @@ export class FakeClaude {
   /** Every request that was answered. */
   readonly questions: Question[] = [];
   readonly turns: Turn[] = [];
+  /** The model and the effort that were asked for. */
+  readonly wanted: Array<{ model: string; effort: string }> = [];
+  /** Netlify passes on what everybody may use, and nothing that has to be asked for with a header. */
+  isNetlify = false;
   readonly #server: Server;
   #count = 0;
 
@@ -100,6 +106,7 @@ export class FakeClaude {
   forget(): void {
     this.questions.length = 0;
     this.turns.length = 0;
+    this.wanted.length = 0;
   }
 
   async stop(): Promise<void> {
@@ -121,7 +128,10 @@ export class FakeClaude {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
     const body: Json = JSON.parse(Buffer.concat(chunks).toString());
-    await check(body, String(request.headers['anthropic-beta'] ?? ''));
+    const betas = String(request.headers['anthropic-beta'] ?? '');
+    if (this.isNetlify && betas) throw invalid('anthropic-beta: not passed on');
+    await check(body, betas);
+    this.wanted.push({ model: body.model, effort: body.output_config.effort });
 
     const said = saidSince(body.messages);
     let content: Json[];
@@ -129,7 +139,7 @@ export class FakeClaude {
     if (body.output_config.format) {
       const question: Question = { ...said, fields: Object.keys(body.output_config.format.schema.properties) };
       this.questions.push(question);
-      const answer = (await this.script.ask?.(question)) ?? usualAnswer(question);
+      const answer = (await this.script.ask?.(question, body.model)) ?? usualAnswer(question);
       if (answer === REFUSAL) [content, stop] = [[], 'refusal'];
       else content = [{ type: 'text', text: JSON.stringify(answer) }];
     } else {
@@ -145,7 +155,7 @@ export class FakeClaude {
       ...{ id: `msg_${(this.#count += 1)}`, type: 'message', role: 'assistant', model: body.model, content },
       ...{ stop_reason: stop, stop_sequence: null, stop_details: stop === 'refusal' ? { type: 'refusal', category: 'test', explanation: 'No.' } : null, usage },
     };
-    if (body.stream) stream(response, message);
+    if (body.stream) await stream(response, message, this.script.pause);
     else send(response, message);
   }
 }
@@ -157,18 +167,20 @@ function send(response: ServerResponse, body: unknown): void {
   response.end(JSON.stringify(body));
 }
 
-function stream(response: ServerResponse, message: Json): void {
+async function stream(response: ServerResponse, message: Json, pause?: () => Promise<void>): Promise<void> {
   response.writeHead(200, { 'content-type': 'text/event-stream' });
   const event = (data: Json) => response.write(`event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`);
   event({ type: 'message_start', message: { ...message, content: [], stop_reason: null } });
   for (const [index, block] of message.content.entries()) {
-    const isTool = block.type === 'tool_use';
-    event({ type: 'content_block_start', index, content_block: isTool ? { ...block, input: {} } : { ...block, signature: '' } });
-    if (!isTool) event({ type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: block.signature } });
-    const json = isTool ? JSON.stringify(block.input) : '';
-    for (let at = 0; at < json.length; at += 200) {
-      event({ type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: json.slice(at, at + 200) } });
-    }
+    const { empty, whole, delta } = {
+      thinking: { empty: { signature: '' }, whole: block.signature, delta: (signature: string) => ({ type: 'signature_delta', signature }) },
+      text: { empty: { text: '' }, whole: block.text, delta: (text: string) => ({ type: 'text_delta', text }) },
+      tool_use: { empty: { input: {} }, whole: JSON.stringify(block.input), delta: (json: string) => ({ type: 'input_json_delta', partial_json: json }) },
+    }[block.type as 'thinking' | 'text' | 'tool_use'];
+    event({ type: 'content_block_start', index, content_block: { ...block, ...empty } });
+    const size = block.type === 'thinking' ? whole.length : 200;
+    for (let at = 0; at < whole.length; at += size) event({ type: 'content_block_delta', index, delta: delta(whole.slice(at, at + size)) });
+    await pause?.();
     event({ type: 'content_block_stop', index });
   }
   event({ type: 'message_delta', delta: { stop_reason: message.stop_reason, stop_sequence: null, stop_details: message.stop_details }, usage: message.usage });

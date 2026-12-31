@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { usualAnswer, type Question, type Script, type Turn } from '../support/claude.ts';
 import { makeVideo, temporaryDirectory } from '../support/media.ts';
+import type { Site } from '../support/site.ts';
 import { keepOutOfStatistics, LIMITS, openInClaude } from './in-claude.ts';
 
 /** The page of `npm run build:web`, opened in Claude's app, with a test in the place of Claude. */
@@ -28,9 +29,13 @@ export class Phone {
   script: Script;
   /** Whether the page is opened in Claude's app, which offers more to it than a browser. */
   isInClaude = true;
+  /** What asks Claude for the page where it is not. Otherwise its address only gives out files. */
+  site: Site | null = null;
   /** Every question that was answered. */
   readonly questions: Question[] = [];
   readonly turns: Turn[] = [];
+  /** How often the page itself was fetched. */
+  visits = 0;
   /** Films that were handed over to the phone. */
   readonly saved: string[] = [];
   /** What scripts of the test told from inside of the page. */
@@ -98,7 +103,10 @@ export class Phone {
       send('text/plain', '');
     } else if (pathname.startsWith('/test/files/')) {
       send('application/octet-stream', await readFile(path.join(this.folder, path.basename(decodeURIComponent(pathname)))));
+    } else if (this.site && /^\/claude(\/|$)/.test(pathname)) {
+      this.site.answer(request, response);
     } else if (pathname === '/') {
+      this.visits += 1;
       const page = await readFile(path.join(PAGE, 'index.html'), 'utf8');
       const scripts = [`(${keepOutOfStatistics})();`, ...(this.isInClaude ? [`(${openInClaude})(${JSON.stringify(LIMITS)});`] : []), ...this.#scripts];
       send(TYPES['.html']!, page.replace('<head>', () => `<head><script>${scripts.join('\n')}</script>`));

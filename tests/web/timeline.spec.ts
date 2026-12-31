@@ -1,6 +1,6 @@
 import { readFrames, readSound, tone, toneLevel } from '../support/media.ts';
 import { add, clipsOf, deselect, goTo, openTimeline, pick } from '../support/studio.ts';
-import { button, expect, press, previewOf, range, readPicture, test } from './page.ts';
+import { button, expect, press, previewOf, range, readPicture, test, whenThreadsRest } from './page.ts';
 
 /** Looking at the timeline and correcting it by hand, without a server. */
 
@@ -31,6 +31,7 @@ test('the MP4 shows what the timeline showed', async ({ page, phone }) => {
   });
 
   await test.step('the preview is exact to the frame', async () => {
+    await whenThreadsRest(page);
     for (const [frame, picture] of [[29, '1:29'], [30, '1:60'], [59, '1:89'], [60, '2:0']] as const) {
       await goTo(page, frame);
       await expect.poll(() => readPicture(previewOf(page))).toBe(picture);
@@ -81,6 +82,24 @@ test('a copy has a life of its own', async ({ page, phone }) => {
   await page.goto('/');
   await press(cards.getByRole('link'));
   await press(page.getByRole('link', { name: 'Timeline’da aç' }));
+  await whenThreadsRest(page);
   await goTo(page, 45);
   await expect.poll(() => readPicture(previewOf(page))).toBe('1:45');
+});
+
+test('the preview is exact while a thread is looking at the footage', async ({ page, phone, browserName }) => {
+  test.skip(browserName === 'webkit' && process.platform === 'linux', 'See whenThreadsRest');
+  await openTimeline(page, [
+    await phone.video('bir.mp4', { id: 1, frames: 90 }),
+    ...(await Promise.all([2, 3, 4].map((id) => phone.video(`${id}.mp4`, { id, frames: 900, width: 1280, height: 720 })))),
+  ]);
+  await add(page, 'bir.mp4');
+  await deselect(page);
+  const wrong: string[] = [];
+  for (let jump = 1; jump <= 30; jump += 1) {
+    const frame = (jump * 37) % 90;
+    await goTo(page, frame);
+    await expect.poll(() => readPicture(previewOf(page)), { timeout: 3000 }).toBe(`1:${frame}`).catch((error: unknown) => wrong.push(String(error)));
+  }
+  expect(wrong).toEqual([]);
 });
