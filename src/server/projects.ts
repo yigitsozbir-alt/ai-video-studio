@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, rm } from 'node:fs/promises';
 import { assetOf, createDocument, documentDuration, documentSchema, type ProjectDocument } from '../core/document.ts';
 import { createId } from '../core/ids.ts';
-import type { ProjectSummary, StoredProject } from '../core/project.ts';
+import type { ProjectSummary, StoredProject, TimelineSave } from '../core/project.ts';
 import { HttpError } from './errors.ts';
 import { listDirectory, readJson, writeJson } from './files.ts';
 import { withLock } from './lock.ts';
@@ -69,24 +69,24 @@ export async function createProject(name: string, document?: ProjectDocument): P
 }
 
 /**
- * Saves only if nobody else saved since `baseRevision`. Otherwise the caller
- * gets the newer version back and decides, so no edit is lost silently.
+ * Saves only if nobody else saved since the timeline was made. Otherwise the
+ * caller gets the newer version back and decides, so no edit is lost silently.
  */
 export async function saveProject(
   projectId: string,
-  document: ProjectDocument,
-  baseRevision: number,
+  { document, baseRevision, saveId, after }: TimelineSave,
 ): Promise<StoredProject> {
   return withLock(projectLock(projectId), async () => {
     const current = await getProject(projectId);
-    if (current.revision !== baseRevision) {
+    // It arrived before, only the answer got lost.
+    if (current.saveId === saveId) return current;
+    const isFromSamePage = typeof current.saveId === 'string' && after.includes(current.saveId);
+    if (current.revision !== baseRevision && !isFromSamePage) {
       throw new HttpError(409, 'project_conflict', 'Proje başka bir yerde değiştirilmiş.', { project: current });
     }
     const next: StoredProject = {
       ...current,
-      revision: current.revision + 1,
-      updatedAt: new Date().toISOString(),
-      document,
+      ...{ revision: current.revision + 1, saveId, updatedAt: new Date().toISOString(), document },
     };
     await writeJson(paths.projectFile(projectId), next);
     return next;
@@ -106,7 +106,8 @@ export async function replaceDocument(
     const { document, editId } = await change(current);
     const next: StoredProject = {
       ...current,
-      ...{ revision: current.revision + 1, updatedAt: new Date().toISOString(), editId, document: documentSchema.parse(document) },
+      ...{ revision: current.revision + 1, saveId: null, updatedAt: new Date().toISOString() },
+      ...{ editId, document: documentSchema.parse(document) },
     };
     await writeJson(paths.projectFile(projectId), next);
     return next;

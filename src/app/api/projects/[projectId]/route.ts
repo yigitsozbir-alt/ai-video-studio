@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { documentSchema } from '@/core/document';
+import { createId } from '@/core/ids';
+import { MOST_UNANSWERED } from '@/core/project';
 import { cancelPreparation, listAssets } from '@/server/assets';
 import { cancelEdits, isEditing } from '@/server/edits';
 import { cancelExports } from '@/server/exports';
@@ -22,12 +24,16 @@ export const PATCH = route(async (request, { params }: Context) => {
   return Response.json({ project: await renameProject(projectId, name) });
 });
 
-const saveSchema = z.object({ document: documentSchema, baseRevision: z.number().int().min(1) });
+const saveSchema = z.object({
+  document: documentSchema,
+  baseRevision: z.number().int().min(1),
+  saveId: z.string().min(1).max(64).default(() => createId()),
+  after: z.array(z.string().max(64)).max(MOST_UNANSWERED).default([]),
+});
 
 export const PUT = route(async (request, { params }: Context) => {
   const { projectId } = await params;
-  const { document, baseRevision } = await readBody(request, saveSchema);
-  const { revision, updatedAt } = await saveProject(projectId, document, baseRevision);
+  const { revision, updatedAt } = await saveProject(projectId, await readBody(request, saveSchema));
   return Response.json({ revision, updatedAt });
 });
 

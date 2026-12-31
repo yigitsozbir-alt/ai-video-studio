@@ -21,6 +21,8 @@ interface WishFormProps {
   /** Without them everything is up to the text. */
   hasOptions?: boolean;
   isBusy?: boolean;
+  /** The wish is on its way already, so nothing that is written now would arrive. */
+  isReadOnly?: boolean;
   /** Set while the files are still being sent. Takes the wish back. */
   onStopWaiting?: () => void;
   problem?: EditError | null;
@@ -49,7 +51,7 @@ const lengthName = (seconds: number) =>
 
 /** Where somebody says what the film should be like. */
 export function WishForm(props: WishFormProps) {
-  const { wish, onChange, onSubmit, onStopWaiting, onDriveLinks, isBusy = false } = props;
+  const { wish, onChange, onSubmit, onStopWaiting, onDriveLinks, isBusy = false, isReadOnly = false } = props;
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const [isMissing, setIsMissing] = useState(false);
@@ -85,6 +87,7 @@ export function WishForm(props: WishFormProps) {
         value={wish.request}
         rows={props.hasOptions ? 5 : 3}
         maxLength={MOST_REQUEST}
+        readOnly={isReadOnly}
         placeholder={props.placeholder}
         aria-invalid={isMissing && isEmpty}
         aria-describedby={isMissing && isEmpty ? `${id}-missing` : undefined}
@@ -92,7 +95,7 @@ export function WishForm(props: WishFormProps) {
         onPaste={(event) => {
           const text = event.clipboardData.getData('text');
           // Somebody who pastes nothing but links means the files behind them.
-          if (!onDriveLinks || text.trim() === '' || text.split(/\s+/).filter(Boolean).length > driveLinksIn(text).length) return;
+          if (!onDriveLinks || isReadOnly || text.trim() === '' || text.split(/\s+/).filter(Boolean).length > driveLinksIn(text).length) return;
           event.preventDefault();
           onDriveLinks(text, false);
         }}
@@ -125,7 +128,7 @@ export function WishForm(props: WishFormProps) {
           </button>
         </p>
       )}
-      {props.examples && isEmpty && (
+      {props.examples && isEmpty && !isReadOnly && (
         <p className="mt-2 flex flex-wrap items-center gap-x-1 text-sm text-faint">
           Örnekler:
           {props.examples.map(({ name, text }) => (
@@ -143,7 +146,7 @@ export function WishForm(props: WishFormProps) {
           ))}
         </p>
       )}
-      {props.hasOptions && <Options wish={wish} onChange={onChange} />}
+      {props.hasOptions && <Options {...{ wish, onChange, isReadOnly }} />}
       {props.problem && <Notice message={props.problem.message} detail={props.problem.detail} className="mt-4" />}
       {props.failure && <Notice message={props.failure.message} detail={props.failure.detail} className="mt-4" />}
       {onStopWaiting ? (
@@ -168,7 +171,7 @@ export function WishForm(props: WishFormProps) {
   );
 }
 
-function Options({ wish, onChange }: Pick<WishFormProps, 'wish' | 'onChange'>) {
+function Options({ wish, onChange, isReadOnly }: Pick<WishFormProps, 'wish' | 'onChange' | 'isReadOnly'>) {
   const automatic = { value: AUTOMATIC, label: 'Otomatik' };
   const yesOrNo = [automatic, { value: 'yes', label: 'Olsun' }, { value: 'no', label: 'Olmasın' }];
   const fromChoice = (choice: string) => (choice === AUTOMATIC ? null : choice === 'yes');
@@ -177,24 +180,28 @@ function Options({ wish, onChange }: Pick<WishFormProps, 'wish' | 'onChange'>) {
     <div className="mt-3 grid grid-cols-2 gap-2 xl:grid-cols-4">
       <Select
         label="Biçim"
+        disabled={isReadOnly}
         value={wish.aspect ?? AUTOMATIC}
         options={[automatic, ...ASPECT_RATIO_IDS.map((value) => ({ value: value as string, label: ASPECT_NAMES[value] }))]}
         onChange={(aspect) => onChange({ aspect: ASPECT_RATIO_IDS.find((value) => value === aspect) ?? null })}
       />
       <Select
         label="Süre"
+        disabled={isReadOnly}
         value={wish.seconds === null ? AUTOMATIC : String(wish.seconds)}
         options={[automatic, ...LENGTHS.map((seconds) => ({ value: String(seconds), label: lengthName(seconds) }))]}
         onChange={(seconds) => onChange({ seconds: seconds === AUTOMATIC ? null : Number(seconds) })}
       />
       <Select
         label="Altyazı"
+        disabled={isReadOnly}
         value={toChoice(wish.captions)}
         options={yesOrNo}
         onChange={(captions) => onChange({ captions: fromChoice(captions) })}
       />
       <Select
         label="Müzik"
+        disabled={isReadOnly}
         value={toChoice(wish.music)}
         options={yesOrNo}
         onChange={(music) => onChange({ music: fromChoice(music) })}

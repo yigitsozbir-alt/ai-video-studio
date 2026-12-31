@@ -4,10 +4,10 @@ import { ACCEPT_ALL, pickFiles } from '@/client/files';
 import type { Asset } from '@/core/asset';
 import { usesAsset } from '@/core/timeline';
 import { DriveDialog } from '@/drive/DriveDialog';
+import { DeleteDialog } from '@/footage/DeleteDialog';
 import { AssetCaption, AssetPicture, TileButton, TurnButton, UploadTile } from '@/footage/tiles';
 import { Button, IconButton } from '@/ui/Button';
 import { cx } from '@/ui/cx';
-import { Dialog, DialogActions } from '@/ui/Dialog';
 import { useEditor, useEditorState } from '../context';
 import { ASSET_DRAG_TYPE } from '../timeline/gestures';
 
@@ -39,7 +39,8 @@ export function MediaPanel({ isCompact = false, onAdded }: MediaPanelProps) {
   };
 
   const remove = (asset: Asset) => {
-    if (usesAsset(editor.document, asset.id)) setDoomed(asset);
+    // One that was never ready is in no film.
+    if (asset.media) setDoomed(asset);
     else void editor.deleteAsset(asset.id);
   };
 
@@ -97,24 +98,13 @@ export function MediaPanel({ isCompact = false, onAdded }: MediaPanelProps) {
         />
       )}
       {doomed && (
-        <Dialog title="Medyayı sil" onClose={() => setDoomed(null)}>
-          <p className="text-sm text-soft">
-            <span className="font-medium break-words text-ink">{doomed.name}</span> timeline’da kullanılıyor. Silerseniz ilgili
-            klipler de kalkar ve bu işlem geri alınamaz.
-          </p>
-          <DialogActions>
-            <Button
-              tone="danger"
-              onClick={() => {
-                void editor.deleteAsset(doomed.id);
-                setDoomed(null);
-              }}
-            >
-              Klipleriyle birlikte sil
-            </Button>
-            <Button onClick={() => setDoomed(null)}>Vazgeç</Button>
-          </DialogActions>
-        </Dialog>
+        <DeleteDialog
+          projectId={editor.projectId}
+          asset={doomed}
+          isOnTimeline={usesAsset(editor.document, doomed.id)}
+          onDelete={() => void editor.deleteAsset(doomed.id)}
+          onClose={() => setDoomed(null)}
+        />
       )}
     </div>
   );

@@ -25,7 +25,7 @@ function ConflictDialog({ theirs }: { theirs: StoredProject }) {
     setIsCopying(true);
     setError(null);
     try {
-      router.push(`/projects/${await editor.copyMine()}`);
+      router.push(`/projects/${await editor.copyMine()}/edit`);
     } catch (failure) {
       setError(messageOf(failure));
       setIsCopying(false);
@@ -34,8 +34,8 @@ function ConflictDialog({ theirs }: { theirs: StoredProject }) {
   return (
     <Dialog title="Proje başka bir yerde değişti">
       <p className="text-sm text-soft">
-        Siz düzenlerken bu proje başka bir sekmede ya da cihazda kaydedildi. Hiçbir sürüm silinmedi. Hangisiyle devam etmek
-        istersiniz?
+        Siz düzenlerken bu proje başka bir sekmede ya da cihazda kaydedildi. Hangi sürümle devam etmek istersiniz? Diğerini
+        açarsanız kendi değişikliklerinize “Geri al” ile dönebilirsiniz.
       </p>
       {error && (
         <p role="alert" className="mt-3 text-sm text-bad">

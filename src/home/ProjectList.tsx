@@ -4,6 +4,7 @@ import { Copy, EllipsisVertical, Film, LoaderCircle, Trash2, type LucideIcon } f
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, messageOf } from '@/client/api';
+import { forgetUnsaved } from '@/client/unsaved';
 import type { ProjectSummary } from '@/core/project';
 import { formatDuration } from '@/core/time';
 import { Button } from '@/ui/Button';
@@ -59,6 +60,7 @@ export function ProjectList({ initial }: { initial: ProjectSummary[] }) {
     setDoomed(null);
     try {
       await api.deleteProject(project.id);
+      forgetUnsaved(project.id);
       setProjects((current) => current.filter(({ id }) => id !== project.id));
     } catch (failure) {
       setError(messageOf(failure));

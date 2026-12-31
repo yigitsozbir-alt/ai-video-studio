@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as copyRoute from '../../src/app/api/projects/[projectId]/copy/route.ts';
@@ -10,6 +10,7 @@ import * as uploadRoute from '../../src/app/api/uploads/[uploadId]/route.ts';
 import * as uploadsRoute from '../../src/app/api/uploads/route.ts';
 import type { MediaMap } from '../../src/core/asset.ts';
 import type { ProjectDocument } from '../../src/core/document.ts';
+import { createId } from '../../src/core/ids.ts';
 import { addAsset } from '../../src/core/timeline.ts';
 import { preparationIdle } from '../../src/server/assets.ts';
 import type { ProjectSummary, StoredProject } from '../../src/core/project.ts';
@@ -31,8 +32,9 @@ afterAll(async () => {
   await remove();
 });
 
-const save = (projectId: string, document: ProjectDocument, baseRevision: number) =>
-  call(projectRoute.PUT, 'PUT', { projectId }, { body: { document, baseRevision } });
+const save = (projectId: string, document: ProjectDocument, baseRevision: number, rest: { saveId?: string; after?: string[] } = {}) =>
+  call(projectRoute.PUT, 'PUT', { projectId }, { body: { document, baseRevision, ...rest } });
+const rename = (projectId: string, name: string) => call(projectRoute.PATCH, 'PATCH', { projectId }, { body: { name } });
 
 const getFile = (projectId: string, assetId: string, file: string, headers?: Record<string, string>) =>
   call(fileRoute.GET, 'GET', { projectId, assetId, file }, { headers });
@@ -63,20 +65,51 @@ describe('projects', () => {
 
   it('refuse to overwrite a newer version', async () => {
     const project = await createProject();
-    const rename = (name: string) => ({ ...project.document, name });
+    const named = (name: string) => ({ ...project.document, name });
 
-    const first = await save(project.id, rename('Bilgisayar'), 1);
+    const first = await save(project.id, named('Bilgisayar'), 1);
     expect(await first.json()).toMatchObject({ revision: 2 });
-    const conflict = await expectFailure(await save(project.id, rename('Telefon'), 1), 409, 'project_conflict');
+    const conflict = await expectFailure(await save(project.id, named('Telefon'), 1), 409, 'project_conflict');
     expect(conflict.project).toMatchObject({ revision: 2, document: { name: 'Bilgisayar' } });
 
     // Once it has seen the newer version, the other device can save again.
-    expect((await save(project.id, rename('Telefon'), conflict.project!.revision)).status).toBe(200);
+    expect((await save(project.id, named('Telefon'), conflict.project!.revision)).status).toBe(200);
+  });
+
+  it('count a save once, also when its answer got lost and it is sent again', async () => {
+    const { id, document } = await createProject();
+    const saveId = createId();
+    for (const attempt of [1, 2]) {
+      const response = await save(id, { ...document, name: 'Bir kez' }, 1, { saveId });
+      expect([attempt, response.status, await response.json()]).toEqual([attempt, 200, expect.objectContaining({ revision: 2 })]);
+    }
+  });
+
+  it('let a page go on from its own save that was never answered, but not from anybody else’s', async () => {
+    const { id, document } = await createProject();
+    const [lost, next, last] = [createId(), createId(), createId()];
+    expect((await save(id, { ...document, name: 'Yanıtsız' }, 1, { saveId: lost })).status).toBe(200);
+    // The page still believes that revision 1 is the newest.
+    const second = await save(id, { ...document, name: 'Sonraki' }, 1, { saveId: next, after: [lost] });
+    expect(await second.json()).toMatchObject({ revision: 3 });
+
+    expect((await save(id, { ...document, name: 'Başkası' }, 3)).status).toBe(200);
+    const refused = await expectFailure(await save(id, document, 1, { saveId: last, after: [lost, next] }), 409, 'project_conflict');
+    expect(refused.project).toMatchObject({ revision: 4, document: { name: 'Başkası' } });
+  });
+
+  it('do not take a new name for the save that came before it', async () => {
+    const { id, document } = await createProject();
+    const [lost, next] = [createId(), createId()];
+    expect((await save(id, document, 1, { saveId: lost })).status).toBe(200);
+    expect((await rename(id, 'Yeni ad')).status).toBe(200);
+    // Otherwise the page would write its old name over it without ever hearing of the new one.
+    const refused = await expectFailure(await save(id, document, 1, { saveId: next, after: [lost] }), 409, 'project_conflict');
+    expect(refused.project).toMatchObject({ revision: 3, document: { name: 'Yeni ad' } });
   });
 
   it('get another name without disturbing the timeline', async () => {
     const { id, document } = await createProject('Eski ad');
-    const rename = (projectId: string, name: string) => call(projectRoute.PATCH, 'PATCH', { projectId }, { body: { name } });
     const { project } = (await (await rename(id, '  Yeni ad ')).json()) as { project: StoredProject };
     expect(project).toMatchObject({ revision: 2, document: { ...document, name: 'Yeni ad' } });
     // Somebody who has it open elsewhere notices.
@@ -124,7 +157,7 @@ describe('projects', () => {
 
 describe('requests from other websites', () => {
   const create = (headers: Record<string, string>) =>
-    call(projectsRoute.POST, 'POST', {}, { body: { name: 'Yabancı' }, headers: { host: 'studio.test', ...headers } });
+    call(projectsRoute.POST, 'POST', {}, { body: { name: 'Yabancı' }, headers: { host: 'studio.local', ...headers } });
 
   it('are refused', async () => {
     await expectFailure(await create({ 'sec-fetch-site': 'cross-site' }), 403, 'foreign_origin');
@@ -135,7 +168,20 @@ describe('requests from other websites', () => {
 
   it('do not affect the app itself', async () => {
     expect((await create({ 'sec-fetch-site': 'same-origin' })).status).toBe(201);
-    expect((await create({ origin: 'http://studio.test' })).status).toBe(201);
+    expect((await create({ origin: 'http://studio.local' })).status).toBe(201);
+  });
+
+  it('are recognised by the name they use, when they pose as the app', async () => {
+    // To the browser it is one website, because its name leads to this computer now.
+    const open = (host: string) => call(projectsRoute.GET, 'GET', {}, { headers: { host, 'sec-fetch-site': 'same-origin' } });
+    const { message } = await expectFailure(await open('evil.example:3000'), 421, 'unknown_host');
+    expect(message).toContain('APP_URL');
+    expect((await open('localhost:3000')).status).toBe(200);
+
+    vi.stubEnv('APP_URL', 'https://video.example.com');
+    expect((await open('video.example.com')).status).toBe(200);
+    await expectFailure(await open('evil.example'), 421, 'unknown_host');
+    vi.stubEnv('APP_URL', '');
   });
 });
 
@@ -219,6 +265,22 @@ describe('uploads', () => {
     expect((await listMedia(projectId)).map(({ name }) => name)).toEqual([...names, 'dört.mp4']);
   });
 
+  it('are cleared away when nothing has arrived for a day, but not while they go on', async () => {
+    const { id: projectId } = await createProject();
+    const [slow, given] = [await startUpload(projectId, video.length), await startUpload(projectId, video.length)];
+    const folder = (uploadId: string) => path.join(root, 'data/uploads', uploadId);
+    const longAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    for (const uploadId of [slow, given]) {
+      expect((await send(uploadId, 0, video.subarray(0, 1000))).status).toBe(200);
+      await utimes(folder(uploadId), longAgo, longAgo);
+    }
+    await utimes(path.join(folder(given), 'data'), longAgo, longAgo);
+
+    await startUpload(projectId, video.length);
+    expect(await uploadOf(await send(slow, 1000, video.subarray(1000)))).toMatchObject({ offset: video.length });
+    await expectFailure(await send(given, 1000, video.subarray(1000)), 404, 'upload_not_found');
+  });
+
   it('refuse what cannot work', async () => {
     const { id: projectId } = await createProject();
     const start = (size: number, project = projectId) =>
@@ -263,6 +325,28 @@ describe('media', () => {
     expect(await listMedia(projectId)).toMatchObject([{ status: 'processing' }]);
     await preparationIdle();
     expect(await listMedia(projectId)).toMatchObject([{ status: 'ready' }]);
+  });
+
+  it('is given up when the server never survives it, until somebody asks again', async () => {
+    const { id: projectId } = await createProject();
+    const { id } = await upload(projectId, video);
+    await preparationIdle();
+    const file = path.join(root, 'data/projects', projectId, 'media', id, 'asset.json');
+    const stored = JSON.parse(await readFile(file, 'utf8')) as object;
+    const after = async (attempts: number) => {
+      await writeFile(file, JSON.stringify({ ...stored, status: 'processing', prepared: null, attempts }));
+      await listMedia(projectId);
+      await preparationIdle();
+      return (await listMedia(projectId))[0]!;
+    };
+    expect((await after(2)).status).toBe('ready');
+    // What counts is how often it was tried in vain.
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ attempts: 0 });
+
+    expect(await after(3)).toMatchObject({ status: 'failed', error: 'Sunucu bu dosya hazırlanırken birkaç kez kapandı.' });
+    await call(assetRoute.POST, 'POST', { projectId, assetId: id });
+    await preparationIdle();
+    expect((await listMedia(projectId))[0]).toMatchObject({ status: 'ready', error: null });
   });
 
   it('is served in ranges and never as the original', async () => {

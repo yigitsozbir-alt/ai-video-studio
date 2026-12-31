@@ -4,10 +4,10 @@ import { useStore } from 'zustand';
 import { ACCEPT_ALL, pickFiles } from '@/client/files';
 import type { Library } from '@/client/library';
 import type { Asset } from '@/core/asset';
+import { DeleteDialog } from '@/footage/DeleteDialog';
 import { AssetCaption, AssetPicture, TileButton, TurnButton, UploadTile } from '@/footage/tiles';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
-import { Dialog, DialogActions } from '@/ui/Dialog';
 import type { Production } from './production';
 import { Splice } from './Splice';
 
@@ -29,10 +29,10 @@ export function FootageTray({ production, onFiles, onOpenDrive }: FootageActions
   const footage = useFootage(library);
   const [doomed, setDoomed] = useState<Asset | null>(null);
 
-  const remove = async (asset: Asset) => {
-    // Whatever goes wrong here goes wrong again when it is deleted, and is told then.
-    if (await production.uses(asset.id).catch(() => false)) setDoomed(asset);
-    else await production.removeAsset(asset.id);
+  const remove = (asset: Asset) => {
+    // One that was never ready is in no film.
+    if (asset.media) setDoomed(asset);
+    else void production.removeAsset(asset.id);
   };
 
   const count = footage.length + uploads.length;
@@ -58,7 +58,7 @@ export function FootageTray({ production, onFiles, onOpenDrive }: FootageActions
               <TileButton
                 label={`${asset.name}: sil`}
                 title="Sil"
-                onClick={() => void remove(asset)}
+                onClick={() => remove(asset)}
                 className="absolute top-1 right-1 bg-black/70 text-ink transition-opacity group-hover:opacity-100 focus-visible:opacity-100 md:pointer-fine:opacity-0"
               >
                 <Trash2 size={14} strokeWidth={1.75} aria-hidden />
@@ -78,24 +78,12 @@ export function FootageTray({ production, onFiles, onOpenDrive }: FootageActions
         ))}
       </ul>
       {doomed && (
-        <Dialog title="Çekimi sil" onClose={() => setDoomed(null)}>
-          <p className="text-sm text-soft">
-            <span className="font-medium break-words text-ink">{doomed.name}</span> kurguda kullanılıyor. Silerseniz ilgili
-            sahneler de timeline’dan kalkar ve dosya geri getirilemez.
-          </p>
-          <DialogActions>
-            <Button
-              tone="danger"
-              onClick={() => {
-                void production.removeAsset(doomed.id);
-                setDoomed(null);
-              }}
-            >
-              Sahneleriyle birlikte sil
-            </Button>
-            <Button onClick={() => setDoomed(null)}>Vazgeç</Button>
-          </DialogActions>
-        </Dialog>
+        <DeleteDialog
+          projectId={production.projectId}
+          asset={doomed}
+          onDelete={() => void production.removeAsset(doomed.id)}
+          onClose={() => setDoomed(null)}
+        />
       )}
     </section>
   );

@@ -113,6 +113,7 @@ export function progressText(job: ExportJob): string {
 
 function JobRow({ job, onRemove, onRetry }: { job: ExportJob; onRemove: () => void; onRetry: () => void }) {
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isAsking, setIsAsking] = useState(false);
   const resolution = RESOLUTIONS.find(({ value }) => value === job.resolution)?.label;
   const isActive = isRunning(job);
   return (
@@ -150,8 +151,27 @@ function JobRow({ job, onRemove, onRetry }: { job: ExportJob; onRemove: () => vo
           </>
         )}
         {job.status === 'failed' && <IconButton icon={RotateCw} label="Yeniden dene" onClick={onRetry} />}
-        {!isActive && <IconButton icon={Trash2} label="Bu videoyu sil" onClick={onRemove} />}
+        {!isActive && (
+          <IconButton
+            icon={Trash2}
+            label="Bu videoyu sil"
+            aria-expanded={isAsking}
+            // Making it again takes a while, so nobody should lose it by a slip.
+            onClick={job.status === 'done' ? () => setIsAsking(!isAsking) : onRemove}
+          />
+        )}
       </div>
+      {isAsking && (
+        <div className="mt-2 flex items-center gap-2">
+          <p role="status" className="min-w-0 flex-1 text-sm text-soft">
+            Bu video silinsin mi?
+          </p>
+          <Button onClick={() => setIsAsking(false)}>Vazgeç</Button>
+          <Button tone="danger" onClick={onRemove}>
+            Sil
+          </Button>
+        </div>
+      )}
       {isActive && (
         <div className="mt-2">
           <Progress value={job.progress} label={`${job.name} oluşturuluyor`} />

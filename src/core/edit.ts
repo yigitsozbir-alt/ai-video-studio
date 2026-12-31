@@ -166,6 +166,16 @@ export interface KeptTimeline {
   seconds: number;
 }
 
+/** Where a file plays. */
+export interface AssetUses {
+  /** On the timeline as it is now. */
+  timeline: boolean;
+  /** Numbers of the edits whose films play it. */
+  versions: number[];
+  /** Timelines that were put aside and play it. */
+  kept: number;
+}
+
 /** Everything about the films of a project. */
 export interface EditList {
   /** Name of the project. */

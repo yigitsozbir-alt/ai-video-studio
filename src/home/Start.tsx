@@ -83,6 +83,7 @@ export function Start() {
             {...{ wish, problem, failure }}
             hasOptions
             isBusy={isOpening}
+            isReadOnly={isOpening}
             label="Nasıl bir video istiyorsunuz?"
             placeholder={WISH_PLACEHOLDER}
             examples={WISH_EXAMPLES}
@@ -112,6 +113,7 @@ export function Start() {
             setDrive(null);
             const production = imported.current;
             if (!production) return;
+            setIsOpening(true);
             production.write({ request: withoutDriveLinks(wish.request, drive.links) });
             if (drive.isReady) void production.start(false);
             goTo(production.projectId);

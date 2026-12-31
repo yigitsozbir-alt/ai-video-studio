@@ -10,9 +10,9 @@ import type {
   LinkResult,
 } from '@/core/drive';
 import type { ProjectDocument } from '@/core/document';
-import type { Brief, EditError, EditJob, EditList, EditUpdate } from '@/core/edit';
+import type { AssetUses, Brief, EditError, EditJob, EditList, EditUpdate } from '@/core/edit';
 import type { ExportJob, ExportQuality, ExportResolution } from '@/core/export';
-import type { ProjectSummary, StoredProject } from '@/core/project';
+import type { ProjectSummary, StoredProject, TimelineSave } from '@/core/project';
 
 /** A failed request. The message is written for the user. */
 export class ApiError extends Error {
@@ -70,7 +70,10 @@ async function request<T>(method: string, path: string, json?: unknown, init?: R
 }
 
 /** Browsers refuse larger bodies on requests that outlive the page. */
-const KEEPALIVE_BYTES = 60_000;
+const MOST_KEEPALIVE = 60_000;
+
+/** Whether a save arrives even if the page is closed right after it was sent. */
+export const outlivesPage = (save: TimelineSave): boolean => new Blob([JSON.stringify(save)]).size < MOST_KEEPALIVE;
 
 /** Newest save of each project that has not been answered. */
 const saves = new Map<string, Promise<unknown>>();
@@ -82,22 +85,22 @@ export const api = {
   async createProject(name: string) {
     return (await request<{ project: StoredProject }>('POST', '/projects', { name })).project;
   },
-  openProject(projectId: string) {
+  /** Waits for a save that the page before may have left on its way. */
+  async openProject(projectId: string) {
+    await saves.get(projectId)?.catch(() => {});
     return request<{ project: StoredProject; assets: Asset[]; isEditing: boolean }>('GET', `/projects/${projectId}`);
   },
   async renameProject(projectId: string, name: string) {
     return (await request<{ project: StoredProject }>('PATCH', `/projects/${projectId}`, { name })).project;
   },
   /** With `keepalive` the request outlives the page, if it is small enough. */
-  async saveProject(projectId: string, document: ProjectDocument, baseRevision: number, keepalive = false) {
-    const body = { document, baseRevision };
-    const fits = keepalive && new Blob([JSON.stringify(body)]).size < KEEPALIVE_BYTES;
-    const save = request<{ revision: number }>('PUT', `/projects/${projectId}`, body, { keepalive: fits });
-    saves.set(projectId, save);
+  async saveProject(projectId: string, save: TimelineSave, keepalive = false) {
+    const sent = request<{ revision: number }>('PUT', `/projects/${projectId}`, save, { keepalive: keepalive && outlivesPage(save) });
+    saves.set(projectId, sent);
     try {
-      return await save;
+      return await sent;
     } finally {
-      if (saves.get(projectId) === save) saves.delete(projectId);
+      if (saves.get(projectId) === sent) saves.delete(projectId);
     }
   },
   deleteProject(projectId: string) {
@@ -121,6 +124,11 @@ export const api = {
   async turnMedia(projectId: string, assetId: string, turn: QuarterTurns) {
     return (await request<{ asset: Asset }>('PATCH', `/projects/${projectId}/media/${assetId}`, { turn })).asset;
   },
+  /** Where a file plays. Waits for a save as well. */
+  async usesOfMedia(projectId: string, assetId: string) {
+    await saves.get(projectId)?.catch(() => {});
+    return (await request<{ uses: AssetUses }>('GET', `/projects/${projectId}/media/${assetId}`)).uses;
+  },
   deleteMedia(projectId: string, assetId: string) {
     return request<void>('DELETE', `/projects/${projectId}/media/${assetId}`);
   },
@@ -128,7 +136,7 @@ export const api = {
   async claudeProblem() {
     return (await request<{ problem: EditError | null }>('GET', '/claude')).problem;
   },
-  /** Waits for a save that the page before may have left on its way. */
+  /** Waits for a save as well. */
   async listEdits(projectId: string) {
     await saves.get(projectId)?.catch(() => {});
     return request<EditList>('GET', `/projects/${projectId}/edits`);

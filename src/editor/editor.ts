@@ -1,6 +1,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { ApiError, api, detailOf, messageOf } from '@/client/api';
 import type { Library } from '@/client/library';
+import { keepUnsaved } from '@/client/unsaved';
 import type { Upload } from '@/client/uploads';
 import { isPending, type Asset, type MediaMap } from '@/core/asset';
 import type { CaptionReport } from '@/core/captions';
@@ -11,7 +12,7 @@ import { isRunning, type ExportJob, type ExportQuality, type ExportResolution } 
 import { settle } from '@/core/follow';
 import { commit, createHistory, redo, rewrite, undo, type History } from '@/core/history';
 import { createId } from '@/core/ids';
-import type { StoredProject } from '@/core/project';
+import type { StoredProject, TimelineSave } from '@/core/project';
 import { clamp } from '@/core/time';
 import { addAsset, addAssetAt, addCaptionLines, addTitle, adoptTurn, removeAssetClips, type Target } from '@/core/timeline';
 import { locateClip } from '@/core/tracks';
@@ -99,12 +100,14 @@ export class Editor {
   #exportTimer: ReturnType<typeof setTimeout> | undefined;
   #unwrittenTitle: string | null = null;
 
-  constructor(project: StoredProject, library: Library) {
+  /** `unsaved` is what an earlier page of this browser could not bring to the server. */
+  constructor(project: StoredProject, library: Library, unsaved: { session: string; save: TimelineSave } | null = null) {
     this.projectId = project.id;
     this.#library = library;
     const { assets, uploads } = library.store.getState();
+    const history = createHistory(project.document);
     this.store = createStore<EditorState>(() => ({
-      history: createHistory(project.document),
+      history: unsaved ? commit(history, unsaved.save.document) : history,
       draft: null,
       ...derive(assets),
       uploads,
@@ -116,12 +119,19 @@ export class Editor {
       captions: { progress: null, problem: null, unsure: [] },
       notice: null,
     }));
+    const session = unsaved?.session ?? createId();
     this.#autosave = new Autosave({
-      project,
-      save: (document, revision, keepalive) => api.saveProject(project.id, document, revision, keepalive),
+      ...{ project, unsaved: unsaved?.save },
+      save: (save, keepalive) => api.saveProject(project.id, save, keepalive),
       load: async () => (await api.openProject(project.id)).project,
+      keep: (save) => keepUnsaved(project.id, session, save),
       onStatus: (save) => this.store.setState({ save }),
-      onNewer: (newer) => this.#replaceDocument(newer.document),
+      onNewer: (newer) => this.#replaceDocument(createHistory(newer.document)),
+      onRenamed: (name) =>
+        this.store.setState(({ history, draft }) => ({
+          history: rewrite(history, (document) => ({ ...document, name })),
+          draft: draft && { ...draft, name },
+        })),
     });
     this.store.subscribe((state, previous) => {
       if (state.history.present !== previous.history.present) this.#autosave.change(state.history.present);
@@ -148,10 +158,12 @@ export class Editor {
     window.addEventListener(
       'beforeunload',
       (event) => {
-        if (this.store.getState().save.type === 'retrying' && this.#autosave.hasUnsavedChanges) event.preventDefault();
+        this.commitPreview();
+        if (this.#autosave.isAtRisk) event.preventDefault();
       },
       { signal },
     );
+    if (this.#autosave.hasUnsavedChanges) void this.#autosave.flush();
     void this.refreshExports();
     return () => {
       this.#leave();
@@ -165,7 +177,7 @@ export class Editor {
   /** Nobody may come back to this page, so a text that is being written counts as finished. */
   #leave(): void {
     this.commitPreview();
-    this.#autosave.flushOnExit();
+    this.#autosave.leave();
   }
 
   get document(): ProjectDocument {
@@ -241,8 +253,8 @@ export class Editor {
     });
   }
 
-  #replaceDocument(document: ProjectDocument): void {
-    this.store.setState({ history: createHistory(document), draft: null, selectedId: null });
+  #replaceDocument(history: History<ProjectDocument>): void {
+    this.store.setState({ history, draft: null, selectedId: null });
     this.#library.refresh();
   }
 
@@ -580,17 +592,20 @@ export class Editor {
     return this.#autosave.flush();
   }
 
-  /** After a conflict: drop the changes made here and open the other version. */
+  /** After a conflict: go on with the other version. Undo brings back the one from here. */
   openTheirs(project: StoredProject): void {
+    this.commitPreview();
     this.#autosave.adopt(project);
-    this.#replaceDocument(project.document);
+    this.#replaceDocument(commit(this.store.getState().history, project.document));
   }
 
   /** After a conflict: keep the changes made here as a project of their own. */
   async copyMine(): Promise<string> {
     const { document } = this;
     const name = `${document.name.slice(0, 110)} (kopya)`;
-    return (await api.copyProject(this.projectId, { ...document, name })).id;
+    const { id } = await api.copyProject(this.projectId, { ...document, name });
+    this.#autosave.abandon();
+    return id;
   }
 
   notify(text: string): void {

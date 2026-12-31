@@ -2,9 +2,11 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { api, ApiError, detailOf, messageOf } from '@/client/api';
 import { keepDraft, readDraft } from '@/client/drafts';
 import { Library, libraryOf } from '@/client/library';
+import { sendUnsaved } from '@/client/unsaved';
 import type { Asset } from '@/core/asset';
 import { stampOf, type Brief, type EditError, type EditJob, type EditList } from '@/core/edit';
 import { isRunning } from '@/core/export';
+import { createId } from '@/core/ids';
 import { UNNAMED } from '@/core/project';
 import { removeAssetClips, usesAsset } from '@/core/timeline';
 
@@ -109,7 +111,8 @@ export class Production {
     return this.#act(async () => {
       const { wish } = this.store.getState();
       const edit = await api.startEdit(this.projectId, { ...wish, isChange });
-      this.write(NO_WISH);
+      // Somebody may have gone on writing in the meantime.
+      if (this.store.getState().wish === wish) this.write(NO_WISH);
       this.store.setState(({ edits }) => ({ edits: [edit, ...edits] }));
     });
   }
@@ -157,17 +160,14 @@ export class Production {
     });
   }
 
-  /** Whether the timeline plays a file. */
-  async uses(assetId: string): Promise<boolean> {
-    return usesAsset((await api.openProject(this.projectId)).project.document, assetId);
-  }
-
   /** Deletes a file, and the scenes on the timeline that show it. */
   removeAsset(assetId: string): Promise<void> {
     return this.#act(async () => {
       const { project } = await api.openProject(this.projectId);
-      const document = removeAssetClips(project.document, assetId);
-      if (usesAsset(project.document, assetId)) await api.saveProject(this.projectId, document, project.revision);
+      if (usesAsset(project.document, assetId)) {
+        const document = removeAssetClips(project.document, assetId);
+        await api.saveProject(this.projectId, { document, baseRevision: project.revision, saveId: createId(), after: [] });
+      }
       await this.library.remove(assetId);
     });
   }
@@ -196,7 +196,11 @@ export class Production {
   /* ---------------------------------------------------------------- */
 
   async refresh(): Promise<void> {
-    await this.#ask(() => api.listEdits(this.projectId));
+    await this.#ask(async () => {
+      // The page before may not have been able to save the timeline. If this one cannot either, the question fails as well.
+      await sendUnsaved(this.projectId).catch(() => {});
+      return api.listEdits(this.projectId);
+    });
   }
 
   /** Sets what an answer changes, and asks again later. */

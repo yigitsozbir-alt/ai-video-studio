@@ -13,10 +13,10 @@ import * as restoreRoute from '../../src/app/api/projects/[projectId]/restore/ro
 import * as projectRoute from '../../src/app/api/projects/[projectId]/route.ts';
 import * as projectsRoute from '../../src/app/api/projects/route.ts';
 import { documentDuration } from '../../src/core/document.ts';
-import type { EditJob } from '../../src/core/edit.ts';
+import type { AssetUses, EditJob } from '../../src/core/edit.ts';
 import type { ExportJob } from '../../src/core/export.ts';
 import { UNNAMED, type ProjectSummary, type StoredProject } from '../../src/core/project.ts';
-import { trimClip } from '../../src/core/timeline.ts';
+import { removeAssetClips, trimClip } from '../../src/core/timeline.ts';
 import { mainTrack } from '../../src/core/tracks.ts';
 import { preparationIdle } from '../../src/server/assets.ts';
 import { editsIdle } from '../../src/server/edits.ts';
@@ -211,6 +211,23 @@ describe('a film', () => {
     expect((await listEdits(projectId)).kept).toEqual(kept);
     await expectFailure(await call(restoreRoute.POST, 'POST', { projectId }, { body: { edit: 'a'.repeat(16) } }), 404, 'version_not_found');
     expect((await call(restoreRoute.POST, 'POST', { projectId }, { body: { edit: edits[0]!.id, kept: kept[0]!.id } })).status).toBe(400);
+  });
+
+  it('is named before somebody deletes a file that it plays', async () => {
+    const usesOf = async (assetId: string) =>
+      ((await (await call(assetRoute.GET, 'GET', { projectId, assetId })).json()) as { uses: AssetUses }).uses;
+    await upload(projectId, two, 'spare.mp4');
+    const media = await listMedia(projectId);
+    const [first, second, spare] = ['one.mp4', 'two.mp4', 'spare.mp4'].map((name) => media.find((asset) => asset.name === name)!.id);
+    const { document, revision } = await getProject(projectId);
+    const saved = await call(projectRoute.PUT, 'PUT', { projectId }, { body: { document: removeAssetClips(document, second!), baseRevision: revision } });
+    expect(saved.status).toBe(200);
+
+    expect(await usesOf(first!)).toEqual({ timeline: true, versions: [1, 2], kept: 1 });
+    expect(await usesOf(second!)).toEqual({ timeline: false, versions: [1, 2], kept: 1 });
+    expect(await usesOf(spare!)).toEqual({ timeline: false, versions: [], kept: 0 });
+    expect((await call(assetRoute.DELETE, 'DELETE', { projectId, assetId: spare! })).status).toBe(204);
+    await expectFailure(await call(assetRoute.GET, 'GET', { projectId, assetId: spare! }), 404, 'asset_not_found');
   });
 
   it('is rendered after a restart without paying for it again', async () => {

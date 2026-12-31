@@ -1,12 +1,18 @@
 import { z } from 'zod';
 import { deleteAsset, retryAsset, turnAsset } from '@/server/assets';
-import { refuseWhileEditing } from '@/server/edits';
+import { refuseWhileEditing, usesOf } from '@/server/edits';
 import { sessionOf } from '@/server/google/account';
 import { readBody, route } from '@/server/http';
 
 type Context = RouteContext<'/api/projects/[projectId]/media/[assetId]'>;
 
 const changeSchema = z.object({ turn: z.literal([0, 1, 2, 3]) });
+
+/** Where the file plays. */
+export const GET = route(async (_request, { params }: Context) => {
+  const { projectId, assetId } = await params;
+  return Response.json({ uses: await usesOf(projectId, assetId) });
+});
 
 export const PATCH = route(async (request, { params }: Context) => {
   const { projectId, assetId } = await params;

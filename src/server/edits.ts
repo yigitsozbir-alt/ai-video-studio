@@ -6,6 +6,7 @@ import { assetOf, documentDuration, documentSchema, type ProjectDocument } from 
 import {
   shotsOf,
   stampOf,
+  type AssetUses,
   type Brief,
   type Cost,
   type EditError,
@@ -21,13 +22,13 @@ import {
 import type { ExportJob } from '../core/export.ts';
 import { createId } from '../core/ids.ts';
 import { UNNAMED, type ProjectSummary, type StoredProject } from '../core/project.ts';
-import { removeAssetClips } from '../core/timeline.ts';
+import { removeAssetClips, usesAsset } from '../core/timeline.ts';
 import { Claude, ClaudeError } from '../director/claude.ts';
 import { fileOf, labelAll, toRecord } from '../director/footage.ts';
 import { findTurns } from '../director/orient.ts';
 import { FILM_FILE, type DirectJob, type DirectReport, type Film } from '../worker/messages.ts';
 import { analysisFinished, retryAnalysis } from './analysis.ts';
-import { listStoredAssets, updateAsset, type StoredAsset } from './asset-store.ts';
+import { listStoredAssets, readAsset, updateAsset, type StoredAsset } from './asset-store.ts';
 import { addSounds, coverOf, listAssets, turnAsset } from './assets.ts';
 import { claudeProblem } from './claude.ts';
 import { config } from './config.ts';
@@ -429,12 +430,10 @@ async function footageUpright(projectId: string, usable: ReadonlySet<string>, ru
   if (turns.size > 0) running.tell({ kind: 'turned', assetIds: [...turns.keys()] });
 }
 
-/** Files that play on the timeline, in a film of the AI or on a timeline that was put aside. */
 async function playedAnywhere(projectId: string): Promise<Set<string | null>> {
-  const ids = await listDirectory(paths.edits(projectId));
-  const films = await Promise.all(ids.map((id) => readJson<Film>(filmFile(projectId, id))));
-  const timelines = [await getProject(projectId), ...(await keptTimelines(projectId)), ...films.filter((film) => film !== null)];
-  return new Set(timelines.flatMap(({ document }) => document.tracks.flatMap(({ clips }) => clips.map(assetOf))));
+  const { current, kept, films } = await timelinesOf(projectId);
+  const documents = [current, ...kept, ...films.map(({ film }) => film.document)];
+  return new Set(documents.flatMap(({ tracks }) => tracks.flatMap(({ clips }) => clips.map(assetOf))));
 }
 
 async function footageAnalysed(projectId: string, running: Running, signal: AbortSignal): Promise<void> {
@@ -458,7 +457,7 @@ async function makeFilm(projectId: string, usable: ReadonlySet<string>, running:
   // Read as late as possible, because somebody may be working on the timeline.
   const { document, editId } = await getProject(projectId);
   const isChange = edit.isChange && documentDuration(document) > 0;
-  const before = isChange && editId ? await filmBefore(projectId, editId) : null;
+  const before = isChange && editId ? await filmOf(projectId, editId) : null;
 
   const assets = await listStoredAssets(projectId);
   const played = new Set(isChange ? [...document.tracks.flatMap(({ clips }) => clips.map(assetOf)), ...Object.keys(before?.film.music ?? {})] : []);
@@ -485,8 +484,8 @@ async function makeFilm(projectId: string, usable: ReadonlySet<string>, running:
   await running.change({ labels: { ...Object.fromEntries(others), ...film.music } });
 }
 
-/** The film that the timeline comes from. Null when it was deleted. */
-async function filmBefore(projectId: string, editId: string): Promise<{ edit: StoredEdit; film: Film } | null> {
+/** Null when there is none yet, or it was deleted. */
+async function filmOf(projectId: string, editId: string): Promise<{ edit: StoredEdit; film: Film } | null> {
   const [edit, film] = await Promise.all([
     readJson<StoredEdit>(editFile(projectId, editId)),
     readJson<Film>(filmFile(projectId, editId)),
@@ -560,6 +559,30 @@ async function renderVideo(projectId: string, running: Running, document: Projec
 async function isFilmOf(projectId: string, editId: string | null, document: ProjectDocument): Promise<boolean> {
   const film = editId ? await readJson<Film>(filmFile(projectId, editId)) : null;
   return film !== null && fingerprintOf(film.document) === fingerprintOf(document);
+}
+
+/** Every timeline of a project: the one it has now, what was put aside, and the films of the AI. */
+async function timelinesOf(projectId: string) {
+  const [project, kept, films] = await Promise.all([
+    getProject(projectId),
+    keptTimelines(projectId),
+    listDirectory(paths.edits(projectId)).then((ids) => Promise.all(ids.map((id) => filmOf(projectId, id)))),
+  ]);
+  return { current: project.document, kept: kept.map(({ document }) => document), films: films.filter((film) => film !== null) };
+}
+
+/** Where a file plays, for whoever is about to delete it. */
+export async function usesOf(projectId: string, assetId: string): Promise<AssetUses> {
+  await readAsset(projectId, assetId);
+  const { current, kept, films } = await timelinesOf(projectId);
+  return {
+    timeline: usesAsset(current, assetId),
+    versions: films
+      .filter(({ film }) => usesAsset(film.document, assetId))
+      .map(({ edit }) => edit.number)
+      .toSorted((a, b) => a - b),
+    kept: kept.filter((document) => usesAsset(document, assetId)).length,
+  };
 }
 
 /** The newest first. */

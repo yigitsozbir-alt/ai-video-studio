@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError, offlineError } from '@/client/api';
 import { libraryOf } from '@/client/library';
+import { readUnsaved } from '@/client/unsaved';
 import { Button, buttonClass } from '@/ui/Button';
 import { EditorContext, useDocument } from './context';
 import { Editor } from './editor';
@@ -22,7 +23,7 @@ export default function EditorPage({ projectId }: { projectId: string }) {
       ({ project, assets, isEditing }) => {
         if (!isCurrent) return;
         if (isEditing) return setIsTaken(true);
-        const created = new Editor(project, libraryOf(projectId, assets));
+        const created = new Editor(project, libraryOf(projectId, assets), readUnsaved(project));
         stop = created.start();
         setEditor(created);
       },
