@@ -5,7 +5,8 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test as base, type Download, type Locator, type Page } from '@playwright/test';
 import sharp from 'sharp';
-import type { ProjectDocument } from '../../src/core/document.ts';
+import type { Asset } from '../../src/core/asset.ts';
+import { isMediaClip, type ProjectDocument } from '../../src/core/document.ts';
 import type { StoredProject } from '../../src/core/project.ts';
 import { installedHeadlessShell } from '../support/browser.ts';
 import { FakeClaude } from '../support/claude.ts';
@@ -87,13 +88,38 @@ export class App {
     return makeVideo(path.join(this.folder, name), options);
   }
 
-  async openProject(projectId: string): Promise<StoredProject> {
+  async openProject(projectId: string): Promise<{ project: StoredProject; assets: Asset[] }> {
     const response = await fetch(`${this.url}/api/projects/${projectId}`);
-    return ((await response.json()) as { project: StoredProject }).project;
+    return (await response.json()) as { project: StoredProject; assets: Asset[] };
   }
 
   async documentOf(projectId: string): Promise<ProjectDocument> {
-    return (await this.openProject(projectId)).document;
+    return (await this.openProject(projectId)).project.document;
+  }
+
+  /** Saves another timeline, the way a second window would. */
+  async change(projectId: string, change: (document: ProjectDocument, assets: Asset[]) => ProjectDocument): Promise<void> {
+    const { project, assets } = await this.openProject(projectId);
+    const body = JSON.stringify({ document: change(project.document, assets), baseRevision: project.revision });
+    const { status } = await fetch(`${this.url}/api/projects/${projectId}`, { method: 'PUT', body });
+    expect(status).toBe(200);
+  }
+
+  /**
+   * What lies on the tracks of the saved timeline, from top to bottom. For example
+   * `bir.mp4 30+60 (15)`: from frame 30 on, 60 frames, beginning with frame 15 of the file.
+   */
+  async outline(projectId: string): Promise<string[][]> {
+    const { project, assets } = await this.openProject(projectId);
+    const nameOf = (id: string) => assets.find((asset) => asset.id === id)?.name ?? '?';
+    return project.document.tracks
+      .filter(({ clips }) => clips.length > 0)
+      .map(({ clips }) =>
+        clips.map((clip) => {
+          const place = `${clip.start}+${clip.duration}`;
+          return isMediaClip(clip) ? `${nameOf(clip.assetId)} ${place} (${clip.sourceStart})` : `${clip.text} ${place}`;
+        }),
+      );
   }
 }
 
@@ -140,6 +166,13 @@ export const test = base.extend<Fixtures, { app: App }>({
 /* Using the app                                                       */
 /* ------------------------------------------------------------------ */
 
+/** A door that stays closed until the test has seen what it wanted to see. */
+export function door() {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { open, opened };
+}
+
 /** With a finger where there is a touch screen, otherwise with the mouse. */
 export async function press(target: Locator): Promise<void> {
   const hasTouch = await target.page().evaluate(() => navigator.maxTouchPoints > 0);
@@ -154,6 +187,9 @@ export async function choose(button: Locator, files: string[]): Promise<void> {
 
 export const button = (page: Page, name: string | RegExp): Locator =>
   page.getByRole('button', { name, exact: typeof name === 'string' }).filter({ visible: true });
+
+/** What folds a part of the page in and out. */
+export const fold = (page: Page, title: RegExp): Locator => page.locator('summary').filter({ hasText: title, visible: true });
 
 /** What the AI is doing, in the words of the page. */
 export const activity = (page: Page): Locator => page.getByRole('region', { name: 'İlerleme' }).getByRole('status');
