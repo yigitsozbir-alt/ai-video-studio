@@ -3,6 +3,7 @@ import path from 'node:path';
 import { coverFrames } from '../core/cover.ts';
 import { assetOf, documentDuration, type ProjectDocument } from '../core/document.ts';
 import type { ExportJob, ExportQuality, ExportResolution, ExportStage } from '../core/export.ts';
+import { HOST } from '../core/host.ts';
 import { createId } from '../core/ids.ts';
 import { outputSize } from '../remotion/props.ts';
 import type { RenderJob, RenderReport } from '../worker/messages.ts';
@@ -80,8 +81,7 @@ async function storedExports(projectId: string): Promise<StoredExport[]> {
       const isQueued = queue.has(jobKey(projectId, id));
       const job = await readJson<StoredExport>(jobFile(projectId, id));
       if (!job || isQueued || job.status === 'done' || job.status === 'failed') return job;
-      const error = 'Sunucu yeniden başladığı için yarıda kaldı. Yeniden oluşturulursa kaldığı yerden devam eder.';
-      return finish(projectId, job, { status: 'failed', error });
+      return finish(projectId, job, { status: 'failed', error: HOST.words.exportInterrupted });
     }),
   );
   return jobs.filter((job) => job !== null).toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -211,15 +211,14 @@ function enqueue(projectId: string, queued: StoredExport, render: Omit<RenderJob
 /** Turns an unexpected error into words that help. Null when nothing is known about it. */
 export function knownCause(error: unknown): string | null {
   const text = String(error);
-  if (/ENOSPC|No space left/i.test(text)) return 'Sunucuda yer kalmadı. Eski dosyaları silip yeniden deneyin.';
+  if (/ENOSPC|No space left/i.test(text)) return HOST.words.isFull;
   if (/browser|chrom/i.test(text) && /download|launch|executable|ENOENT/i.test(text)) {
     return 'Görüntüyü çizen Chrome başlatılamadı. README’deki “Sorun giderme” bölümüne bakın.';
   }
   return null;
 }
 
-const explain = (error: unknown): string =>
-  knownCause(error) ?? 'Video oluşturulamadı. Yeniden deneyin; sorun sürerse sunucu günlüğüne bakın.';
+const explain = (error: unknown): string => knownCause(error) ?? HOST.words.exportFailed;
 
 /** Cancels the job if it is still running and removes the video. */
 export async function deleteExport(projectId: string, jobId: string): Promise<void> {

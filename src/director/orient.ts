@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import type { QuarterTurns } from '../core/asset.ts';
 import { mapLimited } from '../server/parallel.ts';
-import { sharp } from '../server/sharp.ts';
 import { Refusal, type Claude, type Content } from './claude.ts';
 import { readFrame, type FootageFile, type FrameOptions } from './frames.ts';
 import { pictureOf } from './observe.ts';
-import { drawSheet, type RawPicture } from './sheet.ts';
+import { turnInSquare, type RawPicture } from './pictures.ts';
+import { drawSheet } from './sheet.ts';
 
 /**
  * Phones sometimes do not notice how they are held, and store a video on its
@@ -142,7 +142,7 @@ async function overview(recording: Recording, options: FrameOptions): Promise<Bu
 async function allWays(recording: Recording, options: FrameOptions): Promise<Buffer> {
   const moments = await readMoments(recording, SECOND.side, options);
   const cells = moments.flatMap(({ picture }) =>
-    COLUMNS.map(async (label, column) => ({ label, picture: await turnedInto(picture, turnIn(recording, column), SECOND.side) })),
+    COLUMNS.map(async (label, column) => ({ label, picture: await turnInSquare(picture, turnIn(recording, column) * 90, SECOND.side) })),
   );
   return drawSheet(await Promise.all(cells), COLUMNS.length);
 }
@@ -151,13 +151,4 @@ async function allWays(recording: Recording, options: FrameOptions): Promise<Buf
 function turnIn({ id }: Recording, column: number): QuarterTurns {
   const start = [...id].reduce((sum, letter) => sum + letter.codePointAt(0)!, 0);
   return ((start + column) % COLUMNS.length) as QuarterTurns;
-}
-
-async function turnedInto({ data, width, height }: RawPicture, turn: QuarterTurns, side: number): Promise<RawPicture> {
-  const turned = await sharp(data, { raw: { width, height, channels: 3 } })
-    .rotate(turn * 90)
-    .resize(side, side, { fit: 'contain', background: '#181818' })
-    .raw()
-    .toBuffer();
-  return { data: turned, width: side, height: side };
 }

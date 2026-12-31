@@ -1,12 +1,10 @@
-import type { ChildProcess } from 'node:child_process';
-import { open, writeFile } from 'node:fs/promises';
-import type { Readable, Writable } from 'node:stream';
+import { open } from 'node:fs/promises';
 import type { MediaInfo } from '../core/asset.ts';
 import { documentDuration, type ProjectDocument } from '../core/document.ts';
 import { soundLevel, soundPieces, speechIntervals, type Interval, type SoundPiece, type SpeechRange } from '../core/sound.ts';
 import { sourceFrameAt } from '../core/source-time.ts';
-import { startFfmpeg, type Toolchain } from '../server/ffmpeg.ts';
-import { remove } from '../server/files.ts';
+import type { Toolchain } from '../server/ffmpeg.ts';
+import { ClipReader } from './clip-reader.ts';
 import { Limiter, LoudnessMeter, SAMPLE_RATE } from './loudness.ts';
 
 /**
@@ -43,110 +41,6 @@ const CONTROL = 240;
 const DECLICK = 288;
 /** Decoders start this long before they are needed. */
 const WARM_UP = SAMPLE_RATE * 2;
-
-/** Reads one clip from FFmpeg as it is needed, so memory use does not depend on its length. */
-class ClipReader {
-  readonly #child: ChildProcess;
-  readonly #stream: Readable;
-  readonly #failure: Promise<string | null>;
-  #pending: Buffer = Buffer.alloc(0);
-  /** 1 or 2, known once the header was read. */
-  #channels = 0;
-  /** Goes on with a read that waits for data. */
-  #wake: () => void = () => {};
-
-  constructor(tools: Toolchain, file: string, start: number, seconds: number, speed: number) {
-    const { child, failure } = startFfmpeg(tools, [
-      ...['-ss', start.toFixed(6), '-t', (seconds * speed + 0.1).toFixed(6), '-i', file],
-      ...['-map', '0:a:0', '-af', tempo(speed)],
-      ...['-ar', String(SAMPLE_RATE), '-c:a', 'pcm_s24le', '-fflags', '+bitexact', '-f', 'wav', 'pipe:1'],
-    ]);
-    this.#child = child;
-    this.#stream = child.stdout!;
-    this.#failure = failure;
-    // These listeners have to stay: without one, Node throws away what was not read yet as soon as FFmpeg exits.
-    for (const event of ['readable', 'end', 'close']) this.#stream.on(event, () => this.#wake());
-  }
-
-  /** Adds the next samples to `target`. Whatever the file does not have stays silent. */
-  async read(target: Float32Array): Promise<void> {
-    if (this.#channels === 0) await this.#readHeader();
-    const size = this.#channels * 3;
-    await this.#fill((target.length / 2) * size);
-    const frames = Math.min(target.length / 2, Math.floor(this.#pending.length / size));
-    // Mono is as loud on both sides as it was. FFmpeg would turn it down.
-    const right = size - 3;
-    for (let frame = 0; frame < frames; frame += 1) {
-      target[frame * 2] = this.#pending.readIntLE(frame * size, 3) / 8_388_608;
-      target[frame * 2 + 1] = this.#pending.readIntLE(frame * size + right, 3) / 8_388_608;
-    }
-    target.fill(0, frames * 2);
-    this.#pending = this.#pending.subarray(frames * size);
-  }
-
-  async #readHeader(): Promise<void> {
-    this.#channels = 2;
-    await this.#fill(12);
-    let at = 12;
-    for (;;) {
-      await this.#fill(at + 8);
-      if (this.#pending.length < at + 8) return;
-      const name = this.#pending.toString('latin1', at, at + 4);
-      const size = this.#pending.readUInt32LE(at + 4);
-      at += 8;
-      if (name === 'fmt ') {
-        await this.#fill(at + 4);
-        this.#channels = this.#pending.readUInt16LE(at + 2);
-      }
-      if (name === 'data') break;
-      at += size + (size % 2);
-    }
-    this.#pending = this.#pending.subarray(at);
-  }
-
-  async #fill(size: number): Promise<void> {
-    const chunks = [this.#pending];
-    let length = this.#pending.length;
-    while (length < size) {
-      const chunk = this.#stream.read() as Buffer | null;
-      if (chunk) {
-        chunks.push(chunk);
-        length += chunk.length;
-        continue;
-      }
-      if (this.#stream.readableEnded || this.#stream.destroyed) {
-        const failure = await this.#failure;
-        if (failure) throw new Error(failure);
-        break;
-      }
-      await new Promise<void>((resolve) => {
-        this.#wake = resolve;
-      });
-    }
-    if (chunks.length > 1) this.#pending = Buffer.concat(chunks);
-  }
-
-  close(): void {
-    this.#stream.destroy();
-    this.#child.kill('SIGKILL');
-  }
-}
-
-/** Changes the speed and keeps the pitch. One filter only handles factors from 0.5 to 2 well. */
-function tempo(speed: number): string {
-  const factors: number[] = [];
-  let rest = speed;
-  while (rest > 2) {
-    factors.push(2);
-    rest /= 2;
-  }
-  while (rest < 0.5) {
-    factors.push(0.5);
-    rest /= 0.5;
-  }
-  factors.push(rest);
-  return factors.map((factor) => (factor === 1 ? 'anull' : `atempo=${factor.toFixed(6)}`)).join(',');
-}
 
 interface Voice {
   piece: SoundPiece;
@@ -264,107 +158,25 @@ async function addVoice(
 /** The mix is only ever turned up by this much, so a quiet room does not become a loud hiss. */
 const MOST_BOOST = 10;
 
-interface JoinOptions {
-  tools: Toolchain;
-  signal: AbortSignal;
-  fps: number;
-  /** LUFS that the finished video should have. Null leaves the mix as it is. */
-  loudness: number | null;
-}
-
-/** Makes the video from the parts of its picture, which are copied as they are, and the mix. */
-export async function joinVideo(
-  parts: string[],
-  mix: Mix | null,
-  output: string,
-  { tools, signal, fps, loudness }: JoinOptions,
-): Promise<void> {
-  const list = `${output}.txt`;
-  await writeFile(list, parts.map((file) => `file '${file.replaceAll("'", String.raw`'\''`)}'\n`).join(''));
-  const sound = mix ? ['-f', 'wav', '-i', 'pipe:0', '-map', '0:v:0', '-map', '1:a:0', '-c:a', 'aac', '-b:a', '256k'] : [];
-  const { child, failure } = startFfmpeg(tools, [
-    ...['-f', 'concat', '-safe', '0', '-i', list, ...sound, '-c:v', 'copy'],
-    // So few steps in a second leave no room for rounding errors: every frame gets its exact time.
-    ...['-video_track_timescale', String(fps * 10), '-movflags', '+faststart', '-f', 'mp4', output],
-  ]);
-  const abort = () => child.kill('SIGKILL');
-  signal.addEventListener('abort', abort, { once: true });
-  try {
-    const sink = child.stdin!;
-    // Broken pipes are reported by the exit code, together with the reason.
-    sink.on('error', () => {});
-    if (mix) await writeSound(mix, sink, loudness);
-    sink.end();
-    const reason = await failure;
-    signal.throwIfAborted();
-    if (reason) throw new Error(reason);
-  } finally {
-    signal.removeEventListener('abort', abort);
-    await remove(list);
-  }
-}
-
-async function writeSound(mix: Mix, sink: Writable, loudness: number | null): Promise<void> {
+/** The mix in blocks, as loud as the finished video should be. Without a `loudness` in LUFS it stays as loud as it is. */
+export async function* master(mix: Mix, loudness: number | null): AsyncGenerator<Float32Array> {
   const boost = loudness === null || mix.loudness === null ? 0 : Math.min(MOST_BOOST, loudness - mix.loudness);
   const limiter = new Limiter(10 ** (boost / 20));
   const input = await open(mix.file, 'r');
   try {
-    await write(sink, wavHeader(mix.samples));
     let written = 0;
     let skip = Limiter.DELAY;
-    while (written < mix.samples && sink.writable) {
+    while (written < mix.samples) {
       const block = new Float32Array(BLOCK * 2);
       // Past the end the block stays silent and pushes the last samples out of the limiter.
       await input.read(new Uint8Array(block.buffer));
       limiter.process(block);
       const ready = block.subarray(skip * 2, (skip + mix.samples - written) * 2);
       skip = 0;
-      await write(sink, toPcm(ready));
+      yield ready;
       written += ready.length / 2;
     }
   } finally {
     await input.close();
   }
-}
-
-/** Waits until there is room for more. A sink that closed early is noticed by the caller. */
-async function write(sink: Writable, chunk: Buffer): Promise<void> {
-  if (sink.write(chunk) || sink.destroyed) return;
-  await new Promise<void>((resolve) => {
-    const done = () => {
-      sink.off('drain', done);
-      sink.off('close', done);
-      resolve();
-    };
-    sink.on('drain', done);
-    sink.on('close', done);
-  });
-}
-
-function toPcm(samples: Float32Array): Buffer {
-  const buffer = Buffer.allocUnsafe(samples.length * 3);
-  for (let index = 0; index < samples.length; index += 1) {
-    const value = Math.max(-8_388_608, Math.min(8_388_607, Math.round(samples[index]! * 8_388_607)));
-    buffer.writeIntLE(value, index * 3, 3);
-  }
-  return buffer;
-}
-
-function wavHeader(samples: number): Buffer {
-  const header = Buffer.alloc(44);
-  // Longer than four hours does not fit into the field. FFmpeg then reads until the end.
-  const size = Math.min(0xffffffff, samples * 6);
-  header.write('RIFF', 0, 'latin1');
-  header.writeUInt32LE(Math.min(0xffffffff, size + 36), 4);
-  header.write('WAVEfmt ', 8, 'latin1');
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(2, 22);
-  header.writeUInt32LE(SAMPLE_RATE, 24);
-  header.writeUInt32LE(SAMPLE_RATE * 6, 28);
-  header.writeUInt16LE(6, 32);
-  header.writeUInt16LE(24, 34);
-  header.write('data', 36, 'latin1');
-  header.writeUInt32LE(size, 40);
-  return header;
 }

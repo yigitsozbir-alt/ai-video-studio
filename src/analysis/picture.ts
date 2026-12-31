@@ -2,7 +2,8 @@ import type { PictureMeasures } from '../core/analysis.ts';
 import type { MediaInfo } from '../core/asset.ts';
 import { CutFinder } from './cuts.ts';
 import { motionBetween, type FrameMotion } from './motion-field.ts';
-import { decode, type ReadOptions } from './stream.ts';
+import { everyPicture, everySecond } from './reading.ts';
+import type { ReadOptions } from './stream.ts';
 
 /** Small pictures are enough to see light and movement, and keep an hour of footage quick to read. */
 const LONG_SIDE = 160;
@@ -37,11 +38,6 @@ async function readFrames(
 ): Promise<Omit<PictureMeasures, 'sharpness'>> {
   const { width, height } = sizeOf(media, LONG_SIDE);
   const pixels = width * height;
-  const args = [
-    ...['-i', file, '-an', '-vf', `scale=${width}:${height}:flags=area,format=yuv420p`],
-    ...['-fps_mode', 'passthrough', '-c:v', 'rawvideo', '-f', 'image2pipe', 'pipe:1'],
-  ];
-
   const finder = new CutFinder(width, height, media.fps);
   const measures: Omit<PictureMeasures, 'sharpness'> = {
     step: PICTURE_STEP,
@@ -54,7 +50,7 @@ async function readFrames(
   let reference: Uint8Array | null = null;
   let frame = 0;
 
-  for await (const block of decode(args, pixels + pixels / 2, options)) {
+  for await (const block of everyPicture({ file, media }, { width, height }, options)) {
     const light = Uint8Array.prototype.slice.call(block, 0, pixels);
     finder.add(light);
     if (frame % stride === 0) {
@@ -129,15 +125,11 @@ function describeMoves(
   }
 }
 
-/** Sharpness of every second, from the key frames alone. */
+/** Sharpness of every second. */
 async function readFocus(file: string, media: MediaInfo, options: ReadOptions): Promise<number[]> {
   const { width, height } = sizeOf(media, Math.min(FOCUS_LONG_SIDE, Math.max(media.width, media.height)));
-  const args = [
-    ...['-skip_frame', 'nokey', '-i', file, '-an', '-vf', `scale=${width}:${height}:flags=area,format=gray`],
-    ...['-fps_mode', 'passthrough', '-c:v', 'rawvideo', '-f', 'image2pipe', 'pipe:1'],
-  ];
   const values: number[] = [];
-  for await (const picture of decode(args, width * height, options)) values.push(sharpnessOf(picture, width, height));
+  for await (const picture of everySecond({ file, media }, { width, height }, options)) values.push(sharpnessOf(picture, width, height));
   return values;
 }
 

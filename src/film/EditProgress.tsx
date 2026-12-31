@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { formatPercent } from '@/client/files';
 import type { Asset } from '@/core/asset';
 import { EDIT_STAGES, type EditError, type EditJob } from '@/core/edit';
+import { HOST } from '@/core/host';
 import { formatDuration } from '@/core/time';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
@@ -52,7 +53,7 @@ export function EditProgress({ edit, assets, failure, onStop }: EditProgressProp
             <FilmStrip shots={draft.shots} assets={assets} />
           </div>
         )}
-        <p className="mt-6 text-sm text-faint">Bu sayfayı kapatabilirsiniz, kurgu sunucuda devam eder</p>
+        <p className="mt-6 text-sm text-faint">{HOST.words.whileEditing}</p>
       </section>
       <Warnings warnings={warnings} />
       {events.length > 0 && (

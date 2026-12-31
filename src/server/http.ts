@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HOST } from '../core/host.ts';
 import { HttpError } from './errors.ts';
 import { explainHost, isOwnHost } from './host.ts';
 
@@ -29,7 +30,7 @@ export function route<Context>(handler: (request: Request, context: Context) => 
       }
       console.error(`${request.method} ${new URL(request.url).pathname} failed`, error);
       return Response.json(
-        { error: { code: 'internal', message: 'Sunucuda beklenmeyen bir hata oluştu.' } },
+        { error: { code: 'internal', message: HOST.words.unexpected } },
         { status: 500 },
       );
     }

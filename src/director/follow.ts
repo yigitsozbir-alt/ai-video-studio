@@ -11,9 +11,9 @@ import type { Compiled } from './compile.ts';
 import type { Footage } from './footage.ts';
 import { readFrame, sizeWithin, type FrameOptions } from './frames.ts';
 import { pictureOf } from './observe.ts';
-import { FINDING_PROMPT } from './prompts.ts';
-import { encode } from './sheet.ts';
+import { toJpeg } from './pictures.ts';
 import type { PictureItem, Plan } from './plan.ts';
+import { FINDING_PROMPT } from './prompts.ts';
 import type { Span } from './speech-cuts.ts';
 
 /** Finds the subject of every picture that is cropped, so the crop can stay on it. */
@@ -109,7 +109,7 @@ export class SubjectFinder {
     for (const [index, { footage, second, subject }] of looks.entries()) {
       const picture = await readFrame(footage.file!, second, BOX, this.#options);
       const text = `Picture ${index + 1}, ${picture.width}×${picture.height} pixels. Subject: ${subject}`;
-      content.push({ type: 'text', text }, pictureOf(await encode(picture)));
+      content.push({ type: 'text', text }, pictureOf(await toJpeg(picture)));
     }
     const { pictures } = await this.#options.claude.ask({ system: FINDING_PROMPT, content, schema: boxesSchema, effort: 'low' });
     for (const [index, look] of looks.entries()) {

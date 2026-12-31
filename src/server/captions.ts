@@ -1,5 +1,6 @@
 import type { CaptionReport } from '../core/captions.ts';
 import { isPlayingClip, type ProjectDocument } from '../core/document.ts';
+import { HOST } from '../core/host.ts';
 import { missingLines } from '../director/caption-lines.ts';
 import { labelAll, loadFootage, toRecord } from '../director/footage.ts';
 import { analysisProgress, needsAnalysis, requestAnalysis, retryAnalysis } from './analysis.ts';
@@ -15,7 +16,7 @@ import { getProject } from './projects.ts';
 export async function writeCaptions(projectId: string, document: ProjectDocument, isRetry: boolean): Promise<CaptionReport> {
   await getProject(projectId);
   if (config.transcriber === null) {
-    throw new HttpError(409, 'listening_off', 'Bu sunucuda konuşma tanıma kapalı. SPEECH_MODEL ayarıyla açılabilir.');
+    throw new HttpError(409, 'listening_off', HOST.words.listeningOff);
   }
   const heard = new Set(
     document.tracks

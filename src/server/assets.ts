@@ -2,6 +2,7 @@ import { link, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { addTurns, isPending, type Asset, type AssetKind, type AssetStatus, type MadeSound, type QuarterTurns } from '../core/asset.ts';
+import { HOST } from '../core/host.ts';
 import { createId } from '../core/ids.ts';
 import { analysisIdle, needsAnalysis, requestAnalysis, withoutAnalysis } from './analysis.ts';
 import { assetFile, listStoredAssets, mediaFile, readAsset, updateAsset, type DriveOrigin, type StoredAsset } from './asset-store.ts';
@@ -23,9 +24,6 @@ const queue = singleton('media-queue', () => new JobQueue(() => config.mediaConc
 /** Transfers mostly wait for the network, so they do not take a place among the FFmpeg jobs. */
 const imports = singleton('import-queue', () => new JobQueue(() => 3));
 const progress = singleton('media-progress', () => new Map<string, number>());
-
-/** Restarts of the server after which a file is given up, in case it is the reason for them. */
-const MOST_ATTEMPTS = 3;
 
 /** Every preparation gets a folder of its own, because browsers may still be playing what is in the one before. */
 const FOLDER = 'prepared-';
@@ -215,9 +213,8 @@ function enqueuePreparation(projectId: string, assetId: string): void {
     const asset = await readJson<StoredAsset>(assetFile(projectId, assetId));
     if (asset?.status !== 'processing') return;
     const { attempts = 0 } = asset;
-    if (attempts >= MOST_ATTEMPTS) {
-      const error = 'Sunucu bu dosya hazırlanırken birkaç kez kapandı.';
-      await updateAsset(projectId, assetId, { status: 'failed', error, attempts: 0 });
+    if (attempts >= HOST.attempts) {
+      await updateAsset(projectId, assetId, { status: 'failed', error: HOST.words.preparationInterrupted, attempts: 0 });
       return;
     }
     await updateAsset(projectId, assetId, { attempts: attempts + 1 });

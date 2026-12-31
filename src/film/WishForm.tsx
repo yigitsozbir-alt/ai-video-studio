@@ -3,6 +3,7 @@ import { useId, useRef, useState, type ReactNode } from 'react';
 import { ASPECT_RATIO_IDS, type AspectRatio } from '@/core/document';
 import { findDriveLinks, withoutDriveLinks } from '@/core/drive';
 import { MOST_REQUEST, type Brief, type EditError } from '@/core/edit';
+import { HOST } from '@/core/host';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { Notice } from '@/ui/Notice';
@@ -52,7 +53,8 @@ const lengthName = (seconds: number) =>
 
 /** Where somebody says what the film should be like. */
 export function WishForm(props: WishFormProps) {
-  const { wish, onChange, onSubmit, onStopWaiting, onDriveLinks, isBusy = false, isReadOnly = false } = props;
+  const { wish, onChange, onSubmit, onStopWaiting, isBusy = false, isReadOnly = false } = props;
+  const onDriveLinks = HOST.hasDrive ? props.onDriveLinks : undefined;
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   useEarlyInput(field, wish.request, (request) => onChange({ request }));

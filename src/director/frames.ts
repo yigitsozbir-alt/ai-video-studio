@@ -1,25 +1,10 @@
-import { decode } from '../analysis/stream.ts';
-import type { Toolchain } from '../server/ffmpeg.ts';
 import { gate, mapLimited } from '../server/parallel.ts';
-import { sharp } from '../server/sharp.ts';
-import { drawSheet, type RawPicture } from './sheet.ts';
+import { readPicture, type FootageFile, type FrameOptions, type RawPicture } from './pictures.ts';
+import { drawSheet } from './sheet.ts';
 
 /** Pictures of the footage, from the light copies that were made for the preview. */
 
-export interface FootageFile {
-  kind: 'video' | 'image';
-  /** preview.mp4 or preview.webp. */
-  file: string;
-  /** Seconds. 0 for photos. */
-  duration: number;
-  width: number;
-  height: number;
-}
-
-export interface FrameOptions {
-  tools: Toolchain;
-  signal: AbortSignal;
-}
+export type { FootageFile, FrameOptions };
 
 /** Every frame starts an FFmpeg of its own, which spends most of its time waiting for the disk. */
 const PARALLEL = 6;
@@ -36,22 +21,8 @@ export function sizeWithin(source: { width: number; height: number }, box: { wid
 
 export async function readFrame(footage: FootageFile, second: number, box: { width: number; height: number }, options: FrameOptions): Promise<RawPicture> {
   const { width, height } = sizeWithin(footage, box);
-  if (footage.kind === 'image') {
-    const data = await sharp(footage.file).flatten({ background: '#808080' }).resize(width, height, { fit: 'fill' }).toColourspace('srgb').raw().toBuffer();
-    return { data, width, height };
-  }
-  return reading(async () => {
-    // The last frame starts a little before the end, and some files are a little shorter than they say.
-    for (const back of [0.05, 0.3, 1]) {
-      const at = Math.max(0, Math.min(second, footage.duration - back));
-      const args = [
-        ...['-ss', at.toFixed(3), '-i', footage.file, '-map', '0:v:0', '-frames:v', '1'],
-        ...['-vf', `scale=${width}:${height}:flags=area`, '-pix_fmt', 'rgb24', '-c:v', 'rawvideo', '-f', 'image2pipe', 'pipe:1'],
-      ];
-      for await (const block of decode(args, width * height * 3, options)) return { data: Buffer.from(block), width, height };
-    }
-    throw new Error(`There is no picture at second ${second} of ${footage.file}`);
-  });
+  const read = () => readPicture(footage, second, width, height, options);
+  return footage.kind === 'image' ? read() : reading(read);
 }
 
 export interface WantedFrame {

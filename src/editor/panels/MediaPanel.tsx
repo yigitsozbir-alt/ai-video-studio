@@ -2,6 +2,7 @@ import { CloudDownload, Layers2, Plus, Trash2, Upload as UploadIcon } from 'luci
 import { useState } from 'react';
 import { ACCEPT_ALL, pickFiles } from '@/client/files';
 import type { Asset } from '@/core/asset';
+import { HOST } from '@/core/host';
 import { usesAsset } from '@/core/timeline';
 import { DriveDialog } from '@/drive/DriveDialog';
 import { DeleteDialog } from '@/footage/DeleteDialog';
@@ -61,12 +62,14 @@ export function MediaPanel({ isCompact = false, onAdded }: MediaPanelProps) {
             <Button icon={UploadIcon} onClick={upload} className="flex-1">
               Dosya yükle
             </Button>
-            <IconButton
-              icon={CloudDownload}
-              label="Google Drive’dan ekle"
-              onClick={() => setIsDriveOpen(true)}
-              className="bg-raised hover:bg-lifted"
-            />
+            {HOST.hasDrive && (
+              <IconButton
+                icon={CloudDownload}
+                label="Google Drive’dan ekle"
+                onClick={() => setIsDriveOpen(true)}
+                className="bg-raised hover:bg-lifted"
+              />
+            )}
           </>
         )}
       </div>

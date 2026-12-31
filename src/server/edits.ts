@@ -20,6 +20,7 @@ import {
   type KeptTimeline,
 } from '../core/edit.ts';
 import type { ExportJob } from '../core/export.ts';
+import { HOST } from '../core/host.ts';
 import { createId } from '../core/ids.ts';
 import { UNNAMED, type ProjectSummary, type StoredProject } from '../core/project.ts';
 import { removeAssetClips, usesAsset } from '../core/timeline.ts';
@@ -70,8 +71,6 @@ interface StoredTimeline extends Omit<KeptTimeline, 'seconds'> {
 
 /** The app speaks Turkish. */
 const LANGUAGE = 'Turkish';
-/** Restarts of the server after which an edit is given up, in case it is the reason for them. */
-const MOST_ATTEMPTS = 3;
 const MOST_EVENTS = 300;
 const POLL = 400;
 /** Size and quality of the video that is rendered without being asked for. */
@@ -184,11 +183,11 @@ async function storedEdits(projectId: string): Promise<StoredEdit[]> {
       const isQueued = queue.has(editKey(projectId, id));
       const edit = await readJson<StoredEdit>(editFile(projectId, id));
       if (!edit || isQueued || !isOpen(edit)) return edit;
-      if (edit.attempts < MOST_ATTEMPTS) {
+      if (edit.attempts < HOST.attempts) {
         await enqueue(projectId, edit);
         return edit;
       }
-      const error = { message: 'Sunucu birkaç kez yeniden başladığı için yarıda kaldı.', detail: null };
+      const error = { message: HOST.words.editInterrupted, detail: null };
       const failed: StoredEdit = { ...edit, status: 'failed', error, finishedAt: now() };
       await writeJson(editFile(projectId, id), failed);
       return failed;
@@ -338,7 +337,7 @@ function explain(error: unknown): EditError {
     const { detail } = error.details;
     return { message: error.message, detail: typeof detail === 'string' ? detail : null };
   }
-  const message = knownCause(error) ?? 'Kurgu beklenmeyen bir hata yüzünden tamamlanamadı. Yeniden deneyin; sorun sürerse sunucu günlüğüne bakın.';
+  const message = knownCause(error) ?? HOST.words.editFailed;
   return { message, detail: null };
 }
 

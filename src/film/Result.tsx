@@ -1,10 +1,11 @@
-import { Download, SquarePen } from 'lucide-react';
+import { SquarePen } from 'lucide-react';
 import Link from 'next/link';
 import type { Asset } from '@/core/asset';
 import type { EditJob, EditList } from '@/core/edit';
 import type { ExportJob } from '@/core/export';
 import { buttonClass } from '@/ui/Button';
 import { Disclosure } from '@/ui/Disclosure';
+import { SaveVideo } from '@/ui/SaveVideo';
 import { useIsCompact } from '@/ui/useMediaQuery';
 import { Warnings } from './EditProgress';
 import { Feed } from './Feed';
@@ -23,10 +24,7 @@ export function Actions({ projectId, video, canOpen }: ActionsProps) {
   return (
     <div className="mt-5 flex flex-wrap gap-2">
       {video?.url && (
-        <a href={`${video.url}?download`} download className={buttonClass('primary', 'h-11! md:h-9!')}>
-          <Download size={16} strokeWidth={1.75} aria-hidden />
-          İndir
-        </a>
+        <SaveVideo url={video.url} className={buttonClass('primary', 'h-11! md:h-9!')} />
       )}
       {canOpen && (
         <Link href={`/projects/${projectId}/edit`} className={buttonClass('secondary', 'h-11! md:h-9!')}>

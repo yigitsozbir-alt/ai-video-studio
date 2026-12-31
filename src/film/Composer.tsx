@@ -1,5 +1,6 @@
 import { ShieldCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { HOST } from '@/core/host';
 import { cx } from '@/ui/cx';
 
 /** Footage on one side, the wish on the other. */
@@ -16,7 +17,7 @@ export function Composer({ footage, wish, isDropping }: { footage: ReactNode; wi
         {wish}
         <p className="mt-4 flex gap-2 text-xs leading-5 text-faint">
           <ShieldCheck size={14} strokeWidth={1.75} className="mt-0.5 shrink-0" aria-hidden />
-          Videolarınız sunucuda kalır. Claude’a yalnızca seçilen kareler, konuşma dökümü ve isteğiniz gönderilir.
+          {HOST.words.privacy}
         </p>
       </div>
     </div>

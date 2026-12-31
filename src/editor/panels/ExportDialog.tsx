@@ -1,4 +1,4 @@
-import { Download, LoaderCircle, Play, RotateCw, Trash2, X } from 'lucide-react';
+import { LoaderCircle, Play, RotateCw, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { messageOf } from '@/client/api';
 import { formatPercent } from '@/client/files';
@@ -10,6 +10,7 @@ import { outputSize } from '@/remotion/props';
 import { Button, IconButton } from '@/ui/Button';
 import { Dialog } from '@/ui/Dialog';
 import { Progress } from '@/ui/Progress';
+import { SaveVideo } from '@/ui/SaveVideo';
 import { Segmented } from '@/ui/Segmented';
 import { useDocument, useEditor, useEditorState } from '../context';
 
@@ -140,14 +141,10 @@ function JobRow({ job, onRemove, onRetry }: { job: ExportJob; onRemove: () => vo
         {job.status === 'done' && job.url && (
           <>
             <IconButton icon={Play} label="Videoyu izle" pressed={isPlaying} onClick={() => setIsPlaying(!isPlaying)} />
-            <a
-              href={`${job.url}?download`}
-              download
+            <SaveVideo
+              url={job.url}
               className="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg bg-raised px-3.5 text-sm font-medium transition-colors hover:bg-lifted md:h-9"
-            >
-              <Download size={16} strokeWidth={1.75} aria-hidden />
-              İndir
-            </a>
+            />
           </>
         )}
         {job.status === 'failed' && <IconButton icon={RotateCw} label="Yeniden dene" onClick={onRetry} />}

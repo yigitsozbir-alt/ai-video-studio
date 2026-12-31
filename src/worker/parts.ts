@@ -6,11 +6,12 @@ import { assetOf } from '../core/document.ts';
 import { createId } from '../core/ids.ts';
 import { partsOf, sceneOf, type Part, type Scene } from '../core/scene.ts';
 import { clamp } from '../core/time.ts';
-import { ffmpeg, type Toolchain } from '../server/ffmpeg.ts';
+import type { Toolchain } from '../server/ffmpeg.ts';
 import { listDirectory, putInPlace, readJson, remove } from '../server/files.ts';
 import { mapLimited } from '../server/parallel.ts';
 import { compositionFingerprint } from './bundle.ts';
 import { faultOf } from './check.ts';
+import { takeOut, TIME_SCALE } from './join.ts';
 import type { RenderJob } from './messages.ts';
 import { reducePhotos } from './photos.ts';
 import { openStudio, VIDEO_FORMAT } from './studio.ts';
@@ -24,9 +25,6 @@ import { openStudio, VIDEO_FORMAT } from './studio.ts';
 
 /** Parts of a finished video, written next to it. */
 export const PARTS_FILE = 'parts.json';
-
-/** Steps in a second, as Remotion writes them. Joined parts all have to count time the same way. */
-const TIME_SCALE = 90_000;
 
 export interface NamedPart extends Part {
   name: string;
@@ -117,21 +115,6 @@ async function takingFromEarlier({ document, earlier }: RenderJob, setup: Setup)
       return false;
     }
   };
-}
-
-/** A part begins with a complete picture, so it can be copied out of a video as it is. */
-export async function takeOut(
-  { video, from, until }: Part & { video: string },
-  output: string,
-  { tools, signal, fps }: { tools: Toolchain; signal: AbortSignal; fps: number },
-): Promise<void> {
-  const outputs = [
-    ...['-map', '0:v:0', '-c', 'copy', '-frames:v', String(until - from)],
-    // Joined videos have few steps in a second, and FFmpeg takes each picture of such a video for one step long.
-    ...['-bsf:v', `setts=pts=PTS:dts=DTS:duration=1/(${fps}*TB)`, '-video_track_timescale', String(TIME_SCALE)],
-    ...['-f', 'mp4', output],
-  ];
-  await ffmpeg(tools, video, outputs, { signal, inputOptions: ['-ss', (from / fps).toFixed(6)] });
 }
 
 /**

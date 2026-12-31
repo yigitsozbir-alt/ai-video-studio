@@ -14,7 +14,8 @@ import type { SpeechRange } from '../../src/core/sound.ts';
 import { createClip } from '../../src/core/timeline.ts';
 import { toolchains, type Toolchain } from '../../src/server/ffmpeg.ts';
 import { LoudnessMeter } from '../../src/worker/loudness.ts';
-import { joinVideo, mixSound } from '../../src/worker/mixdown.ts';
+import { joinVideo } from '../../src/worker/join.ts';
+import { mixSound } from '../../src/worker/mixdown.ts';
 import { ffmpegBundled, makeVideo, temporaryDirectory, tone, toneLevel, wav, type Samples } from '../support/media.ts';
 
 const RATE = 48000;

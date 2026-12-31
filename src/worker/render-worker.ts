@@ -4,8 +4,9 @@ import { toolchains } from '../server/ffmpeg.ts';
 import { remove, writeJson } from '../server/files.ts';
 import { faultOf } from './check.ts';
 import { hostJob } from './host.ts';
+import { joinVideo } from './join.ts';
 import type { RenderJob, RenderReport } from './messages.ts';
-import { joinVideo, mixSound } from './mixdown.ts';
+import { mixSound } from './mixdown.ts';
 import { drawParts, PARTS_FILE, type NamedPart } from './parts.ts';
 
 /** Renders one video. */

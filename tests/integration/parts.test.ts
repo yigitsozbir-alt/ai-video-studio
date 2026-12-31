@@ -1,8 +1,7 @@
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { toolchains, type Toolchain } from '../../src/server/ffmpeg.ts';
-import { joinVideo } from '../../src/worker/mixdown.ts';
-import { takeOut } from '../../src/worker/parts.ts';
+import { joinVideo, takeOut } from '../../src/worker/join.ts';
 import { makeVideo, pictureTimes, readFrames, temporaryDirectory } from '../support/media.ts';
 
 const { signal } = new AbortController();

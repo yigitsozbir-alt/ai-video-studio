@@ -1,16 +1,11 @@
-import { sharp } from '../server/sharp.ts';
+import { toJpeg, type RawPicture } from './pictures.ts';
 
 /**
  * Contact sheets: many small pictures on one, each with a label above it. The
  * model reads the labels, so it can name the exact second of what it sees.
  */
 
-/** Pixels of 24 bits, without gaps between the rows. */
-export interface RawPicture {
-  data: Buffer;
-  width: number;
-  height: number;
-}
+export type { RawPicture };
 
 export interface Cell {
   picture: RawPicture;
@@ -41,13 +36,7 @@ export async function drawSheet(cells: Cell[], columns: number): Promise<Buffer>
     write(sheet, label, left + 4, top + 4, width - 8);
     paste(sheet, picture, left, top + LABEL_HEIGHT);
   }
-  return encode(sheet);
-}
-
-export function encode({ data, width, height }: RawPicture): Promise<Buffer> {
-  return sharp(data, { raw: { width, height, channels: 3 } })
-    .jpeg({ quality: 82, chromaSubsampling: '4:4:4' })
-    .toBuffer();
+  return toJpeg(sheet);
 }
 
 function paste(sheet: RawPicture, { data, width, height }: RawPicture, left: number, top: number): void {

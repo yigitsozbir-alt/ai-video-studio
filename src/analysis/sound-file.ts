@@ -1,5 +1,5 @@
 import { open, type FileHandle } from 'node:fs/promises';
-import { startFfmpeg } from '../server/ffmpeg.ts';
+import { writeSamples } from './reading.ts';
 import type { ReadOptions } from './stream.ts';
 
 /** Samples per second that speech models expect. Enough for loudness and beats as well. */
@@ -18,19 +18,8 @@ export class SoundFile {
   }
 
   /** Decodes `input` into `target`, which the caller removes when done. */
-  static async extract(input: string, target: string, { tools, signal }: ReadOptions): Promise<SoundFile> {
-    signal.throwIfAborted();
-    const { child, failure } = startFfmpeg(tools, [
-      ...['-y', '-i', input, '-map', '0:a:0', '-ac', '1', '-ar', String(RATE)],
-      ...['-c:a', 'pcm_s16le', '-fflags', '+bitexact', '-f', 'wav', target],
-    ]);
-    child.stdin!.end();
-    child.stdout!.resume();
-    const stop = () => child.kill('SIGKILL');
-    signal.addEventListener('abort', stop, { once: true });
-    const reason = await failure.finally(() => signal.removeEventListener('abort', stop));
-    signal.throwIfAborted();
-    if (reason) throw new Error(reason);
+  static async extract(input: string, target: string, options: ReadOptions): Promise<SoundFile> {
+    await writeSamples(input, target, RATE, options);
     return SoundFile.open(target);
   }
 

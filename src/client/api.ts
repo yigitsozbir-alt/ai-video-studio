@@ -13,6 +13,7 @@ import type { ProjectDocument } from '@/core/document';
 import type { AssetUses, Brief, EditError, EditJob, EditList, EditUpdate } from '@/core/edit';
 import type { ExportJob, ExportQuality, ExportResolution } from '@/core/export';
 import type { ProjectSummary, StoredProject, TimelineSave } from '@/core/project';
+import { send } from './transport';
 
 /** A failed request. The message is written for the user. */
 export class ApiError extends Error {
@@ -54,7 +55,7 @@ export function detailOf(error: unknown): string | null {
 async function request<T>(method: string, path: string, json?: unknown, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, {
+    response = await send(path, {
       method,
       cache: 'no-store',
       headers: json === undefined ? undefined : { 'Content-Type': 'application/json' },

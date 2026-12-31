@@ -4,6 +4,7 @@ import { useStore } from 'zustand';
 import { ACCEPT_ALL, pickFiles } from '@/client/files';
 import type { Library } from '@/client/library';
 import type { Asset } from '@/core/asset';
+import { HOST } from '@/core/host';
 import { DeleteDialog } from '@/footage/DeleteDialog';
 import { AssetCaption, AssetPicture, TileButton, TurnButton, UploadTile } from '@/footage/tiles';
 import { Button } from '@/ui/Button';
@@ -43,9 +44,11 @@ export function FootageTray({ production, onFiles, onOpenDrive }: FootageActions
           Çekimler <span className="ml-1 text-faint tabular-nums">{count}</span>
         </h2>
         <div className="flex gap-2">
-          <Button icon={CloudDownload} onClick={onOpenDrive} className="h-9! px-3! md:h-8!">
-            Google Drive
-          </Button>
+          {HOST.hasDrive && (
+            <Button icon={CloudDownload} onClick={onOpenDrive} className="h-9! px-3! md:h-8!">
+              Google Drive
+            </Button>
+          )}
           <Button icon={Plus} onClick={() => void pickFiles(ACCEPT_ALL).then(onFiles)} className="h-9! px-3! md:h-8!">
             Dosya ekle
           </Button>
@@ -106,9 +109,11 @@ export function EmptyTray({ onFiles, onOpenDrive, isBusy }: FootageActions & { i
         <Button icon={Plus} onClick={() => void pickFiles(ACCEPT_ALL).then(onFiles)} className="h-11! md:h-9!">
           Dosya seç
         </Button>
-        <Button icon={CloudDownload} onClick={onOpenDrive} className="h-11! md:h-9!">
-          Google Drive
-        </Button>
+        {HOST.hasDrive && (
+          <Button icon={CloudDownload} onClick={onOpenDrive} className="h-11! md:h-9!">
+            Google Drive
+          </Button>
+        )}
       </div>
     </section>
   );

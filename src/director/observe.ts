@@ -7,8 +7,8 @@ import { mapLimited } from '../server/parallel.ts';
 import { Refusal, type Claude, type Content } from './claude.ts';
 import { describeLines, describeSounds, hearingNote, pictureTimeline, uprightShare } from './facts.ts';
 import type { Footage } from './footage.ts';
-import { encode } from './sheet.ts';
 import { readFrame, sheetsOf, type FrameOptions, type WantedFrame } from './frames.ts';
+import { toJpeg } from './pictures.ts';
 import { photoPrompt, watchingPrompt } from './prompts.ts';
 import { chooseSeconds } from './sampling.ts';
 
@@ -278,7 +278,7 @@ async function describePhotos(photos: Footage[], options: WatchOptions): Promise
   for (const { file, label, name, media } of photos) {
     const picture = await readFrame(file!, 0, { width: 1000, height: 1000 }, options);
     const facts = [`${media.width}×${media.height}`, ...uprightShare(media)].join(', ');
-    content.push({ type: 'text', text: `Photo ${label}, file "${name}", ${facts}:` }, pictureOf(await encode(picture)));
+    content.push({ type: 'text', text: `Photo ${label}, file "${name}", ${facts}:` }, pictureOf(await toJpeg(picture)));
   }
   const { photos: found } = await options.claude.ask({ system: photoPrompt(options.language), content, schema: photosSchema, effort: 'medium' });
   return photos.map(({ label }, index) => {

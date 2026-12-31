@@ -1,10 +1,10 @@
 import { ASPECT_RATIOS, isVisualClip, type Clip, type ProjectDocument } from '../core/document.ts';
 import { handlesOf } from '../core/source-time.ts';
 import { transitionWindow } from '../core/transition.ts';
-import { sharp } from '../server/sharp.ts';
 import { mediaOf, type Compiled } from './compile.ts';
 import { formatFor, groupCells, type Sheet, type SheetSize } from './frames.ts';
-import { drawSheet, type RawPicture } from './sheet.ts';
+import { openPicture, type RawPicture } from './pictures.ts';
+import { drawSheet } from './sheet.ts';
 
 /** Pictures of the edit as it will really look, drawn by the same code that renders the film. */
 
@@ -109,7 +109,7 @@ export async function drawStory(document: ProjectDocument, frames: readonly Stor
   const { cell } = formatFor(size, shape);
   const scale = Math.min(cell.width / shape.width, cell.height / shape.height);
   const pictures = await draw(document, frames.map(({ frame }) => frame), Math.round(Math.min(shape.width, shape.height) * scale));
-  const cells = await Promise.all(frames.map(async ({ label }, index) => ({ label, picture: await rawOf(pictures[index]!) })));
+  const cells = await Promise.all(frames.map(async ({ label }, index) => ({ label, picture: await openPicture(pictures[index]!) })));
   const sheets = await Promise.all(
     groupCells(cells, size).map(async (group) => ({
       data: await drawSheet(group.cells, group.columns),
@@ -130,9 +130,4 @@ function lightOf({ data }: RawPicture): number {
   }
   let below = 0;
   return counts.findIndex((count) => (below += count) >= total / 2);
-}
-
-async function rawOf(picture: Buffer): Promise<RawPicture> {
-  const { data, info } = await sharp(picture).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
-  return { data, width: info.width, height: info.height };
 }
