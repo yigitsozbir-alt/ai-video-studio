@@ -23,6 +23,8 @@ interface StoredUpload {
   name: string;
   size: number;
   createdAt: string;
+  /** By the clock of the browser. Files that were chosen together keep their order, whichever arrives first. */
+  chosenAt: number;
   /** Set once the file is complete, so a lost final response can be repeated. */
   asset: Asset | null;
 }
@@ -33,7 +35,7 @@ export interface UploadState {
   asset: Asset | null;
 }
 
-const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const recordFile = (uploadId: string) => path.join(paths.upload(uploadId), 'upload.json');
 const dataFile = (uploadId: string) => path.join(paths.upload(uploadId), 'data');
@@ -43,7 +45,7 @@ function cleanName(name: string): string {
   return cleaned.slice(0, 200) || 'Adsız dosya';
 }
 
-export async function createUpload(request: { projectId: string; name: string; size: number }): Promise<UploadState> {
+export async function createUpload(request: { projectId: string; name: string; size: number; chosenAt?: number }): Promise<UploadState> {
   await getProject(request.projectId);
   if (request.size === 0) throw new HttpError(400, 'empty_file', 'Dosya boş.');
   if (request.size > config.maxUploadBytes) {
@@ -57,12 +59,16 @@ export async function createUpload(request: { projectId: string; name: string; s
   if (disk.bavail * disk.bsize < request.size * 2) {
     throw new HttpError(507, 'disk_full', 'Sunucuda bu dosya için yeterli yer yok.');
   }
+  const now = Date.now();
+  const isKnown = request.chosenAt !== undefined && Math.abs(now - request.chosenAt) < DAY_MS;
   const upload: StoredUpload = {
     id: createId(),
     projectId: request.projectId,
     name: cleanName(request.name),
     size: request.size,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(now).toISOString(),
+    // A clock that is wrong by more than a day says nothing.
+    chosenAt: isKnown ? request.chosenAt! : now,
     asset: null,
   };
   await mkdir(paths.upload(upload.id));
@@ -118,7 +124,8 @@ export function appendToUpload(
     }
     if (position < upload.size) return { id: uploadId, offset: position, asset: null };
 
-    const asset = await addAsset(upload.projectId, { file: dataFile(uploadId), name: upload.name, size: upload.size });
+    const { projectId, name, size, chosenAt } = upload;
+    const asset = await addAsset(projectId, { file: dataFile(uploadId), name, size, time: chosenAt });
     await writeJson(recordFile(uploadId), { ...upload, asset });
     return { id: uploadId, offset: position, asset };
   });
@@ -131,7 +138,7 @@ export function cancelUpload(uploadId: string): Promise<void> {
 }
 
 async function removeStaleUploads(): Promise<void> {
-  const oldest = Date.now() - STALE_AFTER_MS;
+  const oldest = Date.now() - DAY_MS;
   for (const id of await listDirectory(paths.uploads())) {
     try {
       const upload = await readUpload(id);

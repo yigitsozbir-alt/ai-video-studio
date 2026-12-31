@@ -208,6 +208,17 @@ describe('uploads', () => {
     expect(await listMedia(projectId)).toHaveLength(1);
   });
 
+  it('stay in the order in which they were chosen, whichever arrives first', async () => {
+    const { id: projectId } = await createProject();
+    const now = Date.now();
+    const names = ['üç.mp4', 'bir.mp4', 'iki.mp4'];
+    const ids = await Promise.all(names.map((name, index) => startUpload(projectId, video.length, name, now + index)));
+    for (const id of ids.toReversed()) expect((await send(id, 0, video)).status).toBe(200);
+    // Somebody whose clock is years behind adds another one.
+    expect((await send(await startUpload(projectId, video.length, 'dört.mp4', 1000), 0, video)).status).toBe(200);
+    expect((await listMedia(projectId)).map(({ name }) => name)).toEqual([...names, 'dört.mp4']);
+  });
+
   it('refuse what cannot work', async () => {
     const { id: projectId } = await createProject();
     const start = (size: number, project = projectId) =>

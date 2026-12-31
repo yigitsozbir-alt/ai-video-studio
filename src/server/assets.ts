@@ -108,9 +108,9 @@ function newAsset(name: string, kind: AssetKind, size: number, status: AssetStat
 }
 
 /** Takes ownership of an uploaded file and starts preparing it. */
-export async function addAsset(projectId: string, upload: { file: string; name: string; size: number }): Promise<Asset> {
+export async function addAsset(projectId: string, upload: { file: string; name: string; size: number; time?: number }): Promise<Asset> {
   await getProject(projectId);
-  const asset = newAsset(upload.name, guessKind(upload.name), upload.size, 'processing');
+  const asset = newAsset(upload.name, guessKind(upload.name), upload.size, 'processing', upload.time);
   const directory = paths.asset(projectId, asset.id);
   await mkdir(directory, { recursive: true });
   await rename(upload.file, path.join(directory, 'original'));

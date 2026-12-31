@@ -50,8 +50,8 @@ export async function createProject(name = 'Deneme'): Promise<StoredProject> {
   return ((await response.json()) as { project: StoredProject }).project;
 }
 
-export async function startUpload(projectId: string, size: number, name = 'çekim.mp4'): Promise<string> {
-  const response = await call(uploadsRoute.POST, 'POST', {}, { body: { projectId, name, size } });
+export async function startUpload(projectId: string, size: number, name = 'çekim.mp4', chosenAt?: number): Promise<string> {
+  const response = await call(uploadsRoute.POST, 'POST', {}, { body: { projectId, name, size, chosenAt } });
   expect(response.status).toBe(201);
   return (await uploadOf(response)).id;
 }

@@ -7,6 +7,7 @@ const createSchema = z.object({
   projectId: idSchema,
   name: z.string().max(1000),
   size: z.number().int().min(0),
+  chosenAt: z.number().int().min(0).max(8.64e15).optional(),
 });
 
 export const POST = route(async (request) => {

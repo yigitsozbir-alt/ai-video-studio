@@ -38,7 +38,7 @@ const isTemporary = (error: unknown) =>
 
 export class Uploader {
   readonly #options: UploaderOptions;
-  readonly #files = new Map<string, { file: File; abort: AbortController; remoteId: string | null }>();
+  readonly #files = new Map<string, { file: File; chosenAt: number; abort: AbortController; remoteId: string | null }>();
   #uploads: Upload[] = [];
 
   constructor(options: UploaderOptions) {
@@ -47,9 +47,10 @@ export class Uploader {
 
   /** Queues files and returns their upload ids in the same order. */
   add(files: File[]): string[] {
-    const added = files.map((file): Upload => {
+    const now = Date.now();
+    const added = files.map((file, index): Upload => {
       const id = createId();
-      this.#files.set(id, { file, abort: new AbortController(), remoteId: null });
+      this.#files.set(id, { file, chosenAt: now + index, abort: new AbortController(), remoteId: null });
       return { id, name: file.name, size: file.size, sent: 0, status: 'waiting', error: null };
     });
     this.#set([...this.#uploads, ...added]);
@@ -122,13 +123,13 @@ export class Uploader {
   async #transfer(uploadId: string, onProgress: () => void): Promise<Asset> {
     const entry = this.#files.get(uploadId);
     if (!entry) throw offlineError();
-    const { file, abort } = entry;
+    const { file, chosenAt, abort } = entry;
     const { signal } = abort;
     let state: ServerUpload;
     if (entry.remoteId) {
       state = await send('GET', `/api/uploads/${entry.remoteId}`, { signal });
     } else {
-      const body = JSON.stringify({ projectId: this.#options.projectId, name: file.name, size: file.size });
+      const body = JSON.stringify({ projectId: this.#options.projectId, name: file.name, size: file.size, chosenAt });
       state = await send('POST', '/api/uploads', { signal, body, type: 'application/json' });
       entry.remoteId = state.id;
     }
