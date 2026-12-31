@@ -86,6 +86,8 @@ export class Phone {
         throw error;
       });
       send('application/json', JSON.stringify(say));
+    } else if (pathname === '/test/saved' && request.method === 'GET') {
+      send('text/plain', String(this.saved.length));
     } else if (pathname === '/test/saved') {
       const file = path.join(this.folder, `saved-${this.saved.length + 1}.mp4`);
       await writeFile(file, await contentsOf(request));

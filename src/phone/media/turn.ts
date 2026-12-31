@@ -47,8 +47,11 @@ async function findDescription(file: Blob): Promise<{ at: number; view: DataView
   return null;
 }
 
-/** The same video turned clockwise. Null when the file has no such note, because it is of another kind. */
-export async function turnVideo(file: Blob, trackId: number, turn: QuarterTurns): Promise<Blob | null> {
+/**
+ * What has to be written into a video, and at which byte, to turn it clockwise.
+ * Null when the file has no such note, because it is of another kind.
+ */
+export async function turnedNote(file: Blob, trackId: number, turn: QuarterTurns): Promise<{ at: number; note: Uint8Array<ArrayBuffer> } | null> {
   const description = await findDescription(file);
   if (!description) return null;
   const { at, view } = description;
@@ -60,8 +63,7 @@ export async function turnVideo(file: Blob, trackId: number, turn: QuarterTurns)
     const isLong = view.getUint8(header.inside) === 1;
     if (view.getUint32(header.inside + (isLong ? 20 : 12)) !== trackId) continue;
     const matrix = header.inside + (isLong ? 52 : 40);
-    const place = at + matrix;
-    return new Blob([file.slice(0, place), turnedMatrix(view, matrix, turn), file.slice(place + MATRIX)]);
+    return { at: at + matrix, note: new Uint8Array(turnedMatrix(view, matrix, turn)) };
   }
   return null;
 }

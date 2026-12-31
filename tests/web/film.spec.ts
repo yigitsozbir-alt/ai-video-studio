@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { change, compose, FINISH, submit } from '../support/film.ts';
 import { pictureTimes, readFrames, readSound, tone, toneLevel } from '../support/media.ts';
@@ -60,6 +61,13 @@ test('makes a film from two videos and a wish, and changes it with words', async
     await expect(titleOf(page)).toBeVisible({ timeout: 150_000 });
     const file = await save(page, phone);
     expect(await readFrames(file)).toEqual([...range(1, 15, 21), ...range(2, 30, 24), ...range(1, 60, 30)]);
+  });
+
+  await test.step('and it is still the same when the page is opened again', async () => {
+    const before = await readFile(phone.saved.at(-1)!);
+    await page.reload();
+    await expect(titleOf(page)).toBeVisible();
+    expect(before.equals(await readFile(await save(page, phone)))).toBe(true);
   });
 });
 

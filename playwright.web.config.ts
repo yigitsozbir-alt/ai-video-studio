@@ -9,8 +9,8 @@ import { defineConfig, devices } from '@playwright/test';
 process.env.LC_ALL ??= 'C.UTF-8';
 
 const isCI = Boolean(process.env.CI);
-/** Only on a Mac does Safari's engine read and write videos. */
-const hasSafari = process.platform === 'darwin' && (isCI || Boolean(process.env.E2E_WEBKIT));
+/** Safari's engine is not installed everywhere. */
+const hasSafari = isCI || Boolean(process.env.E2E_WEBKIT);
 
 export default defineConfig({
   testDir: 'tests/web',
@@ -28,5 +28,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  projects: [hasSafari ? { name: 'safari', use: devices['iPhone 13'] } : { name: 'chromium', use: { ...devices['iPhone 13'], browserName: 'chromium' } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['iPhone 13'], browserName: 'chromium' } },
+    ...(hasSafari ? [{ name: 'safari', use: devices['iPhone 13'] }] : []),
+  ],
 });

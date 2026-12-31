@@ -20,12 +20,12 @@ import {
   type PreparedMedia,
 } from '../../../server/prepared.ts';
 import { awake } from '../../awake.ts';
-import { disk, toBlob } from '../../disk/disk.ts';
+import { disk, toBlob, toBytes, type Contents } from '../../disk/disk.ts';
 import { drawTurned, onCanvas, within, type Context, type Size } from '../../media/canvas.ts';
 import { openMedia, type Media } from '../../media/open.ts';
 import { isSeeThrough, openPhoto, photoType } from '../../media/photo.ts';
 import { soundOf } from '../../media/sound.ts';
-import { turnVideo } from '../../media/turn.ts';
+import { turnedNote } from '../../media/turn.ts';
 
 /**
  * Turns a video, photo or sound into files that the editor can rely on. The
@@ -50,10 +50,12 @@ const prepareFile: typeof server.prepareMedia = async (input, directory, { turn 
   try {
     let isTurned = false;
     if (media.video && turn !== 0) {
-      const other = await turnVideo(contents, media.video.id, turn);
-      if (!other) throw new HttpError(422, 'not_turnable', 'Bu video döndürülemedi, çünkü biçimi bunu desteklemiyor.');
-      await disk().write(`${directory}/render.mp4`, other);
-      shown = await open(toBlob(await disk().read(`${directory}/render.mp4`)));
+      const change = await turnedNote(contents, media.video.id, turn);
+      if (!change) throw new HttpError(422, 'not_turnable', 'Bu video döndürülemedi, çünkü biçimi bunu desteklemiyor.');
+      const { at, note } = change;
+      const copy = `${directory}/render.mp4`;
+      await disk().compose(copy, [{ file: input, from: 0, until: at }, note, { file: input, from: at + note.length, until: contents.size }]);
+      shown = await open(toBlob(await disk().read(copy)));
       isTurned = true;
     }
     return await prepare(shown, { input, directory, turn, isTurned, signal, onProgress });
@@ -97,7 +99,7 @@ async function prepare({ input, video, audio }: Media, { input: file, directory,
   if (duration > MAX_SECONDS) {
     throw new HttpError(422, 'media_too_long', 'Bu dosya 24 saatten uzun görünüyor. Kısa parçalara bölüp yeniden yükleyin.');
   }
-  const put = (name: string, contents: Blob | Uint8Array<ArrayBuffer>) => disk().write(`${directory}/${name}`, contents);
+  const put = async (name: string, contents: Contents) => disk().write(`${directory}/${name}`, await toBytes(contents));
   const size = video ? { width: await video.getDisplayWidth(), height: await video.getDisplayHeight() } : { width: 0, height: 0 };
   let strip: PreparedMedia['strip'] = null;
   if (video) {
@@ -223,7 +225,7 @@ async function preparePhoto(contents: Blob, type: string, directory: string, tur
         // Safari cannot make WebP. Browsers look at what is in a file and not at its name.
         return isTransparent ? canvas.convertToBlob({ type: 'image/png' }) : asJpeg(canvas, quality);
       });
-      await disk().write(`${directory}/${name}`, file);
+      await disk().write(`${directory}/${name}`, await toBytes(file));
     };
     const flat = async (name: string, room: Size, quality: number) => {
       const file = await onCanvas(room, (context, canvas) => {
@@ -235,7 +237,7 @@ async function preparePhoto(contents: Blob, type: string, directory: string, tur
         drawTurned(context, photo, turn, { width, height }, (room.width - width) / 2, (room.height - height) / 2);
         return asJpeg(canvas, quality);
       });
-      await disk().write(`${directory}/${name}`, file);
+      await disk().write(`${directory}/${name}`, await toBytes(file));
     };
     await fitted('render.webp', PHOTO_LONG_SIDE, 0.92);
     await fitted('preview.webp', PREVIEW_LONG_SIDE, 0.85);

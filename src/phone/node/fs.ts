@@ -21,7 +21,8 @@ export async function writeFile(file: string, data: Data, { flag = 'w' }: { flag
 }
 
 export async function copyFile(from: string, to: string): Promise<void> {
-  await disk().write(to, await disk().read(from));
+  const { size } = await disk().stat(from);
+  await disk().compose(to, [{ file: from, from: 0, until: size }]);
 }
 
 export async function mkdir(folder: string, { recursive = false }: { recursive?: boolean } = {}): Promise<void> {

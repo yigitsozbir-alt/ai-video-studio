@@ -7,7 +7,7 @@ import { EFFECT_BACKEND, outputSize, SCENE_ID, type PictureSource, type ScenePro
 import { SceneView } from '../../../remotion/SceneView.tsx';
 import type * as server from '../../../worker/studio.ts';
 import { addressOf } from '../../addresses.ts';
-import { disk } from '../../disk/disk.ts';
+import { disk, toBytes } from '../../disk/disk.ts';
 import { inForeground } from '../../foreground.ts';
 
 export type { PictureFiles, Studio } from '../../../worker/studio.ts';
@@ -94,7 +94,7 @@ export const openStudio: typeof server.openStudio = async ({ files, signal, onPr
         });
         return getBlob();
       });
-      await disk().write(output, video);
+      await disk().write(output, await toBytes(video));
     },
 
     async renderStills(document, frames, shortSide) {

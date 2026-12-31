@@ -1,5 +1,5 @@
 import type * as server from '../../../worker/photo-copy.ts';
-import { disk, toBlob } from '../../disk/disk.ts';
+import { disk, toBlob, toBytes } from '../../disk/disk.ts';
 import { onCanvas } from '../../media/canvas.ts';
 import { isSeeThrough, openPhoto, photoType } from '../../media/photo.ts';
 
@@ -16,7 +16,7 @@ export const smallerCopy: typeof server.smallerCopy = async (photo, size) => {
       return canvas.convertToBlob(isTransparent ? { type: 'image/png' } : { type: 'image/jpeg', quality: 0.95 });
     });
     const copy = `${photo}.${size.width}.webp`;
-    await disk().write(copy, smaller);
+    await disk().write(copy, await toBytes(smaller));
     return copy;
   } finally {
     picture.close();

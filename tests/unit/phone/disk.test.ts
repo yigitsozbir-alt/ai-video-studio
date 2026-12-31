@@ -5,40 +5,10 @@ import path from 'node:path';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toBytes, mountDisk } from '../../../src/phone/disk/disk.ts';
-import { PageDisk, type Change, type Store, type Stored } from '../../../src/phone/disk/page-disk.ts';
+import { PageDisk } from '../../../src/phone/disk/page-disk.ts';
 import { answer, RemoteDisk } from '../../../src/phone/disk/remote-disk.ts';
 import * as pageFiles from '../../../src/phone/node/fs.ts';
-
-/** A database that may run out of space. */
-class TestStore implements Store {
-  readonly names = new Map<string, Stored>();
-  readonly blobs = new Map<string, Blob>();
-  /** Whether the next piece of work fails. */
-  fails: () => boolean = () => false;
-
-  async load() {
-    return { stored: [...this.names.values()].map((stored) => ({ ...stored })), contents: [...this.blobs.keys()] };
-  }
-
-  async change({ put, remove, drop }: Change): Promise<void> {
-    if (this.fails()) throw new DOMException('', 'QuotaExceededError');
-    // As a database would, this keeps copies.
-    for (const stored of put) this.names.set(stored.id, structuredClone(stored));
-    for (const id of remove) this.names.delete(id);
-    for (const id of drop) this.blobs.delete(id);
-  }
-
-  async keep(id: string, contents: Blob): Promise<void> {
-    if (this.fails()) throw new DOMException('', 'QuotaExceededError');
-    this.blobs.set(id, contents);
-  }
-
-  async contents(id: string): Promise<Blob> {
-    const contents = this.blobs.get(id);
-    if (!contents) throw new Error(`The store has no ${id}`);
-    return contents;
-  }
-}
+import { TestStore } from '../../support/store.ts';
 
 type Files = Pick<typeof pageFiles, 'readFile' | 'writeFile' | 'copyFile' | 'mkdir' | 'rm' | 'readdir' | 'stat' | 'rename' | 'link' | 'access'>;
 

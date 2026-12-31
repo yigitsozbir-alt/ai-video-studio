@@ -35,6 +35,10 @@ const MOMENTS = 8;
 const queue = singleton('export-queue', () => new JobQueue(() => 1));
 const progress = singleton('export-progress', () => new Map<string, { stage: ExportStage; fraction: number }>());
 
+/** Folder of the files that are in the video, and the beginning of the names of what is still being written. */
+const SOURCES = 'source';
+const UNFINISHED = 'video.partial.mp4';
+
 const jobKey = (projectId: string, jobId: string) => `${projectId}/${jobId}`;
 const jobFile = (projectId: string, jobId: string) => path.join(paths.export(projectId, jobId), 'job.json');
 const videoFile = (projectId: string, jobId: string) => path.join(paths.export(projectId, jobId), 'video.mp4');
@@ -89,7 +93,10 @@ async function storedExports(projectId: string): Promise<StoredExport[]> {
 
 async function finish(projectId: string, job: StoredExport, change: Partial<StoredExport>): Promise<StoredExport> {
   const next = { ...job, ...change };
-  await remove(path.join(paths.export(projectId, job.id), 'source'));
+  const directory = paths.export(projectId, job.id);
+  for (const name of await listDirectory(directory)) {
+    if (name === SOURCES || name.startsWith(UNFINISHED)) await remove(path.join(directory, name));
+  }
   await writeJson(jobFile(projectId, job.id), next);
   return next;
 }
@@ -121,11 +128,11 @@ export async function createExport(
     moments: coverFrames(document, MOMENTS).map((frame) => frame / fps),
   };
   const directory = paths.export(projectId, job.id);
-  const files = await collectSources(projectId, assets, path.join(directory, 'source'));
+  const files = await collectSources(projectId, assets, path.join(directory, SOURCES));
   await enqueue(projectId, job, {
     document,
     files,
-    output: path.join(directory, 'video.partial.mp4'),
+    output: path.join(directory, UNFINISHED),
     parts: paths.parts(projectId),
     shortSide: resolution,
     crf: CRF[quality],
@@ -199,7 +206,6 @@ function enqueue(projectId: string, queued: StoredExport, render: Omit<RenderJob
       // Cancelled means deleted: whoever asked for it removes the folder.
       if (signal.aborted) return;
       console.error(`Export ${key} failed:`, error);
-      await remove(render.output);
       await finish(projectId, job, { status: 'failed', error: explain(error) });
     } finally {
       progress.delete(key);

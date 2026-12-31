@@ -24,7 +24,10 @@ export interface Act {
   change: string;
 }
 
-/** Makes a film and changes it, the way somebody does it with a finger. Tells every step. */
+/**
+ * Makes a film and changes it, the way somebody does it with a finger. Then it
+ * opens the page again and takes the film once more. Tells every step.
+ */
 export function makeFilmByItself({ files, wish, change }: Act): void {
   const tell = (text: string) => fetch('/test/said', { method: 'POST', body: text });
   const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -44,6 +47,12 @@ export function makeFilmByItself({ files, wish, change }: Act): void {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   };
+  const saved = async () => Number(await (await fetch('/test/saved')).text());
+  const handOver = async (found: HTMLButtonElement) => {
+    const before = await saved();
+    found.click();
+    while ((await saved()) === before) await wait(200);
+  };
   /** Waits for the film and hands it over. */
   const save = async () => {
     let last: string | undefined;
@@ -56,7 +65,7 @@ export function makeFilmByItself({ files, wish, change }: Act): void {
     clearInterval(watch);
     if (found === 'failed') throw new Error(document.body.innerText.slice(0, 1500));
     await tell('The film is there.');
-    found.click();
+    await handOver(found);
   };
 
   const play = async () => {
@@ -75,11 +84,17 @@ export function makeFilmByItself({ files, wish, change }: Act): void {
     (await until('a button that changes', () => button('Değiştir'))).click();
     await until('the change to begin', activity);
     await save();
+    await tell('The page is opened again.');
+    sessionStorage.setItem(MARK, '');
+    window.location.reload();
   };
+  const goOn = async () => {
+    await handOver(await until('the film that was kept', () => button('Kaydet')));
+    await tell('Done.');
+  };
+  const MARK = 'has made the film';
   window.addEventListener('load', () => {
-    play().then(
-      () => tell('Done.'),
-      (error: unknown) => tell(`Failed: ${String(error)}`),
-    );
+    const work = sessionStorage.getItem(MARK) === null ? play : goOn;
+    work().catch((error: unknown) => tell(`Failed: ${String(error)}`));
   });
 }

@@ -303,6 +303,7 @@ describe('exporting', () => {
   it('is marked as failed when a restart interrupted it', async () => {
     const folder = path.join(root, 'data/projects', projectId, 'exports/yarimkalanis1');
     await mkdir(path.join(folder, 'source'), { recursive: true });
+    for (const name of ['video.partial.mp4', 'video.partial.mp4.sound.raw']) await writeFile(path.join(folder, name), 'yarım');
     const [finished] = await listExports();
     const { stage: _stage, progress: _progress, url: _url, ...stored } = finished!;
     await writeFile(path.join(folder, 'job.json'), JSON.stringify({ ...stored, id: 'yarimkalanis1', status: 'rendering', error: null }));

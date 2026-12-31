@@ -1,11 +1,14 @@
 import { createId } from '../../core/ids.ts';
-import { DiskError, sizeOf, toBlob, toBytes, type Contents, type Disk, type Entry } from './disk.ts';
+import { cut, DiskError, lengthOf, sizeOf, toBlob, toBytes, type Contents, type Disk, type Entry, type Excerpt, type Whole } from './disk.ts';
 
 /**
  * All names are in memory, and a store keeps them together with the contents
- * for the next time. A file is a name with the id of its contents, so moving
- * and linking never copies anything.
+ * for the next time. A file is a name with a list of what it is made of, so
+ * moving, linking and changing a little of a large file never copies anything.
  */
+
+/** Little is kept together with the name of its file, and is always in memory. The rest is part of contents with an id. */
+type Piece = Uint8Array<ArrayBuffer> | { id: string; from: number; until: number };
 
 /** A file or folder as it is stored. */
 export interface Stored {
@@ -14,9 +17,8 @@ export interface Stored {
   parent: string;
   name: string;
   modified: number;
-  /** The contents of a small file, or the id of those of a large one. Missing for folders. */
-  data?: Uint8Array<ArrayBuffer> | string;
-  size?: number;
+  /** Missing for folders. */
+  pieces?: Piece[];
 }
 
 export interface Change {
@@ -32,6 +34,7 @@ export interface Store {
   load(): Promise<{ stored: Stored[]; contents: string[] }>;
   /** All of it happens or nothing. */
   change(change: Change): Promise<void>;
+  /** These must not have been cut out of others, see `Whole`. */
   keep(id: string, contents: Blob): Promise<void>;
   contents(id: string): Promise<Blob>;
 }
@@ -49,8 +52,7 @@ interface File {
   name: string;
   parent: Folder;
   modified: number;
-  data: Uint8Array<ArrayBuffer> | string;
-  size: number;
+  pieces: Piece[];
   /** Whether the store has it. */
   isKept: boolean;
   /** What the store has under this name because there was no room for this file. */
@@ -61,7 +63,7 @@ type Node = Folder | File;
 
 const isFolder = (node: Node): node is Folder => 'entries' in node;
 
-/** Files up to this size are stored with their name, and are always in memory. */
+/** Bytes up to which something counts as little. */
 const SMALL = 64 * 1024;
 const ROOT = 'root';
 
@@ -70,7 +72,7 @@ export class PageDisk implements Disk {
   readonly #root: Folder = { id: ROOT, name: '', parent: null, modified: 0, entries: new Map() };
   /** Large contents that the store has no room for. They are gone when the page is closed. */
   readonly #loose = new Map<string, Blob>();
-  /** How many names lead to large contents. */
+  /** How many pieces of files are part of large contents. */
   readonly #uses = new Map<string, number>();
   /** The last change on its way to the store. They have to arrive in order. */
   #last: Promise<unknown> = Promise.resolve();
@@ -95,7 +97,7 @@ export class PageDisk implements Disk {
 
   async stat(path: string): Promise<Entry> {
     const node = this.#require(path);
-    return { isFolder: isFolder(node), size: isFolder(node) ? 0 : node.size, modified: node.modified };
+    return { isFolder: isFolder(node), size: isFolder(node) ? 0 : sumOf(node.pieces), modified: node.modified };
   }
 
   async list(folder: string): Promise<Array<{ name: string; isFolder: boolean }>> {
@@ -103,22 +105,43 @@ export class PageDisk implements Disk {
   }
 
   async read(file: string): Promise<Contents> {
-    const node = this.#require(file);
-    if (isFolder(node)) throw new DiskError('EISDIR', file);
-    const { data } = node;
-    return typeof data === 'string' ? (this.#loose.get(data) ?? this.#store!.contents(data)) : data;
+    const { pieces } = this.#file(file);
+    const large = new Map<string, Promise<Blob>>();
+    const contentsOf = async (piece: Piece): Promise<Contents> => {
+      if (piece instanceof Uint8Array) return piece;
+      const { id, from, until } = piece;
+      const all = large.get(id) ?? this.#contents(id);
+      large.set(id, all);
+      const contents = await all;
+      return until - from === contents.size ? contents : contents.slice(from, until);
+    };
+    const parts = await Promise.all(pieces.map(contentsOf));
+    return parts.length === 1 ? parts[0]! : new Blob(parts);
   }
 
-  async write(file: string, contents: Contents, isNew = false): Promise<void> {
+  async write(file: string, contents: Whole, isNew = false): Promise<void> {
+    await this.#make(file, [contents], isNew);
+  }
+
+  async compose(file: string, parts: Array<Uint8Array<ArrayBuffer> | Excerpt>): Promise<void> {
+    await this.#make(file, parts);
+  }
+
+  async #make(file: string, parts: Array<Whole | Excerpt>, isNew = false): Promise<void> {
     this.#placeOf(file, isNew);
-    const data = sizeOf(contents) <= SMALL ? (await toBytes(contents)).slice() : await this.#keep(toBlob(contents));
+    const pieces: Piece[] = [];
     try {
+      for (const part of parts) {
+        const next = 'file' in part ? cut(this.#file(part.file).pieces, part.from, part.until) : [await this.#take(part)];
+        // Whoever deletes a file now does not take away what this one is made of.
+        this.#use(next);
+        pieces.push(...next);
+      }
       const { parent, name } = this.#placeOf(file, isNew);
-      this.#use(data);
-      await this.#put({ ...newFile(parent, name, data), size: sizeOf(contents) });
+      await this.#put(newFile(parent, name, pieces));
     } catch (error) {
-      // The folder was deleted in the meantime.
-      if (typeof data === 'string') await this.#change({ put: [], remove: [], drop: this.#forget(data) });
+      // The folder was deleted in the meantime, for example.
+      await this.#change({ put: [], remove: [], drop: this.#forget(pieces) });
       throw error;
     }
   }
@@ -172,11 +195,10 @@ export class PageDisk implements Disk {
   }
 
   async link(from: string, to: string): Promise<void> {
-    const node = this.#require(from);
-    if (isFolder(node)) throw new DiskError('EPERM', from);
+    const { pieces, modified } = this.#file(from);
     const { parent, name } = this.#placeOf(to, true);
-    this.#use(node.data);
-    await this.#put({ ...newFile(parent, name, node.data), size: node.size, modified: node.modified });
+    this.#use(pieces);
+    await this.#put({ ...newFile(parent, name, pieces), modified });
   }
 
   #find(path: string): Node | null {
@@ -193,6 +215,12 @@ export class PageDisk implements Disk {
   #require(path: string): Node {
     const node = this.#find(path);
     if (!node) throw new DiskError('ENOENT', path);
+    return node;
+  }
+
+  #file(path: string): File {
+    const node = this.#require(path);
+    if (isFolder(node)) throw new DiskError('EISDIR', path);
     return node;
   }
 
@@ -215,26 +243,32 @@ export class PageDisk implements Disk {
     return { parent, name };
   }
 
-  /** Stores large contents before a name leads to them. */
-  async #keep(contents: Blob): Promise<string> {
+  /** Large contents are stored before a name leads to them. */
+  async #take(contents: Whole): Promise<Piece> {
+    const size = sizeOf(contents);
+    if (size <= SMALL) return (await toBytes(contents)).slice();
     const id = createId();
     try {
       if (!this.#store) throw new Error('Nothing can be stored here');
-      await this.#store.keep(id, contents);
+      await this.#store.keep(id, toBlob(contents));
     } catch (error) {
       if (this.#store) console.warn('There is no room for a file, so it only lasts as long as the page:', error);
-      this.#loose.set(id, contents);
+      this.#loose.set(id, toBlob(contents));
       this.#hasLoose = true;
     }
-    return id;
+    return { id, from: 0, until: size };
+  }
+
+  async #contents(id: string): Promise<Blob> {
+    return this.#loose.get(id) ?? this.#store!.contents(id);
   }
 
   /** Gives a file its place. What was there goes, unless the store has no room for the new one. */
   async #put(file: File): Promise<void> {
-    const { parent, name, data } = file;
+    const { parent, name, pieces } = file;
     const there = parent.entries.get(name) as File | undefined;
     parent.entries.set(name, file);
-    if (typeof data !== 'string' || !this.#loose.has(data)) {
+    if (!pieces.some((piece) => 'id' in piece && this.#loose.has(piece.id))) {
       file.isKept = true;
       const change = this.#leaving(there ? [there] : []);
       if (await this.#change({ ...change, put: [toStored(file)] })) return;
@@ -247,8 +281,8 @@ export class PageDisk implements Disk {
     }
   }
 
-  #use(data: File['data']): void {
-    if (typeof data === 'string') this.#uses.set(data, (this.#uses.get(data) ?? 0) + 1);
+  #use(pieces: Piece[]): void {
+    for (const piece of pieces) if ('id' in piece) this.#uses.set(piece.id, (this.#uses.get(piece.id) ?? 0) + 1);
   }
 
   /** Everything that has to be deleted when these are gone. */
@@ -260,28 +294,33 @@ export class PageDisk implements Disk {
         for (const entry of node.entries.values()) visit(entry);
         return;
       }
-      if (typeof node.data === 'string') change.drop.push(...this.#forget(node.data));
+      change.drop.push(...this.#forget(node.pieces));
       if (node.before) visit(node.before);
     };
     nodes.forEach(visit);
     return change;
   }
 
-  /** One name less leads to these contents. Returns their id when the store can drop them. */
-  #forget(id: string): string[] {
-    const uses = (this.#uses.get(id) ?? 1) - 1;
-    if (uses > 0) {
-      this.#uses.set(id, uses);
-      return [];
-    }
-    this.#uses.delete(id);
-    return this.#loose.delete(id) ? [] : [id];
+  /** Nothing is made of these pieces any more. Returns the ids of the contents that the store can drop. */
+  #forget(pieces: Piece[]): string[] {
+    return pieces.flatMap((piece) => {
+      if (!('id' in piece)) return [];
+      const { id } = piece;
+      const uses = this.#uses.get(id)! - 1;
+      if (uses > 0) {
+        this.#uses.set(id, uses);
+        return [];
+      }
+      this.#uses.delete(id);
+      return this.#loose.delete(id) ? [] : [id];
+    });
   }
 
   /** Tells the store. False when it could not do it. The page goes on without it then. */
   async #change(change: Change): Promise<boolean> {
     const store = this.#store;
     if (!store) return false;
+    if (change.put.length + change.remove.length + change.drop.length === 0) return true;
     const done = this.#last.then(() => store.change(change));
     this.#last = done.catch(() => {});
     try {
@@ -299,7 +338,7 @@ export class PageDisk implements Disk {
     const present = new Set(contents);
     const inside = new Map<string, Map<string, Stored>>();
     for (const stored of all) {
-      if (typeof stored.data === 'string' && !present.has(stored.data)) continue;
+      if (stored.pieces?.some((piece) => 'id' in piece && !present.has(piece.id))) continue;
       const names = inside.get(stored.parent) ?? new Map<string, Stored>();
       inside.set(stored.parent, names);
       // Two only have the same name when a change did not get through. The newer one counts.
@@ -308,15 +347,15 @@ export class PageDisk implements Disk {
     }
     const reached = new Set<string>();
     const fill = (folder: Folder) => {
-      for (const { id, name, modified, data, size = 0 } of inside.get(folder.id)?.values() ?? []) {
+      for (const { id, name, modified, pieces } of inside.get(folder.id)?.values() ?? []) {
         reached.add(id);
-        if (data === undefined) {
+        if (!pieces) {
           const next: Folder = { id, name, parent: folder, modified, entries: new Map() };
           folder.entries.set(name, next);
           fill(next);
         } else {
-          folder.entries.set(name, { ...newFile(folder, name, data), id, modified, size, isKept: true });
-          this.#use(data);
+          folder.entries.set(name, { ...newFile(folder, name, pieces), id, modified, isKept: true });
+          this.#use(pieces);
         }
       }
     };
@@ -328,6 +367,7 @@ export class PageDisk implements Disk {
 }
 
 const namesOf = (path: string): string[] => path.split('/').filter(Boolean);
+const sumOf = (pieces: Piece[]): number => pieces.reduce((sum, piece) => sum + lengthOf(piece), 0);
 
 function addFolder(parent: Folder, name: string): Folder {
   const folder: Folder = { id: createId(), name, parent, modified: Date.now(), entries: new Map() };
@@ -335,13 +375,13 @@ function addFolder(parent: Folder, name: string): Folder {
   return folder;
 }
 
-const newFile = (parent: Folder, name: string, data: File['data']): File => ({
-  ...{ id: createId(), name, parent, modified: Date.now(), data },
-  ...{ size: 0, isKept: false, before: null },
+const newFile = (parent: Folder, name: string, pieces: Piece[]): File => ({
+  ...{ id: createId(), name, parent, modified: Date.now(), pieces },
+  ...{ isKept: false, before: null },
 });
 
 function toStored(node: Node): Stored {
   const { id, name, modified } = node;
   const stored = { id, name, modified, parent: node.parent!.id };
-  return isFolder(node) ? stored : { ...stored, data: node.data, size: node.size };
+  return isFolder(node) ? stored : { ...stored, pieces: node.pieces };
 }
