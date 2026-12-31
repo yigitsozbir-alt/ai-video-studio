@@ -41,6 +41,7 @@ import { paths } from './paths.ts';
 import { fingerprintOf, getProject, listProjects, replaceDocument } from './projects.ts';
 import { JobQueue } from './queue.ts';
 import { singleton } from './singleton.ts';
+import { removeFolder } from './trash.ts';
 import { runInProcess } from './worker-process.ts';
 
 /**
@@ -282,10 +283,11 @@ export async function retryEdit(projectId: string, editId: string): Promise<Edit
 /** Stops an edit that is being made. A finished one goes away together with its video, but its timeline stays. */
 export async function deleteEdit(projectId: string, editId: string): Promise<void> {
   await requireEdit(projectId, editId);
-  await queue.cancel(editKey(projectId, editId));
-  const edit = await readJson<StoredEdit>(editFile(projectId, editId));
-  if (edit?.exportId) await deleteVideo(projectId, edit.exportId);
-  await remove(paths.edit(projectId, editId));
+  await queue.instead(editKey(projectId, editId), async () => {
+    const edit = await readJson<StoredEdit>(editFile(projectId, editId));
+    if (edit?.exportId) await deleteVideo(projectId, edit.exportId);
+    await removeFolder(paths.edit(projectId, editId));
+  });
 }
 
 /** Somebody may have deleted it before. */
@@ -295,11 +297,9 @@ async function deleteVideo(projectId: string, exportId: string): Promise<void> {
   });
 }
 
-/** Stops the AI, before the folder of the project is removed. */
-export async function cancelEdits(projectId: string): Promise<void> {
-  const ids = await listDirectory(paths.edits(projectId));
-  await Promise.all(ids.map((id) => queue.cancel(editKey(projectId, id))));
-}
+/** Stops the AI and runs a task that removes its work. Whoever is just starting an edit is let through first. */
+export const withoutEdits = <T>(projectId: string, task: () => Promise<T>): Promise<T> =>
+  withLock(editsLock(projectId), () => queue.instead(projectId, task));
 
 /** Waits until every edit has been handled. */
 export const editsIdle = (): Promise<void> => queue.idle();

@@ -18,6 +18,7 @@ import { HttpError } from './errors.ts';
  *   data/google/<session>.json   encrypted tokens of a connected account
  *   data/models/<model>/         speech models, see src/analysis/models.ts
  *   data/server.json             the server that uses this folder
+ *   data/trash/                  folders that are just being deleted
  *
  * Ids from requests are checked here, so no path can leave the data folder.
  */
@@ -44,4 +45,5 @@ export const paths = {
   googleAccounts: () => path.join(config.dataDir, 'google'),
   secretKey: () => path.join(config.dataDir, 'secret.key'),
   claim: () => path.join(config.dataDir, 'server.json'),
+  trash: () => path.join(config.dataDir, 'trash'),
 };

@@ -158,7 +158,7 @@ export async function analysisFinished(
   }
 }
 
-/** Stops the analysis of a project, before files of it are removed. */
-export const cancelAnalysis = (projectId: string): Promise<void> => queue.cancel(projectId);
+/** Stops the analysis of a project and runs a task that removes files of it. */
+export const withoutAnalysis = <T>(projectId: string, task: () => Promise<T>): Promise<T> => queue.instead(projectId, task);
 
 export const analysisIdle = (): Promise<void> => queue.idle();

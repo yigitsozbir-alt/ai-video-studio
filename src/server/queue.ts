@@ -1,3 +1,6 @@
+/** Jobs are named `project/job`, so `project` stands for all of its jobs. */
+const isWithin = (key: string, whole: string): boolean => key === whole || key.startsWith(`${whole}/`);
+
 /** Runs jobs in order, at most `concurrency` at a time. */
 export class JobQueue {
   readonly #concurrency: () => number;
@@ -5,13 +8,16 @@ export class JobQueue {
   readonly #active = new Map<string, { controller: AbortController; done: Promise<void> }>();
   /** Runs that were asked for while the same job was running. */
   readonly #repeats = new Map<string, (signal: AbortSignal) => Promise<void>>();
+  /** What nobody may add at the moment. */
+  readonly #held: string[] = [];
 
   constructor(concurrency: () => number) {
     this.#concurrency = concurrency;
   }
 
+  /** Whether it is running or waiting, or nobody may add it at the moment. */
   has(key: string): boolean {
-    return this.#active.has(key) || this.#waiting.some((job) => job.key === key);
+    return this.#active.has(key) || this.#waiting.some((job) => job.key === key) || this.#held.some((held) => isWithin(key, held));
   }
 
   /** Everything that is running or waiting. */
@@ -40,6 +46,21 @@ export class JobQueue {
     if (active) {
       active.controller.abort();
       await active.done;
+    }
+  }
+
+  /**
+   * Cancels a job, or all jobs of a project, and then runs `task`. Nobody can add them again before
+   * that is through. Otherwise an open page that asks how things are would take a job that is being
+   * deleted for one that was interrupted, and start it once more.
+   */
+  async instead<T>(key: string, task: () => Promise<T>): Promise<T> {
+    this.#held.push(key);
+    try {
+      await Promise.all(this.keys.filter((job) => isWithin(job, key)).map((job) => this.cancel(job)));
+      return await task();
+    } finally {
+      this.#held.splice(this.#held.indexOf(key), 1);
     }
   }
 

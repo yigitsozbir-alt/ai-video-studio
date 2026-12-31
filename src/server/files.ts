@@ -43,8 +43,10 @@ export const remove = (entry: string): Promise<void> => patiently(() => rm(entry
 
 /** Milliseconds. A virus scanner takes a while for a file of a gigabyte. */
 const PATIENCE = 30_000;
-/** How Windows says that somebody has the file open, or one in the folder. Elsewhere the same codes mean something else. */
-const IN_USE = process.platform === 'win32' ? ['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY'] : [];
+/** How Windows says that somebody has the file open. Elsewhere the same codes mean something else. */
+const IS_OPEN = process.platform === 'win32' ? ['EPERM', 'EACCES', 'EBUSY'] : [];
+/** The last one: somebody has put something into the folder while it was being deleted. */
+const IN_USE = [...IS_OPEN, 'ENOTEMPTY'];
 
 /** Windows neither replaces nor deletes what somebody is reading. That is mostly over in a moment. */
 async function patiently<T>(work: () => Promise<T>): Promise<T> {

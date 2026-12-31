@@ -16,6 +16,7 @@ import { paths } from './paths.ts';
 import { fingerprintOf, getProject } from './projects.ts';
 import { JobQueue } from './queue.ts';
 import { singleton } from './singleton.ts';
+import { removeFolder } from './trash.ts';
 import { runInProcess } from './worker-process.ts';
 
 type StoredExport = Omit<ExportJob, 'stage' | 'progress' | 'url' | 'coverUrl'> & {
@@ -223,8 +224,7 @@ const explain = (error: unknown): string =>
 /** Cancels the job if it is still running and removes the video. */
 export async function deleteExport(projectId: string, jobId: string): Promise<void> {
   await requireExport(projectId, jobId);
-  await queue.cancel(jobKey(projectId, jobId));
-  await remove(paths.export(projectId, jobId));
+  await queue.instead(jobKey(projectId, jobId), () => removeFolder(paths.export(projectId, jobId)));
 }
 
 async function requireExport(projectId: string, jobId: string): Promise<StoredExport> {
@@ -256,15 +256,18 @@ export async function exportCover(projectId: string, jobId: string): Promise<str
   const film = { file: videoFile(projectId, jobId), duration, width, height };
   const moments = job.moments ?? Array.from({ length: MOMENTS }, (_, index) => ((index + 0.5) / MOMENTS) * duration);
   const cover = path.join(paths.export(projectId, jobId), 'cover.webp');
-  await withLock(`cover ${jobKey(projectId, jobId)}`, () => access(cover).catch(() => makeFilmCover(film, moments, cover)));
+  try {
+    await withLock(`cover ${jobKey(projectId, jobId)}`, () => access(cover).catch(() => makeFilmCover(film, moments, cover)));
+  } catch (error) {
+    // Somebody may have deleted the video while its picture was being made.
+    await requireExport(projectId, jobId);
+    throw error;
+  }
   return cover;
 }
 
-/** Stops every export of a project, before its folder is removed. */
-export async function cancelExports(projectId: string): Promise<void> {
-  const ids = await listDirectory(paths.exports(projectId));
-  await Promise.all(ids.map((jobId) => queue.cancel(jobKey(projectId, jobId))));
-}
+/** Stops every export of a project and runs a task that removes them. */
+export const withoutExports = <T>(projectId: string, task: () => Promise<T>): Promise<T> => queue.instead(projectId, task);
 
 /** Waits until every queued export has been handled. */
 export function exportsIdle(): Promise<void> {

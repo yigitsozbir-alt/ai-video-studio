@@ -3,7 +3,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { addTurns, isPending, type Asset, type AssetKind, type AssetStatus, type MadeSound, type QuarterTurns } from '../core/asset.ts';
 import { createId } from '../core/ids.ts';
-import { analysisIdle, cancelAnalysis, needsAnalysis, requestAnalysis } from './analysis.ts';
+import { analysisIdle, needsAnalysis, requestAnalysis, withoutAnalysis } from './analysis.ts';
 import { assetFile, listStoredAssets, mediaFile, readAsset, updateAsset, type DriveOrigin, type StoredAsset } from './asset-store.ts';
 import { config } from './config.ts';
 import { hasErrorCode, HttpError } from './errors.ts';
@@ -17,6 +17,7 @@ import { paths } from './paths.ts';
 import { getProject } from './projects.ts';
 import { JobQueue } from './queue.ts';
 import { singleton } from './singleton.ts';
+import { removeFolder } from './trash.ts';
 
 const queue = singleton('media-queue', () => new JobQueue(() => config.mediaConcurrency));
 /** Transfers mostly wait for the network, so they do not take a place among the FFmpeg jobs. */
@@ -265,12 +266,13 @@ export function turnAsset(projectId: string, assetId: string, turn: QuarterTurns
   return withLock(`turn:${key}`, async () => {
     await readAsset(projectId, assetId);
     // Somebody may turn it further before it is ready.
-    await queue.cancel(key);
-    const { prepared } = await readAsset(projectId, assetId);
-    if (!prepared?.picture) throw new HttpError(409, 'not_turnable', 'Bu dosya döndürülemez. Görüntüsü yok ya da henüz hazır değil.');
-    const isThere = (prepared.turn ?? 0) === turn;
-    const change = { turn, isOriented: true, status: isThere ? 'ready' : 'processing', error: null, attempts: 0 } as const;
-    const next = (await updateAsset(projectId, assetId, change)) ?? (await readAsset(projectId, assetId));
+    const next = await queue.instead(key, async () => {
+      const { prepared } = await readAsset(projectId, assetId);
+      if (!prepared?.picture) throw new HttpError(409, 'not_turnable', 'Bu dosya döndürülemez. Görüntüsü yok ya da henüz hazır değil.');
+      const isThere = (prepared.turn ?? 0) === turn;
+      const change = { turn, isOriented: true, status: isThere ? 'ready' : 'processing', error: null, attempts: 0 } as const;
+      return (await updateAsset(projectId, assetId, change)) ?? (await readAsset(projectId, assetId));
+    });
     resume(projectId, next);
     return toAsset(projectId, next);
   });
@@ -291,24 +293,16 @@ export async function retryAsset(projectId: string, assetId: string, session: st
 
 export async function deleteAsset(projectId: string, assetId: string): Promise<void> {
   await readAsset(projectId, assetId);
-  await stopWork(projectId, assetId);
-  await cancelAnalysis(projectId);
-  await remove(paths.asset(projectId, assetId));
+  await withoutWork(projectId, jobKey(projectId, assetId), () => removeFolder(paths.asset(projectId, assetId)));
   requestAnalysis(projectId);
 }
 
-/** An import hands its file over to the preparation, so it has to stop first. */
-async function stopWork(projectId: string, assetId: string): Promise<void> {
-  await imports.cancel(jobKey(projectId, assetId));
-  await queue.cancel(jobKey(projectId, assetId));
-}
+/** Stops all work on the media of a project and runs a task that removes them. */
+export const withoutPreparation = <T>(projectId: string, task: () => Promise<T>): Promise<T> => withoutWork(projectId, projectId, task);
 
-/** Stops all work on the media of a project, before its folder is removed. */
-export async function cancelPreparation(projectId: string): Promise<void> {
-  const ids = await listDirectory(paths.media(projectId));
-  await Promise.all(ids.map((assetId) => stopWork(projectId, assetId)));
-  await cancelAnalysis(projectId);
-}
+/** An import hands its file over to the preparation, and that to the analysis, so they stop in this order. */
+const withoutWork = <T>(projectId: string, key: string, task: () => Promise<T>): Promise<T> =>
+  imports.instead(key, () => queue.instead(key, () => withoutAnalysis(projectId, task)));
 
 /** Waits until every queued file has been prepared and analysed. */
 export async function preparationIdle(): Promise<void> {

@@ -345,4 +345,33 @@ describe('job queue', () => {
     expect(runs).toBe(1);
     expect(queue.has('a')).toBe(false);
   });
+
+  it('is not started again while something is done in its place', async () => {
+    const queue = new JobQueue(() => 1);
+    const runs: string[] = [];
+    const add = (key: string) =>
+      queue.add(key, (signal) => {
+        runs.push(key);
+        return new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()));
+      });
+    for (const key of ['one/a', 'one/b', 'one-more/a']) add(key);
+    expect(runs).toEqual(['one/a']);
+    let isOver = false;
+    const result = await queue.instead('one', async () => {
+      // Only what does not belong to it goes on.
+      expect([queue.has('one/a'), queue.has('one/b'), queue.keys]).toEqual([true, true, ['one-more/a']]);
+      for (const key of ['one/a', 'one/c', 'one']) add(key);
+      await Promise.resolve();
+      isOver = true;
+      return 'done';
+    });
+    expect([result, isOver, runs]).toEqual(['done', true, ['one/a', 'one-more/a']]);
+    await expect(queue.instead('one/a', () => Promise.reject(new Error('It is in use')))).rejects.toThrow('It is in use');
+    // Afterwards everybody may again.
+    add('one/a');
+    await queue.cancel('one-more/a');
+    expect(runs.at(-1)).toBe('one/a');
+    await queue.cancel('one/a');
+    expect(queue.has('one/a')).toBe(false);
+  });
 });

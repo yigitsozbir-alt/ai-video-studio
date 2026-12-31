@@ -4,9 +4,10 @@ import { assetOf, createDocument, documentDuration, documentSchema, type Project
 import { createId } from '../core/ids.ts';
 import type { ProjectSummary, StoredProject, TimelineSave } from '../core/project.ts';
 import { HttpError } from './errors.ts';
-import { listDirectory, readJson, remove, writeJson } from './files.ts';
+import { listDirectory, readJson, writeJson } from './files.ts';
 import { withLock } from './lock.ts';
 import { paths } from './paths.ts';
+import { removeFolder } from './trash.ts';
 
 const projectLock = (projectId: string) => `project:${projectId}`;
 
@@ -119,9 +120,7 @@ export function renameProject(projectId: string, name: string): Promise<StoredPr
   return replaceDocument(projectId, async ({ document, editId = null }) => ({ document: { ...document, name }, editId }));
 }
 
+/** All work on the project has to be stopped before. */
 export async function deleteProject(projectId: string): Promise<void> {
-  await withLock(projectLock(projectId), async () => {
-    await getProject(projectId);
-    await remove(paths.project(projectId));
-  });
+  await withLock(projectLock(projectId), () => removeFolder(paths.project(projectId)));
 }

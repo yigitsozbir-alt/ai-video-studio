@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { documentSchema } from '@/core/document';
 import { createId } from '@/core/ids';
 import { MOST_UNANSWERED } from '@/core/project';
-import { cancelPreparation, listAssets } from '@/server/assets';
-import { cancelEdits, isEditing } from '@/server/edits';
-import { cancelExports } from '@/server/exports';
+import { listAssets, withoutPreparation } from '@/server/assets';
+import { isEditing, withoutEdits } from '@/server/edits';
+import { withoutExports } from '@/server/exports';
 import { readBody, route } from '@/server/http';
 import { deleteProject, getProject, renameProject, saveProject } from '@/server/projects';
 
@@ -41,8 +41,6 @@ export const DELETE = route(async (_request, { params }: Context) => {
   const { projectId } = await params;
   await getProject(projectId);
   // The AI starts other work, so it has to stop first.
-  await cancelEdits(projectId);
-  await Promise.all([cancelPreparation(projectId), cancelExports(projectId)]);
-  await deleteProject(projectId);
+  await withoutEdits(projectId, () => withoutPreparation(projectId, () => withoutExports(projectId, () => deleteProject(projectId))));
   return new Response(null, { status: 204 });
 });
