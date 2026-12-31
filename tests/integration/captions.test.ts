@@ -110,6 +110,7 @@ describe('captions for the timeline in the editor', () => {
     };
     expect(await outcome()).toMatchObject({ detail: expect.stringContaining('indirilemedi') });
     // The same answer comes at once, until somebody asks for another attempt.
+    await analysisIdle();
     await expectFailure(await ask(projectId, document), 502, 'not_heard');
     expect(analysisProgress(projectId)).toBeNull();
     expect(await reportOf(await ask(projectId, document, { isRetry: true }))).toMatchObject({ isReady: false });

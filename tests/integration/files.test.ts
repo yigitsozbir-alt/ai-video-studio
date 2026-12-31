@@ -24,7 +24,11 @@ describe('a record', () => {
     const seen = new Set<number>();
     let isDone = false;
     const readers = Array.from({ length: 8 }, async () => {
-      while (!isDone) seen.add((await readJson<{ version: number }>(file))!.version);
+      while (!isDone) {
+        seen.add((await readJson<{ version: number }>(file))!.version);
+        // Pages ask again and again, but not without a break. On Windows the file would never be free.
+        await sleep(Math.random() * 40);
+      }
     });
     for (let version = 1; version <= 100; version += 1) await writeJson(file, recordOf(version));
     isDone = true;
