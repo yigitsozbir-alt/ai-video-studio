@@ -17,6 +17,7 @@ export function runInProcess<Job, Report>(
   { signal, onReport, execArgv = [] }: WorkerOptions<Report>,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
     const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'production' };
     // Flags meant for the web server, such as a debugger port.
     delete env.NODE_OPTIONS;

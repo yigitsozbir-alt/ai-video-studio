@@ -134,6 +134,20 @@ describe('a file that somebody turns', () => {
     expect(await readFrames(await download((await listMedia(projectId))[0]!.pictureUrl!))).toEqual(bars(1, 45));
   });
 
+  it('is of one piece when two people turn it at once', async () => {
+    const projectId = await projectWith({ 'lying.mp4': sideways });
+    await preparationIdle();
+    const [{ id }] = (await listMedia(projectId)) as [Asset];
+    for (const pair of [[1, 2], [3, 1], [2, 3], [1, 3]] as const) {
+      await Promise.all(pair.map((quarters) => turn(projectId, id, quarters)));
+      await preparationIdle();
+      const [asset] = await listMedia(projectId);
+      expect(asset).toMatchObject({ status: 'ready', missingTurn: 0 });
+      expect(pair).toContain(asset!.turn);
+      expect(asset!.media!.width > asset!.media!.height).toBe(asset!.turn % 2 === 1);
+    }
+  });
+
   it('stays as it is in copies of the project', async () => {
     const original = await createProject();
     const { id } = await upload(original.id, sideways);

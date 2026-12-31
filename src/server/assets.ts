@@ -12,6 +12,7 @@ import { accountCredential } from './google/account.ts';
 import { linkCredential } from './google/api.ts';
 import { transferDriveFile } from './google/download.ts';
 import { prepareMedia } from './ingest.ts';
+import { withLock } from './lock.ts';
 import { paths } from './paths.ts';
 import { getProject } from './projects.ts';
 import { JobQueue } from './queue.ts';
@@ -242,17 +243,20 @@ async function replaceFiles(directory: string, fresh: string): Promise<void> {
 }
 
 /** Turns the picture of a file, for good and everywhere it is used. The file itself stays as it is. */
-export async function turnAsset(projectId: string, assetId: string, turn: QuarterTurns): Promise<Asset> {
-  await readAsset(projectId, assetId);
-  // Somebody may turn it further before it is ready.
-  await queue.cancel(jobKey(projectId, assetId));
-  const { prepared } = await readAsset(projectId, assetId);
-  if (!prepared?.picture) throw new HttpError(409, 'not_turnable', 'Bu dosya döndürülemez. Görüntüsü yok ya da henüz hazır değil.');
-  const isThere = (prepared.turn ?? 0) === turn;
-  const change = { turn, isOriented: true, status: isThere ? 'ready' : 'processing', error: null } as const;
-  const next = (await updateAsset(projectId, assetId, change)) ?? (await readAsset(projectId, assetId));
-  resume(projectId, next);
-  return toAsset(projectId, next);
+export function turnAsset(projectId: string, assetId: string, turn: QuarterTurns): Promise<Asset> {
+  const key = jobKey(projectId, assetId);
+  return withLock(`turn:${key}`, async () => {
+    await readAsset(projectId, assetId);
+    // Somebody may turn it further before it is ready.
+    await queue.cancel(key);
+    const { prepared } = await readAsset(projectId, assetId);
+    if (!prepared?.picture) throw new HttpError(409, 'not_turnable', 'Bu dosya döndürülemez. Görüntüsü yok ya da henüz hazır değil.');
+    const isThere = (prepared.turn ?? 0) === turn;
+    const change = { turn, isOriented: true, status: isThere ? 'ready' : 'processing', error: null } as const;
+    const next = (await updateAsset(projectId, assetId, change)) ?? (await readAsset(projectId, assetId));
+    resume(projectId, next);
+    return toAsset(projectId, next);
+  });
 }
 
 /** `session` is the Google account connected now, which may be a newer connection than the one that failed. */

@@ -78,12 +78,14 @@ interface RunOptions {
   background?: boolean;
 }
 
-/** Runs a program without a shell and resolves with its output. */
+/** Runs a program without a shell and resolves with its output. It is always over afterwards, also when it was stopped. */
 function run(command: string, args: string[], options: RunOptions): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       env: options.env,
       signal: options.signal,
+      // FFmpeg goes on after gentler signals, and would write into the files of whatever comes next.
+      killSignal: 'SIGKILL',
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -96,9 +98,15 @@ function run(command: string, args: string[], options: RunOptions): Promise<stri
     child.stderr.on('data', (chunk: Buffer) => {
       errors = (errors + chunk.toString()).slice(-4000);
     });
-    child.on('error', reject);
+    let problem: Error | undefined;
+    child.on('error', (error) => {
+      problem = error;
+      // What never started does not end either.
+      if (child.pid === undefined) reject(error);
+    });
     child.on('close', (code, signal) => {
-      if (code === 0) resolve(Buffer.concat(output).toString());
+      if (problem) reject(problem);
+      else if (code === 0) resolve(Buffer.concat(output).toString());
       else reject(new Error(`${path.basename(command)} exited with ${code ?? signal}: ${errors.trim()}`));
     });
     if (options.background && child.pid !== undefined) {

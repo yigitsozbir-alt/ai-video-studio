@@ -1,8 +1,10 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import sharp from 'sharp';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { QuarterTurns } from '../../src/core/asset.ts';
+import { ffmpeg, toolchains } from '../../src/server/ffmpeg.ts';
 import { nominalFrameRate, PeakCollector, prepareMedia } from '../../src/server/ingest.ts';
 import { writeHeic } from '../support/heic.ts';
 import { decodeBarcode, ffmpegBundled, makeVideo, readFrames, readSound, temporaryDirectory, tone, toneLevel, wav } from '../support/media.ts';
@@ -446,6 +448,25 @@ describe('refused files', () => {
     const pending = prepareMedia(input, directory, { signal: controller.signal });
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('stopping', () => {
+  it('is over only when nothing writes any more', async () => {
+    const source = await makeVideo(path.join(root, 'endless.mp4'), { id: 1, frames: 30 });
+    const output = path.join(root, 'stopped.ts');
+    const controller = new AbortController();
+    const [tools] = await toolchains();
+    const work = ffmpeg(tools!, source, ['-c:v', 'libx264', '-flush_packets', '1', '-f', 'mpegts', output], {
+      signal: controller.signal,
+      inputOptions: ['-stream_loop', '-1'],
+    });
+    await vi.waitFor(() => stat(output), { timeout: 10_000 });
+    controller.abort();
+    await expect(work).rejects.toMatchObject({ name: 'AbortError' });
+    const { size, mtimeMs } = await stat(output);
+    await sleep(300);
+    expect(await stat(output)).toMatchObject({ size, mtimeMs });
   });
 });
 
