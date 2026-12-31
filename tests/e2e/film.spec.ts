@@ -34,6 +34,9 @@ const makeFilm = (app: App, wait: Promise<void> = Promise.resolve()) => {
  */
 const lookAtFootage = (page: Page, count: number) => expect(page.getByText('0:03')).toHaveCount(count);
 
+/** The footage is prepared and measured before that, which takes a while on a computer that has just started. */
+const untilItThinks = (page: Page) => expect(activity(page)).toHaveText('Claude kurguyu düşünüyor', { timeout: 60_000 });
+
 test('makes a film from two videos and a wish, and changes it with words @phone', async ({ page, app }) => {
   const planning = door();
   makeFilm(app, planning.opened);
@@ -44,7 +47,7 @@ test('makes a film from two videos and a wish, and changes it with words @phone'
   const projectId = await projectOf(page);
 
   await test.step('it shows what is being done', async () => {
-    await expect(activity(page)).toHaveText('Claude kurguyu düşünüyor');
+    await untilItThinks(page);
     const progress = page.getByRole('region', { name: 'İlerleme' });
     await expect(progress.getByRole('listitem').filter({ hasText: 'Kurgu' })).toHaveAttribute('aria-current', 'step');
     await expect(page.getByText('V1 izlendi.')).toBeVisible();
@@ -203,7 +206,7 @@ test('goes on by itself after a power cut', async ({ page, app }) => {
   await page.goto('/');
   await page.getByRole('textbox', { name: 'Nasıl bir video istiyorsunuz?' }).fill('Kısa ve sakin bir film olsun.');
   await choose(button(page, 'Videoyu hazırla'), footage);
-  await expect(activity(page)).toHaveText('Claude kurguyu düşünüyor');
+  await untilItThinks(page);
   await app.stopServer('SIGKILL');
   makeFilm(app);
   never.open();
@@ -246,7 +249,7 @@ test('gives the wish back when it is stopped, and tells why something failed @ph
   await wish.fill('Kısa ve sakin bir film olsun.');
   await page.getByLabel('Süre').selectOption({ label: '15 saniye' });
   await press(button(page, 'Videoyu hazırla'));
-  await expect(activity(page)).toHaveText('Claude kurguyu düşünüyor');
+  await untilItThinks(page);
 
   await press(button(page, 'Durdur'));
   await press(page.getByRole('dialog').getByRole('button', { name: 'Durdur' }));
