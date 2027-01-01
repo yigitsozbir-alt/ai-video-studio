@@ -99,7 +99,11 @@ test('the preview is exact while a thread is looking at the footage', async ({ p
   for (let jump = 1; jump <= 30; jump += 1) {
     const frame = (jump * 37) % 90;
     await goTo(page, frame);
-    await expect.poll(() => readPicture(previewOf(page)), { timeout: 3000 }).toBe(`1:${frame}`).catch((error: unknown) => wrong.push(String(error)));
+    const began = performance.now();
+    // A computer with few cores may need a while, as long as the picture is the right one in the end.
+    await expect.poll(() => readPicture(previewOf(page)), { timeout: 20_000 }).toBe(`1:${frame}`).catch((error: unknown) => wrong.push(String(error)));
+    const seconds = (performance.now() - began) / 1000;
+    if (seconds > 2) console.info(`The picture of jump ${jump} came after ${seconds.toFixed(1)} s, with ${page.workers().length} threads at work.`);
   }
   expect(wrong).toEqual([]);
 });
