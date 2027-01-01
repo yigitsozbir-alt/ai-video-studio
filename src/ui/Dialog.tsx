@@ -27,7 +27,11 @@ export function Dialog({ title, children, onClose, footer, isLarge }: DialogProp
 
   useEffect(() => {
     const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+      // The browser has chosen the first button, and Safari draws a ring around it although nobody uses a keyboard.
+      dialog.focus();
+    }
     return () => dialog?.close();
   }, []);
 
@@ -43,7 +47,7 @@ export function Dialog({ title, children, onClose, footer, isLarge }: DialogProp
         if (event.target === ref.current) onClose?.();
       }}
       className={cx(
-        'm-0 mt-auto max-h-[88dvh] w-full max-w-none overflow-hidden rounded-t-2xl border-t border-line bg-panel p-0 text-ink',
+        'm-0 mt-auto max-h-[88dvh] w-full max-w-none overflow-hidden rounded-t-2xl border-t border-line bg-panel p-0 text-ink outline-none',
         'transition-[opacity,transform] duration-300 starting:translate-y-3 starting:opacity-0',
         'sm:m-auto sm:rounded-2xl sm:border',
         isLarge ? 'sm:max-w-2xl' : 'sm:max-w-md',
