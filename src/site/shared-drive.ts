@@ -152,9 +152,11 @@ async function folderAt({ id, resourceKey }: DriveReference): Promise<{ name: st
   const page = await response.text();
   const name = /<title>([^<]*)<\/title>/.exec(page)?.[1];
   const entries = entriesOn(page);
-  // An empty folder looks the same as one that Google shows in another way than before.
-  if (entries.length === 0) console.warn('Nothing was found in the folder of this page:', page.slice(0, 2000));
-  if (name === undefined) throw new Refusal(502, 'backendError', 'The page of the folder cannot be read.');
+  // An empty folder has a list as well. Without one, Google shows folders in another way than before.
+  if (name === undefined || (entries.length === 0 && !page.includes('flip-entries'))) {
+    console.warn('There is no list on the page of a folder:', page.slice(0, 2000));
+    throw new Refusal(502, 'backendError', 'The page of the folder cannot be read.');
+  }
   return { name: textIn(name), entries: entries.sort(byName) };
 }
 

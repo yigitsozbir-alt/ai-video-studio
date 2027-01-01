@@ -86,6 +86,8 @@ describe('files in Drive', () => {
   it('are not silently missing when the page of a folder looks different one day', async () => {
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const folder = google.add({ name: 'Köy', mimeType: FOLDER, isPublic: true });
+    expect(await (await ask(filesOf(folder.id))).json()).toEqual({ files: [] });
+    expect(warning).not.toHaveBeenCalled();
     film({ parent: folder.id });
     google.faults = [{ path: '/embeddedfolderview', times: 1, reason: 'page' }];
     expect(await reasonOf(await ask(filesOf(folder.id)))).toEqual([502, 'backendError']);

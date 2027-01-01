@@ -229,7 +229,7 @@ export class FakeGoogle {
     if (!file || !this.#canRead(file, false, [`${id}/${url.searchParams.get('resourcekey')}`])) return void page(404, '<html><title>Error 404 (Not Found)!!1</title></html>');
     if (url.pathname === '/embeddedfolderview') {
       if (file.mimeType !== FOLDER) return void page(404, '<html><title>Error 404 (Not Found)!!1</title></html>');
-      if (fault?.reason === 'page') return void page(200, '<html><script>show([])</script></html>');
+      if (fault?.reason === 'page') return void page(200, `<html><title>${escaped(file.name)}</title><script>show([])</script></html>`);
       return void page(200, folderPage(file, [...this.files.values()].filter(({ parent, trashed }) => parent === id && !trashed)));
     }
     if (!file.content) return void page(404, '<html><title>Error 404 (Not Found)!!1</title></html>');
@@ -392,14 +392,21 @@ const escaped = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', 
 
 /** How Google shows a folder to those who have the link, without what nobody needs. */
 function folderPage(folder: FakeFile, entries: FakeFile[]): string {
-  const linkTo = ({ id, name, mimeType, resourceKey }: FakeFile) => {
+  const show = ({ id, name, mimeType, resourceKey, thumbnail }: FakeFile) => {
     const key = resourceKey ? `&amp;resourcekey=${resourceKey}` : '';
-    const symbol = `<img src="https://drive-thirdparty.googleusercontent.com/16/type/${mimeType}" alt="">`;
-    if (mimeType === FOLDER) return `<a href="https://drive.google.com/drive/folders/${id}?usp=drive_web${key}">\n${symbol}\n${escaped(name)}\n</a>`;
-    if (mimeType.startsWith('application/vnd.google-apps.')) return `<a href="https://docs.google.com/document/d/${id}/edit">\n${escaped(name)}\n</a>`;
-    return `<a href="https://drive.google.com/file/d/${id}/view?usp=drive_web${key}">\n${symbol}\n${escaped(name)}\n</a>`;
+    const isFolder = mimeType === FOLDER;
+    const isDocument = !isFolder && mimeType.startsWith('application/vnd.google-apps.');
+    const place = isFolder ? `drive/folders/${id}` : `file/d/${id}/view`;
+    const address = isDocument ? `https://docs.google.com/document/d/${id}/edit` : `https://drive.google.com/${place}?usp=drive_web${key}`;
+    const symbol = isFolder ? '<div aria-label="Folder"></div>' : `<img src="https://drive-thirdparty.googleusercontent.com/16/type/${mimeType}" alt=""/>`;
+    const picture = thumbnail ? `<img src="${THUMBNAILS}/drive-storage/${id}=s190" alt="Video"/>` : '';
+    return [
+      `<div class="flip-entry" id="entry-${id}" tabindex="0" role="link"><div class="flip-entry-info"><a href="${address}" target="_blank">`,
+      `<div class="flip-entry-visual">${picture}</div><div class="flip-entry-list-icon">${symbol}</div><div class="flip-entry-title">${escaped(name)}</div>`,
+      '</a></div><div class="flip-entry-last-modified"><div>Dec 19</div></div></div>',
+    ].join('');
   };
-  return `<html>\n<head><title>${escaped(folder.name)}</title></head>\n<body>\n<div>\n${entries.map(linkTo).join('\n')}\n</div>\n</body>\n</html>`;
+  return `<!DOCTYPE html><html><head><title>${escaped(folder.name)} </title></head><body><div class="flip-entries">${entries.map(show).join('')}</div></body></html>`;
 }
 
 function json(response: ServerResponse, status: number, body: unknown): void {
