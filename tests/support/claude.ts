@@ -57,7 +57,7 @@ export class Failure extends Error {
 }
 
 const KEY = 'test-key';
-const MODELS = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-4-8'];
+const MODELS = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-opus-4-8', 'claude-sonnet-5'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- requests are checked by hand here */
@@ -70,6 +70,8 @@ export class FakeClaude {
   readonly turns: Turn[] = [];
   /** The model and the effort that were asked for. */
   readonly wanted: Array<{ model: string; effort: string }> = [];
+  /** Tokens that each of them could have. */
+  readonly rooms: number[] = [];
   /** Netlify passes on what everybody may use, and nothing that has to be asked for with a header. Its free accounts may not send much at once. */
   isNetlify = false;
   readonly #server: Server;
@@ -107,6 +109,7 @@ export class FakeClaude {
     this.questions.length = 0;
     this.turns.length = 0;
     this.wanted.length = 0;
+    this.rooms.length = 0;
   }
 
   async stop(): Promise<void> {
@@ -135,6 +138,7 @@ export class FakeClaude {
     await fetchPictures(body.messages);
     await check(body, betas);
     this.wanted.push({ model: body.model, effort: body.output_config.effort });
+    this.rooms.push(body.max_tokens);
 
     const said = saidSince(body.messages);
     let content: Json[];

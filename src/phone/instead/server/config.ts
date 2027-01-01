@@ -1,6 +1,7 @@
 import type { config as server } from '../../../server/config.ts';
 import { ROOT } from '../../../site/protocol.ts';
 import { isInClaude } from '../../capability.ts';
+import { useModel } from '../../site/model.ts';
 
 /** The settings in a browser. Nobody has to set anything there. */
 export const config = {
@@ -10,7 +11,10 @@ export const config = {
   mediaConcurrency: 1,
   modelDir: '/data/models',
   transcriber: null,
-  claudeModel: 'claude',
+  /** Not a name, but what the site knows a model by. Claude’s app chooses itself. */
+  get claudeModel() {
+    return useModel.getState().model;
+  },
   claudeEffort: 'high',
   /** Claude’s app answers two questions at a time. */
   get claudeConcurrency() {
@@ -27,6 +31,5 @@ export const config = {
   get googleApiUrl() {
     return new URL(ROOT, document.baseURI).href;
   },
-  googleDownloadUrl: 'https://drive.usercontent.google.com',
   googleRetryDelay: 500,
 } satisfies Partial<typeof server>;

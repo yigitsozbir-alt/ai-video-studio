@@ -41,17 +41,6 @@ export interface LinkResult {
   isTruncated: boolean;
 }
 
-/** As many files as there is room for: from everywhere in the list, and videos rather than photos. */
-export function chooseItems(items: readonly DriveItem[], room: number): DriveItem[] {
-  const chosen = new Set<DriveItem>();
-  for (const kind of ['audio', 'video', 'image'] as const) {
-    const some = items.filter((item) => item.kind === kind && item.problem === null);
-    const count = Math.min(some.length, Math.max(0, room - chosen.size));
-    for (let index = 0; index < count; index += 1) chosen.add(some[Math.floor((index * some.length) / count)]!);
-  }
-  return items.filter((item) => chosen.has(item));
-}
-
 export interface ImportItem extends DriveReference {
   access: DriveAccess;
 }
@@ -72,6 +61,8 @@ export interface GoogleStatus {
   /** The server has an OAuth client, so an account can be connected. */
   canSignIn: boolean;
   account: { name: string; email: string } | null;
+  /** Bytes that may still be fetched, where that costs something. */
+  mostBytes?: number;
 }
 
 export const DRIVE_ID = /^[A-Za-z0-9_-]{10,200}$/;

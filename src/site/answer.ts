@@ -1,10 +1,11 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { HttpError } from '../server/errors.ts';
 import { mapLimited } from '../server/parallel.ts';
 import { ask } from './ask.ts';
-import { noteSpending } from './budget.ts';
-import { hashIn, picturesOf, ROOT, type Piece, type Problem, type Question } from './protocol.ts';
+import { effortFor, noteSpending, roomFor } from './budget.ts';
+import { hashIn, picturesOf, ROOT, SITE_ERROR, type Piece, type Problem, type Question } from './protocol.ts';
 import { settings } from './settings.ts';
 import { readAnswer, stamp, stores, type Answer } from './stores.ts';
 
@@ -43,6 +44,10 @@ export async function readQuestion(id: string, address: string): Promise<Questio
   const question = (await stores.questions().get(id, { type: 'json' })) as Question | null;
   if (!question) throw new Error('The question is gone');
   const { request } = question;
+  // How much Claude thinks about a film is what the owner of the site can change. Small questions stay as they are then.
+  const effort = settings.effort ? (request.tools?.length ? settings.effort : null) : settings.isThroughNetlify ? await effortFor(request) : null;
+  if (effort) request.output_config = { ...request.output_config, effort };
+  request.max_tokens = await roomFor(request);
   const pictures = picturesOf(request);
   if (settings.isThroughNetlify) {
     // A free account may send 0.8 MB at once, which is not even one look at the footage. So Claude fetches the pictures.
@@ -57,12 +62,11 @@ export async function readQuestion(id: string, address: string): Promise<Questio
       picture.source = { type: 'base64', media_type: 'image/jpeg', data: base64 };
     }
   }
-  // How much Claude thinks about the film is what the owner of the site can change. Small questions stay as they are.
-  if (settings.effort && request.tools?.length) request.output_config = { ...request.output_config, effort: settings.effort };
   return question;
 }
 
 function problemOf(error: unknown): Problem {
+  if (error instanceof HttpError) return { status: error.status, type: SITE_ERROR, message: error.message };
   if (error instanceof Anthropic.APIError && !(error instanceof Anthropic.APIConnectionError)) {
     // Without a status the answer broke off, and only its type tells why.
     return { status: error.status ?? 500, type: error.type ?? 'api_error', message: error.apiMessage ?? error.message };

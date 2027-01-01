@@ -3,6 +3,7 @@ import Link from 'next/link';
 import type { Asset } from '@/core/asset';
 import type { EditJob, EditList } from '@/core/edit';
 import type { ExportJob } from '@/core/export';
+import { formatDollars } from '@/core/money';
 import { buttonClass } from '@/ui/Button';
 import { Disclosure } from '@/ui/Disclosure';
 import { SaveVideo } from '@/ui/SaveVideo';
@@ -105,8 +106,7 @@ export function ResultDetails({ edit, assets, player, hasShots }: DetailsProps) 
           {cost && (
             <p className="mb-2 text-sm text-soft tabular-nums">
               Claude’a {cost.requests.toLocaleString('tr-TR')} istek gönderildi
-              {cost.dollars !== null &&
-                `, yaklaşık maliyeti ${cost.dollars.toLocaleString('tr-TR', { style: 'currency', currency: 'USD' })}`}
+              {cost.dollars !== null && `, yaklaşık maliyeti ${formatDollars(cost.dollars)}`}
             </p>
           )}
           <Feed events={events} assets={assets} />

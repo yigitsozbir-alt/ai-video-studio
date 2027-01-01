@@ -216,13 +216,11 @@ export class FakeGoogle {
     return this.#send(request, response, file.content ?? Buffer.alloc(0), fault?.dropAfter);
   }
 
-  /** What browsers get. Errors do not say that other sites may read them, so the script of a page cannot tell them apart. */
+  /** What everybody can open, but not the script of a page that is not Google's. */
   #showOpenly(request: IncomingMessage, response: ServerResponse, url: URL, fault: Fault | undefined): void {
-    if (request.method === 'OPTIONS') {
-      response.writeHead(200, { ...FOR_ALL, 'Access-Control-Allow-Methods': 'GET,HEAD,OPTIONS', 'Access-Control-Allow-Headers': 'Range' }).end();
-      return;
-    }
     const page = (status: number, html: string) => response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...(fault?.location && { Location: fault.location }) }).end(html);
+    // Google goes by Sec-Fetch-Site. In a test that says “same-site”, because all of it is on one machine.
+    if (request.headers.origin) return void page(403, '<html><title>Error 403 (Forbidden)!!1</title></html>');
     const id = url.searchParams.get('id') ?? '';
     const file = this.files.get(id);
     if (fault?.status) return void page(fault.status, '<html><title>Error</title></html>');
@@ -235,7 +233,6 @@ export class FakeGoogle {
     if (!file.content) return void page(404, '<html><title>Error 404 (Not Found)!!1</title></html>');
     if (file.canDownload === false || fault?.reason === 'page') return void page(200, '<html><title>Google Drive - Quota exceeded</title></html>');
     this.#send(request, response, file.content, fault?.dropAfter, {
-      ...FOR_ALL,
       // Google sends the letters as they are, although headers are not made for that.
       'Content-Disposition': Buffer.from(`attachment; filename="${file.name}"`, 'utf8').toString('latin1'),
       'Last-Modified': new Date(file.modifiedTime ?? '2026-12-01T10:00:00.000Z').toUTCString(),
@@ -382,9 +379,6 @@ export class FakeGoogle {
     json(response, 200, { ...issued, refresh_token: refreshToken, scope: code.scope });
   }
 }
-
-/** Google lets the scripts of all pages read the files that everybody may see. */
-const FOR_ALL = { 'Access-Control-Allow-Origin': '*' };
 
 const keysOf = ({ headers }: IncomingMessage) => String(headers['x-goog-drive-resource-keys'] ?? '').split(',');
 

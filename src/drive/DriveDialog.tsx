@@ -25,14 +25,12 @@ interface DriveDialogProps {
   onClose: (isDone: boolean) => void;
   /** Links that are looked up right away. */
   links?: string;
-  /** How many files can be chosen. */
-  room?: number;
   /** For the button, where the transfer is not all that it starts. */
   submit?: string;
 }
 
 /** Brings files in from Google Drive: behind shared links, or from a connected account. */
-export function DriveDialog({ onImport, onClose, links, room = HOST.mostFootage, submit = 'Seçilenleri aktar' }: DriveDialogProps) {
+export function DriveDialog({ onImport, onClose, links, submit = 'Seçilenleri aktar' }: DriveDialogProps) {
   const google = useGoogle();
   const [tab, setTab] = useState<Tab>('link');
   const [chosen, setChosen] = useState<ReadonlyMap<string, DriveItem>>(new Map());
@@ -51,13 +49,15 @@ export function DriveDialog({ onImport, onClose, links, room = HOST.mostFootage,
     });
   }, []);
   const selection: Selection = { has: (id) => chosen.has(id), change };
+  const items = [...chosen.values()];
+  const mostBytes = google.status?.mostBytes ?? Number.POSITIVE_INFINITY;
+  const isTooLarge = bytesOf(items) > mostBytes;
 
   const start = async () => {
     setIsImporting(true);
     setFailure(null);
     try {
-      const items = [...chosen.values()].map(({ id, resourceKey, access }) => ({ id, resourceKey, access }));
-      const answer = await onImport(items);
+      const answer = await onImport(items.map(({ id, resourceKey, access }) => ({ id, resourceKey, access })));
       if (answer.skipped.length === 0 && !answer.isTruncated) return onClose(true);
       setResult(answer);
     } catch (error) {
@@ -79,15 +79,17 @@ export function DriveDialog({ onImport, onClose, links, room = HOST.mostFootage,
           {failure && <Notice message={failure.message} detail={failure.detail} className="mb-3" />}
           <div className="flex items-center justify-between gap-4">
             <p className="min-w-0 text-sm text-soft tabular-nums">
-              {describe([...chosen.values()])}
-              {chosen.size > room && (
-                <span className="block text-bad">{room > 0 ? `En fazla ${room} dosya seçilebilir` : 'Önce projeden bir dosya silin'}</span>
+              {describe(items)}
+              {mostBytes < Number.POSITIVE_INFINITY && (
+                <span className={cx('block', isTooLarge && 'text-bad')}>
+                  {mostBytes > 0 ? `Aylık bütçe ${formatBytes(mostBytes)} daha almaya yeter` : 'Aylık bütçede Drive için yer kalmadı'}
+                </span>
               )}
             </p>
             <Button
               tone="primary"
               className="h-11 md:h-9"
-              disabled={chosen.size === 0 || chosen.size > room || isImporting}
+              disabled={chosen.size === 0 || isTooLarge || isImporting}
               onClick={() => void start()}
             >
               {isImporting && <LoaderCircle size={16} strokeWidth={1.75} className="animate-spin" aria-hidden />}
@@ -114,7 +116,7 @@ export function DriveDialog({ onImport, onClose, links, room = HOST.mostFootage,
       {google.error && <Notice message={google.error} className="mb-5" />}
       {/* Both stay mounted, so switching between them loses nothing. */}
       <div className={cx(tab !== 'link' && 'hidden')}>
-        <LinkTab {...{ google: google.status, selection, links, room }} />
+        <LinkTab google={google.status} selection={selection} links={links} />
       </div>
       {HOST.hasGoogleAccounts && (
         <div className={cx(tab !== 'account' && 'hidden')}>
@@ -125,11 +127,13 @@ export function DriveDialog({ onImport, onClose, links, room = HOST.mostFootage,
   );
 }
 
+const bytesOf = (items: DriveItem[]) => items.reduce((sum, { size }) => sum + (size ?? 0), 0);
+
 function describe(items: DriveItem[]): string {
   if (items.length === 0) return 'Henüz dosya seçilmedi';
   const folders = items.filter(({ kind }) => kind === 'folder').length;
   const files = items.length - folders;
-  const bytes = items.reduce((sum, { size }) => sum + (size ?? 0), 0);
+  const bytes = bytesOf(items);
   return [folders > 0 && `${folders} klasör`, files > 0 && `${files} dosya`, bytes > 0 && formatBytes(bytes)]
     .filter(Boolean)
     .join(', ');

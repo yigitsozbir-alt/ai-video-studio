@@ -7,8 +7,13 @@ import type { Content, Message, Tool } from '../../../src/director/claude.ts';
 import { ClaudeError, Exhausted, Unreachable } from '../../../src/phone/brain/errors.ts';
 import { keepingAnswers } from '../../../src/phone/brain/kept.ts';
 import { Claude } from '../../../src/phone/instead/director/claude.ts';
+import { config } from '../../../src/phone/instead/server/config.ts';
+import { requireRoom } from '../../../src/phone/instead/server/claude.ts';
+import { chooseModel } from '../../../src/phone/site/model.ts';
 import { enter, problemOnSite, useVisit } from '../../../src/phone/site/visit.ts';
 import { sharp } from '../../../src/server/sharp.ts';
+import { BEST, THRIFTY } from '../../../src/site/protocol.ts';
+import { stores } from '../../../src/site/stores.ts';
 import { Failure, FakeClaude } from '../../support/claude.ts';
 import { door } from '../../support/page.ts';
 import { CODE, Site } from '../../support/site.ts';
@@ -62,6 +67,30 @@ describe('the page and its site', () => {
     expect(await enter(CODE)).toBeNull();
     expect(useVisit.getState().visit).toMatchObject({ state: 'open', site: { model: 'claude-opus-5-6', spent: 0, problem: null } });
     expect(await problemOnSite()).toBeNull();
+  });
+
+  it('wait a moment when Netlify leaves out the access to Claude', async () => {
+    const { ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL } = process.env;
+    const usual = setTimeout;
+    vi.stubGlobal('setTimeout', (work: (...given: unknown[]) => void, milliseconds: number, ...given: unknown[]) => usual(work, milliseconds / 50, ...given));
+    try {
+      delete process.env.ANTHROPIC_API_KEY;
+      delete process.env.ANTHROPIC_BASE_URL;
+      // The door opens all the same, and the numbers are right.
+      expect(await enter(CODE)).toBeNull();
+      expect(count('GET /claude')).toBe(1);
+      expect(useVisit.getState().visit).toMatchObject({ state: 'open', site: { model: 'claude-opus-5-6', limit: 1.2, mayPass: true } });
+      expect((await problemOnSite())?.message).toContain('Site şu an Claude’a ulaşamıyor.');
+      expect(count('GET /claude')).toBe(6);
+
+      // From the second request on it is there again.
+      const stop = useVisit.subscribe(() => Object.assign(process.env, { ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL }));
+      expect(await problemOnSite()).toBeNull();
+      stop();
+      expect(count('GET /claude')).toBe(8);
+    } finally {
+      Object.assign(process.env, { ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL });
+    }
   });
 
   it('send every picture once, however often Claude looks at it', async () => {
@@ -142,7 +171,7 @@ describe('the page and its site', () => {
       const spent = await work().then(() => null, (error: unknown) => error);
       expect(spent).toBeInstanceOf(Exhausted);
       expect((spent as Error).message).toContain('kurgu kaldığı yerden sürer');
-      expect(await problemOnSite()).toMatchObject({ message: expect.stringContaining('AI_MONTHLY_DOLLARS') });
+      expect(await problemOnSite()).toMatchObject({ message: expect.stringContaining('ANTHROPIC_API_KEY') });
       process.env.AI_MONTHLY_DOLLARS = '5';
       await work();
       expect(claude.questions.map(({ text }) => text)).toEqual(['First?', 'Second?']);
@@ -150,6 +179,32 @@ describe('the page and its site', () => {
     } finally {
       delete process.env.AI_MONTHLY_DOLLARS;
       await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('tell before a film begins that there is not enough money for it', async () => {
+    const footage = (videos: number, images = 0) => [...Array<'video'>(videos).fill('video'), ...Array<'image'>(images).fill('image')];
+    const spend = async (dollars: number) => {
+      await stores.spending().set(`${Date.now()}-${dollars * 1e6}-test${dollars}`, '1');
+      await problemOnSite();
+    };
+    try {
+      await enter(CODE);
+      expect(config.claudeModel).toBe(BEST);
+      await requireRoom(footage(40, 20));
+      await expect(requireRoom(footage(60))).rejects.toThrow('Aylık bütçede 1,20 $ kaldı, bu film ise en az 1,50 $ tutar. Yapay zekâyı “Ekonomik” yapın');
+      // What was watched before costs nothing any more.
+      await requireRoom([]);
+      await spend(0.85);
+      await expect(requireRoom(footage(10))).rejects.toThrow('“Ekonomik” yapın');
+      chooseModel(THRIFTY);
+      expect(config.claudeModel).toBe(THRIFTY);
+      await requireRoom(footage(200, 200));
+      await spend(0.2);
+      await expect(requireRoom(footage(200))).rejects.toThrow(/Daha az dosya kullanın\.$/);
+      await requireRoom(footage(30));
+    } finally {
+      chooseModel(BEST);
     }
   });
 });

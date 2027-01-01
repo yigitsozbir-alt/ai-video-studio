@@ -16,7 +16,6 @@ import { installedHeadlessShell } from '../../src/chat/browser.ts';
 import { documentDuration } from '../../src/core/document.ts';
 import type { AssetUses, EditJob } from '../../src/core/edit.ts';
 import type { ExportJob } from '../../src/core/export.ts';
-import { HOST } from '../../src/core/host.ts';
 import { UNNAMED, type ProjectSummary, type StoredProject } from '../../src/core/project.ts';
 import { removeAssetClips, trimClip } from '../../src/core/timeline.ts';
 import { mainTrack } from '../../src/core/tracks.ts';
@@ -271,9 +270,6 @@ describe('when something is wrong', () => {
     await expectFailure(await ask(projectId), 400, 'no_footage');
     await upload(projectId, one, 'one.mp4');
     expect((await ask(projectId, { request: '  ' })).status).toBe(400);
-    HOST.mostFootage = 0;
-    expect((await expectFailure(await ask(projectId), 400, 'too_much_footage')).message).toMatch(/en fazla 0 dosya kullanılabilir, burada 1 dosya var/);
-    HOST.mostFootage = Number.POSITIVE_INFINITY;
     expect(await (await call(claudeRoute.GET, 'GET', {})).json()).toEqual({ problem: null });
 
     vi.stubEnv('ANTHROPIC_API_KEY', 'wrong');

@@ -1,3 +1,4 @@
+import type { AssetKind } from '../core/asset.ts';
 import type { EditError } from '../core/edit.ts';
 import { Claude, ClaudeError } from '../director/claude.ts';
 import { config } from './config.ts';
@@ -28,6 +29,9 @@ export async function claudeProblem(): Promise<EditError | null> {
   Object.assign(last, { key, problem, until: Date.now() + (problem ? FRESH.problem : FRESH.fine) });
   return problem;
 }
+
+/** Throws when watching these files would use up what may be spent. Here nobody has set a limit. */
+export const requireRoom: (unseen: readonly AssetKind[]) => Promise<void> = async () => {};
 
 /** Is called when somebody has just asked for a film. */
 export async function requireClaude(): Promise<void> {

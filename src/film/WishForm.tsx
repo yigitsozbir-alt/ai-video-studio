@@ -9,6 +9,7 @@ import { cx } from '@/ui/cx';
 import { Notice } from '@/ui/Notice';
 import { Select } from '@/ui/Select';
 import { useEarlyInput } from '@/ui/useEarlyInput';
+import { ModelChoice } from './ModelChoice';
 
 interface WishFormProps {
   wish: Brief;
@@ -144,7 +145,7 @@ export function WishForm(props: WishFormProps) {
           ))}
         </p>
       )}
-      {props.hasOptions && <Options {...{ wish, onChange, isReadOnly }} />}
+      {props.hasOptions ? <Options {...{ wish, onChange, isReadOnly }} /> : <ModelChoice disabled={isReadOnly} className="mt-3" />}
       {props.problem && <Notice message={props.problem.message} detail={props.problem.detail} className="mt-4" />}
       {props.failure && <Notice message={props.failure.message} detail={props.failure.detail} className="mt-4" />}
       {onStopWaiting ? (
@@ -176,7 +177,7 @@ function Options({ wish, onChange, isReadOnly }: Pick<WishFormProps, 'wish' | 'o
   const fromChoice = (choice: string) => (choice === AUTOMATIC ? null : choice === 'yes');
   const toChoice = (choice: boolean | null) => (choice === null ? AUTOMATIC : choice ? 'yes' : 'no');
   return (
-    <div className={cx('mt-3 grid grid-cols-2 gap-2', HOST.hearsWords ? 'xl:grid-cols-4' : 'xl:grid-cols-3')}>
+    <div className="mt-3 grid grid-cols-2 gap-2 xl:auto-cols-fr xl:grid-flow-col xl:grid-cols-none">
       <Select
         label="Biçim"
         disabled={isReadOnly}
@@ -206,8 +207,9 @@ function Options({ wish, onChange, isReadOnly }: Pick<WishFormProps, 'wish' | 'o
         value={toChoice(wish.music)}
         options={yesOrNo}
         onChange={(music) => onChange({ music: fromChoice(music) })}
-        className={cx(!HOST.hearsWords && 'col-span-2 xl:col-span-1')}
+        className="last:odd:col-span-2 xl:last:odd:col-span-1"
       />
+      <ModelChoice disabled={isReadOnly} />
     </div>
   );
 }

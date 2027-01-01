@@ -5,6 +5,7 @@ import { config } from '../server/config.ts';
 import { downloadAddress } from '../server/google/api.ts';
 import { FOLDER, mediaKind, type DriveFile } from '../server/google/drive.ts';
 import { mapLimited } from '../server/parallel.ts';
+import { fetchSoon } from './fetch-soon.ts';
 
 /**
  * Finds what everybody with the link may see without a key for the API of
@@ -30,8 +31,8 @@ class Refusal extends Error {
   }
 }
 
-/** `resourceKeys` is the header of the API with the same purpose. */
-export async function askWithoutKey(address: URL, resourceKeys: string | null): Promise<Response> {
+/** `resourceKeys` is the header of the API with the same purpose. With a `range` the file itself comes, otherwise what it is. */
+export async function askWithoutKey(address: URL, resourceKeys: string | null, range: string | null = null): Promise<Response> {
   const keys = new Map((resourceKeys ?? '').split(',').map((pair) => pair.split('/') as [string, string | undefined]));
   const named = (id = ''): DriveReference => {
     if (!DRIVE_ID.test(id)) throw notFound(id);
@@ -39,6 +40,7 @@ export async function askWithoutKey(address: URL, resourceKeys: string | null): 
   };
   try {
     const id = /\/files\/([^/]+)$/.exec(address.pathname)?.[1];
+    if (id !== undefined && range !== null) return await partOf(named(id), range);
     if (id !== undefined) return Response.json(await itemAt(named(id)));
     const { searchParams } = address;
     const parent = /'([^']+)' in parents/.exec(searchParams.get('q') ?? '')?.[1];
@@ -90,7 +92,7 @@ async function ask(address: URL, init: RequestInit = {}): Promise<Response> {
 
 async function askOnce(address: URL, init: RequestInit): Promise<Response> {
   // Google sends whoever may not see something to its sign-in.
-  const response = await fetch(address, { ...init, redirect: 'manual', signal: AbortSignal.timeout(PATIENCE) }).catch((error: unknown) => {
+  const response = await fetchSoon(address, { ...init, redirect: 'manual' }, PATIENCE).catch((error: unknown) => {
     throw new Refusal(503, 'backendError', `${address.host} does not answer: ${String(error)}`);
   });
   const isSuspicious = response.headers.get('location')?.includes('/sorry/');
@@ -105,12 +107,21 @@ async function fileAt(reference: DriveReference): Promise<DriveFile | null> {
   if (!ok) return null;
   const name = nameIn(headers.get('content-disposition') ?? '');
   const changed = Date.parse(headers.get('last-modified') ?? '');
-  if (name === null) throw new Refusal(403, 'downloadQuotaExceeded', 'There is a page in the place of the file.');
+  if (name === null) throw tooOften();
   return {
     ...{ id: reference.id, name, mimeType: UNKNOWN, size: headers.get('content-length') ?? '0' },
     ...(reference.resourceKey && { resourceKey: reference.resourceKey }),
     ...(changed && { modifiedTime: new Date(changed).toISOString() }),
   };
+}
+
+const tooOften = () => new Refusal(403, 'downloadQuotaExceeded', 'There is a page in the place of the file.');
+
+async function partOf(reference: DriveReference, range: string): Promise<Response> {
+  const response = await ask(downloadAddress(reference), { headers: { range } });
+  if (!response.ok && response.status !== 416) throw notFound(reference.id);
+  if (response.ok && !response.headers.has('content-disposition')) throw tooOften();
+  return response;
 }
 
 function nameIn(disposition: string): string | null {

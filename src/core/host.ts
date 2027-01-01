@@ -10,8 +10,6 @@ export const HOST = {
   hasGoogleAccounts: true,
   /** Whether somebody's words can be understood, which captions need. */
   hearsWords: true,
-  /** Files that one film can be made of. */
-  mostFootage: Number.POSITIVE_INFINITY,
   /** Restarts after which a piece of work is given up, in case it is the reason for them. */
   attempts: 3,
   words: {

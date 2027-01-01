@@ -1,7 +1,7 @@
 import { HttpError } from '../server/errors.ts';
 import { checkCode, checkVisitor, cookieFor } from './access.ts';
 import { answerQuestion } from './answer.ts';
-import { readBudget, tellToWait } from './budget.ts';
+import { readBudget, roomFor, tellToWait } from './budget.ts';
 import { askDrive } from './drive.ts';
 import { hashIn, hashOf, picturesOf, type Progress, type Question, type SiteState } from './protocol.ts';
 import { settings } from './settings.ts';
@@ -32,12 +32,17 @@ export async function startAnswer(request: Request): Promise<Response> {
   return explained(request, async () => {
     checkVisitor(request);
     const id = await request.text();
+    // Left as it is, the question is handed over again in a few seconds.
+    if (!settings.hasKey) throw new HttpError(503, 'no_claude', NO_CLAUDE);
     if (isHash(id)) await answerQuestion(id, settings.address ?? request.url);
     return DONE();
   });
 }
 
 const DONE = () => new Response(null, { status: 204 });
+
+const NO_CLAUDE =
+  'Site şu an Claude’a ulaşamıyor. Biraz sonra yeniden deneyin. Böyle kalırsa Netlify’da siteyi bir kez daha yayınlayın ya da ANTHROPIC_API_KEY ayarına kendi Claude anahtarınızı yazın.';
 
 async function explained(request: Request, work: () => Promise<Response>): Promise<Response> {
   try {
@@ -56,12 +61,11 @@ async function enter(request: Request): Promise<Response> {
 
 async function stateNow(): Promise<SiteState> {
   const budget = await readBudget();
-  const problem = !settings.hasKey
-    ? 'Claude bu sitede açık değil. Netlify’da siteyi bir kez daha yayınlayın ya da ANTHROPIC_API_KEY ayarına kendi Claude anahtarınızı yazın.'
-    : budget.waitsUntil !== null
-      ? tellToWait(budget, 'O güne kadar film yapılamaz. Sınır, Netlify’daki AI_MONTHLY_DOLLARS ayarıyla değişir.')
-      : null;
-  return { model: settings.model, spent: budget.spent, limit: budget.limit, problem };
+  const { spent, limit, traffic } = budget;
+  const state = { model: settings.model, spent, limit, traffic };
+  if (budget.waitsUntil === null) return { ...state, problem: settings.hasKey ? null : NO_CLAUDE, mayPass: !settings.hasKey };
+  const way = settings.isThroughNetlify ? 'Beklemeden sürdürmek için Netlify’da siteye kendi Claude anahtarınızı ekleyin (ANTHROPIC_API_KEY).' : 'Sınır, Netlify’daki AI_MONTHLY_DOLLARS ayarıyla değişir.';
+  return { ...state, problem: tellToWait(budget, `O güne kadar yeni film yapılamaz. ${way}`), mayPass: false };
 }
 
 async function takePicture(hash: string, base64: string): Promise<Response> {
@@ -83,11 +87,9 @@ async function takeQuestion(text: string): Promise<Response> {
   const id = hashOf(text);
   // The page may have been closed in the meantime. Then the answer is here already.
   if (await stores.answers().getMetadata(id)) return Response.json({ id });
-  const budget = await readBudget();
-  if (budget.limit !== null && budget.spent >= budget.limit) {
-    throw new HttpError(402, 'budget', tellToWait(budget, 'O zaman “Yeniden dene”ye basın, kurgu kaldığı yerden sürer.'));
-  }
-  const wanted = new Set(picturesOf((JSON.parse(text) as Question).request).map(hashIn));
+  const { request } = JSON.parse(text) as Question;
+  await roomFor(request);
+  const wanted = new Set(picturesOf(request).map(hashIn));
   const here = new Set(wanted.size > 0 ? (await stores.pictures().list()).blobs.map(({ key }) => key) : []);
   const missing = [...wanted].filter((hash) => !hash || !here.has(hash));
   if (missing.length > 0) return Response.json({ missing }, { status: 409 });

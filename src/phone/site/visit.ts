@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { EditError } from '../../core/edit.ts';
 import { ROOT, type SiteState } from '../../site/protocol.ts';
+import { setTimeout as sleep } from '../node/timers.ts';
 import { call, complaintIn, type Reply } from './calls.ts';
 
 /** Whether this device is let in by the site that the page comes from, and what the site can do at the moment. */
@@ -52,11 +53,11 @@ export async function visit(): Promise<Visit> {
 function visitIn(reply: Reply): Visit {
   const { status, data } = reply;
   if (status === 200 && data !== null) return { state: 'open', site: data as SiteState };
-  if (status >= 500) return { state: 'offline', details: complaintIn(reply).message };
-  if (data === null) return { state: 'nobody' };
   const { code, message } = complaintIn(reply);
+  if (status >= 500) return { state: 'offline', details: message };
+  if (data === null) return { state: 'nobody' };
   if (code === 'locked') return { state: 'locked' };
-  return { state: 'open', site: { model: '', spent: 0, limit: null, problem: message } };
+  return { state: 'open', site: { model: '', spent: 0, limit: null, traffic: 0, problem: message, mayPass: false } };
 }
 
 /** Null when the code opens the door. Otherwise what is wrong. */
@@ -85,9 +86,17 @@ export function takeCode(): string | null {
 
 const OFFLINE = 'Siteye ulaşılamadı. İnternet bağlantınızı kontrol edip yeniden deneyin.';
 
+/** Seconds between two visits while the site may still get to Claude in a moment. */
+const PATIENCE = [1, 2, 4, 8];
+
 /** Why the site cannot ask Claude for a film, or null when it can. */
 export async function problemOnSite(): Promise<EditError | null> {
-  const now = await visit();
+  let now = await visit();
+  for (const pause of PATIENCE) {
+    if (now.state !== 'open' || !now.site.mayPass) break;
+    await sleep(pause * 1000);
+    now = await visit();
+  }
   switch (now.state) {
     case 'open':
       return now.site.problem === null ? null : { message: now.site.problem, detail: null };

@@ -289,6 +289,16 @@ describe('talking to Claude', () => {
     expect(meter.total).toMatchObject({ requests: 2, dollars: null });
   });
 
+  it('knows that a long request to the small model has another price', () => {
+    const cost = (read: number) => {
+      const meter = new CostMeter();
+      meter.add('claude-haiku-5-5', { input_tokens: 1000, output_tokens: 2000, cache_read_input_tokens: read, cache_creation_input_tokens: 4000 });
+      return meter.total.dollars;
+    };
+    expect(cost(95_000)).toBeCloseTo((1000 * 0.1 + 2000 * 0.5 + 95_000 * 0.01 + 4000 * 0.125) / 1e6, 8);
+    expect(cost(95_001)).toBeCloseTo((1000 * 0.5 + 2000 * 2.5 + 95_001 * 0.05 + 4000 * 0.625) / 1e6, 8);
+  });
+
   it('gives back only what the last model said', () => {
     const block = (type: string, change: object = {}) => ({ type, ...change }) as never;
     const content = [block('thinking'), block('text', { text: 'a' }), block('tool_use', { id: '1' }), block('fallback'), block('thinking'), block('tool_use', { id: '2' })];

@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { isPending, type QuarterTurns } from '../core/asset.ts';
+import { isPending, type AssetKind, type QuarterTurns } from '../core/asset.ts';
 import { assetOf, documentDuration, documentSchema, type ProjectDocument } from '../core/document.ts';
 import {
   shotsOf,
@@ -31,7 +31,7 @@ import { FILM_FILE, type DirectJob, type DirectReport, type Film } from '../work
 import { analysisFinished, retryAnalysis } from './analysis.ts';
 import { listStoredAssets, readAsset, updateAsset, type StoredAsset } from './asset-store.ts';
 import { addSounds, coverOf, listAssets, turnAsset } from './assets.ts';
-import { requireClaude } from './claude.ts';
+import { requireClaude, requireRoom } from './claude.ts';
 import { config } from './config.ts';
 import { HttpError } from './errors.ts';
 import { createExport, deleteExport, exportOf, getExport, knownCause, listExports } from './exports.ts';
@@ -238,6 +238,13 @@ export async function getEdit(projectId: string, editId: string, known?: string)
 
 const editsLock = (projectId: string) => `edits:${projectId}`;
 
+/** Kinds of the files that Claude has not watched yet. */
+async function unseenOf(projectId: string, footage: readonly StoredAsset[]): Promise<AssetKind[]> {
+  const files = footage.filter(({ kind, status }) => kind !== 'audio' && status !== 'failed');
+  const notes = await Promise.all(files.map(({ id }) => readJson(path.join(paths.asset(projectId, id), 'observation.json'))));
+  return files.filter((_, index) => notes[index] === null).map(({ kind }) => kind);
+}
+
 /** With `isChange` the film on the timeline is changed. Otherwise a new one is made. */
 export async function createEdit(projectId: string, { brief, isChange }: { brief: Brief; isChange: boolean }): Promise<EditJob> {
   return withLock(editsLock(projectId), async () => {
@@ -246,14 +253,10 @@ export async function createEdit(projectId: string, { brief, isChange }: { brief
     if (!footage.some(({ kind, status }) => kind !== 'audio' && status !== 'failed')) {
       throw new HttpError(400, 'no_footage', 'Önce en az bir video ya da fotoğraf ekleyin.');
     }
-    const count = footage.filter(({ status }) => status !== 'failed').length;
-    if (count > HOST.mostFootage) {
-      const message = `Bir filmde en fazla ${HOST.mostFootage} dosya kullanılabilir, burada ${count} dosya var. Kullanılmayacakları silip yeniden deneyin.`;
-      throw new HttpError(400, 'too_much_footage', message);
-    }
     const edits = await storedEdits(projectId);
     if (edits.some(isOpen)) throw new HttpError(409, 'edit_running', 'Bu proje için zaten bir kurgu hazırlanıyor.');
     await requireClaude();
+    await requireRoom(await unseenOf(projectId, footage));
     const edit: StoredEdit = {
       ...{ id: createId(), number: (edits[0]?.number ?? 0) + 1, status: 'queued', brief, isChange },
       ...{ createdAt: now(), startedAt: null, finishedAt: null, events: [], warnings: [], error: null, result: null, cost: null },

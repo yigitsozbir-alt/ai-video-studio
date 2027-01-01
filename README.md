@@ -64,16 +64,18 @@ Sayfayı Netlify yayınlar, Claude’a da orada çalışan üç küçük işlev 
 | --- | --- |
 | `APP_CODE` | Erişim kodu. Zorunludur. |
 | `ANTHROPIC_API_KEY` | Kendi Claude anahtarınız. Yazılmazsa Claude’a Netlify’ın [AI Gateway](https://docs.netlify.com/build/ai-gateway/overview/) hizmetiyle sorulur ve hesabınızın kredilerinden düşer. |
-| `AI_MODEL` | Varsayılan `claude-opus-5-6`. `claude-sonnet-5-6` yaklaşık yarı fiyatınadır. |
+| `AI_MODEL` | Uygulamadaki “En iyi” seçeneği. Varsayılan `claude-opus-5-6`. `claude-sonnet-5-6` yaklaşık yarı fiyatınadır. |
+| `AI_THRIFTY_MODEL` | “Ekonomik” seçeneği. Varsayılan `claude-haiku-5-5`. |
 | `AI_EFFORT` | Claude’un ne kadar düşüneceği: `low`, `medium`, `high`, `xhigh`, `max`. |
-| `AI_MONTHLY_DOLLARS` | 31 günde Claude’a harcanacak en çok dolar. Netlify’ın kredileriyle 1,2’dir, kendi anahtarınızla sınır yoktur. |
-| `GOOGLE_API_KEY` | İsteğe bağlı. Yazılırsa paylaşılan klasörler Google’ın API’siyle okunur, yazılmazsa herkese açık sayfalarından. |
+| `AI_MONTHLY_DOLLARS` | 31 günde harcanacak en çok dolar. Netlify’ın kredileriyle 1,2’dir ve Drive’dan gelen dosyalar da bundan düşer. Kendi anahtarınızla Claude’a sınır yoktur. |
+| `GOOGLE_API_KEY` | İsteğe bağlı. Yazılırsa paylaşılan dosya ve klasörler Google’ın API’siyle okunur, yazılmazsa herkese açık sayfalarından. |
 
 - Netlify’ın kredileri bitince hesaptaki bütün siteler dönem sonuna kadar durur. Sınır bunun için var. Ne harcandığı uygulamanın ana sayfasında yazar.
 - Bütçe bir filmin ortasında dolarsa uygulama o ana kadarki kurguyu teslim eder, ilk kurgu çıkmadıysa film yer açılınca kaldığı yerden sürer.
 - Sorular ve seçilen kareler sitede en çok bir gün durur, her gece silinir. Claude kareleri siteden alır. Adresleri tahmin edilemez, ama bilen herkes açabilir.
-- Google Drive’dan “Bağlantıya sahip olan herkes” ile paylaşılmış bir dosyanın ya da klasörün bağlantısını yapıştırmak yeter. Listeyi site okur, videolar Google’dan doğrudan telefona iner, Netlify’dan geçmez. Google hesabı bağlama bu sürümde yok.
-- Bir filmde en çok 30 dosya kullanılır. Claude hepsini izler, daha fazlası bir aylık bütçeyi film çıkmadan bitirebilir.
+- Google Drive’dan “Bağlantıya sahip olan herkes” ile paylaşılmış bir dosyanın ya da klasörün bağlantısını yapıştırmak yeter. Google bunları başka bir sitenin sayfasına vermediği için dosyalar sitenin üzerinden parça parça telefona geçer, sitede saklanmaz. Her GB yaklaşık 21 krediye (0,12 $) mal olur, telefondaki videolar ise kredi harcamaz. Google hesabı bağlama bu sürümde yok.
+- Yapay zekâ telefonda seçilir. “En iyi” daha özenli kurgular, ama 30 çekimlik bir film onunla yaklaşık 1,5 dolar tutar, yani ücretsiz bir hesabın aylık kredisinden fazla. “Ekonomik” aynı iş için yaklaşık 0,05 dolar harcar. “En iyi” ile izleme ölçüldü, geri kalanı istek boyutlarından hesaplandı.
+- Dosya sayısında sınır yoktur. Kalan bütçe bir filme yetmeyecekse uygulama bunu film başlamadan söyler.
 - Konuşma tanıma bu sürümde yok, yani altyazı da yok.
 - Filmi Remotion çizer ve her filmde yalnızca bir sayaca haber verir (`remotion.pro`), içeriğini göndermez.
 - Sayfayı kendiniz derlemek için `npm run build:web`, denemek için `npm run dev:web`.
@@ -265,7 +267,7 @@ Claude’un ve Google’ın yerine, onların protokolünü konuşan yerel sunucu
 - Render hızı makineye bağlıdır. 4 çekirdekli ve 16 GB bellekli bir makinede 1080p bir filmin bir dakikası yaklaşık 2,5 dakikada çizildi, 4K bunun dört katı sürer.
 - Kareli kumaş veya panjur gibi çok ince, düzenli desenler bölünmüş ekranda küçülünce titreyebilir.
 - Konuşma tanıma gürültülü yerde ve lehçelerde yanılır. Claude yanlışları bağlamdan düzeltir, kalanlar “Altyazı” panelinden elle düzeltilir.
-- Tek dosya 4 GB’ı (`MAX_UPLOAD_MB`) ve 24 saati, bir Drive aktarımı 300 dosyayı geçemez. Telefona kurulan uygulamada bir film en çok 30 dosyadan yapılır.
+- Tek dosya 4 GB’ı (`MAX_UPLOAD_MB`) ve 24 saati, bir Drive aktarımı 300 dosyayı geçemez.
 
 ## Sorun giderme
 

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readQuestion } from '../../src/site/answer.ts';
-import { picturesOf, type Piece, type Progress, type SiteState } from '../../src/site/protocol.ts';
+import { picturesOf, type Piece, type Progress, type Question, type SiteState } from '../../src/site/protocol.ts';
 import { stores } from '../../src/site/stores.ts';
 import { sweep } from '../../src/site/sweep.ts';
 import { sharp } from '../../src/server/sharp.ts';
@@ -28,13 +28,13 @@ const picture = async (color: string) =>
   (await sharp({ create: { width: 64, height: 64, channels: 3, background: color } }).jpeg().toBuffer()).toString('base64');
 
 /** A question as the page asks it. */
-function questionAbout(text: string, pictures: string[] = [], tools: object[] = []) {
+function questionAbout(text: string, pictures: string[] = [], tools: object[] = [], model = 'claude') {
   const images = pictures.map((base64) => ({ type: 'image', source: { type: 'url', url: `picture:${hashOf(base64)}` } }));
   const schema = { type: 'object', properties: { impression: { type: 'string' }, problems: { type: 'array', items: { type: 'string' } } }, required: ['impression', 'problems'], additionalProperties: false };
   return JSON.stringify({
     betas: ['server-side-fallback-2026-07-01'],
     request: {
-      ...{ model: 'claude', max_tokens: 1000, stream: true, fallbacks: 'default', system: [{ type: 'text', text: 'Help.' }] },
+      ...{ model, max_tokens: 1000, stream: true, fallbacks: 'default', system: [{ type: 'text', text: 'Help.' }] },
       messages: [{ role: 'user', content: [...images, { type: 'text', text }] }],
       ...(tools.length > 0 ? { tools, output_config: { effort: 'high' } } : { output_config: { effort: 'low', format: { type: 'json_schema', schema } } }),
     },
@@ -88,7 +88,7 @@ describe('the door of the site', () => {
     expect(cookie).not.toContain('abcd');
     const state = await ask('');
     expect(state.headers.get('set-cookie')).toContain(cookie);
-    expect(await state.json()).toEqual({ model: 'claude-opus-5-6', spent: 0, limit: 1.2, problem: null });
+    expect(await state.json()).toEqual({ model: 'claude-opus-5-6', spent: 0, limit: 1.2, traffic: expect.any(Number), problem: null, mayPass: false });
   });
 
   it('is closed for everybody when there is no code, or another one', async () => {
@@ -294,6 +294,67 @@ describe('a refusal', () => {
   });
 });
 
+describe('the cheaper model', () => {
+  const thrifty = (text: string, tools: object[] = []) => questionAbout(text, [], tools, 'claude-thrifty');
+
+  it('thinks as much as the page asks for, at its own price', async () => {
+    await enter();
+    const dear = await leave(questionAbout('What is this?'));
+    await start(dear);
+    await answerTo(dear);
+    await site.rest();
+    const before = await spentNow();
+    for (const question of [thrifty('What is this?'), thrifty('A film?', [TOOL])]) {
+      const id = await leave(question);
+      await start(id);
+      expect((await answerTo(id)).problem).toBeNull();
+    }
+    await site.rest();
+    expect(claude.wanted).toEqual([
+      { model: 'claude-opus-5-6', effort: 'low' },
+      { model: 'claude-haiku-5-5', effort: 'low' },
+      { model: 'claude-haiku-5-5', effort: 'high' },
+    ]);
+    expect(await spentNow()).toBeLessThan(before * 1.1);
+  });
+
+  it('hands over to another one when it refuses, also where the API would not', async () => {
+    const { settings } = await import('../../src/site/settings.ts');
+    await enter();
+    claude.script.ask = (_, model) => (model === 'claude-haiku-5-5' ? REFUSAL : { impression: 'Çubuklar.', problems: [] });
+    for (const isThroughNetlify of [true, false]) {
+      const way = vi.spyOn(settings, 'isThroughNetlify', 'get').mockReturnValue(isThroughNetlify);
+      claude.isNetlify = isThroughNetlify;
+      claude.wanted.length = 0;
+      const id = await leave(thrifty(`Is this allowed? ${isThroughNetlify}`));
+      await start(id);
+      expect(textOf((await answerTo(id)).pieces)).toContain('Çubuklar.');
+      expect(claude.wanted.map(({ model }) => model)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5']);
+      way.mockRestore();
+    }
+  });
+});
+
+describe('a request that comes without access to Claude', () => {
+  it('still tells how the site is, and leaves the work to the next one', async () => {
+    await enter();
+    const id = await leave(questionAbout('Anybody?'));
+    const { ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL } = process.env;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_BASE_URL;
+    const state = await ask('');
+    expect([state.status, await state.json()]).toMatchObject([200, { limit: 1.2, problem: expect.stringContaining('Biraz sonra yeniden deneyin'), mayPass: true }]);
+    await start(id);
+    await site.rest();
+    expect(await look(id)).toMatchObject({ state: 'waiting', pieces: [], problem: null });
+
+    Object.assign(process.env, { ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL });
+    expect(await (await ask('')).json()).toMatchObject({ problem: null, mayPass: false });
+    await start(id);
+    expect((await answerTo(id)).problem).toBeNull();
+  });
+});
+
 describe('the budget', () => {
   const spend = (daysAgo: number, dollars: number) => stores.spending().set(`${Date.now() - daysAgo * DAY}-${dollars * 1e6}-test${daysAgo}`, '1');
 
@@ -303,17 +364,77 @@ describe('the budget', () => {
     await spend(20, 0.5);
     await spend(3, 0.3);
     expect(await (await ask('')).json()).toMatchObject({ spent: expect.closeTo(0.8), problem: null });
-    await spend(1, 0.2);
+    await spend(1, 0.35);
     const { spent, problem } = (await (await ask('')).json()) as SiteState;
-    expect(spent).toBeCloseTo(1);
+    expect(spent).toBeCloseTo(1.15);
     // What was spent 20 days ago does not count any more after another 11 days. A day more is on the safe side.
     const day = new Date(Date.now() + 12 * DAY).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', timeZone: 'Europe/Istanbul' });
     expect(problem).toContain(`bütçe (1,20 $) doldu. En erken ${day} tarihinde`);
     // A film that was started may go on.
     await leave(questionAbout('Still?'));
-    await spend(0, 0.2);
+    await spend(0, 0.05);
     const refused = await ask('/questions', { method: 'POST', body: questionAbout('More?') });
     expect([refused.status, await refused.json()]).toMatchObject([402, { error: { code: 'budget', message: expect.stringContaining('kaldığı yerden sürer') } }]);
+  });
+
+  const film = (wish: string, ...more: string[]) => filmWith('claude', wish, ...more);
+  const filmWith = (model: string, wish: string, ...more: string[]) => {
+    const { betas, request } = JSON.parse(questionAbout(wish, [], [TOOL], model)) as Question;
+    for (const text of more) request.messages.push({ role: 'assistant', content: 'Go on.' }, { role: 'user', content: text });
+    return JSON.stringify({ betas, request: { ...request, max_tokens: 64_000 } });
+  };
+  const answered = async (question: string) => {
+    const id = await leave(question);
+    await start(id);
+    await answerTo(id);
+    return { effort: claude.wanted.at(-1)!.effort, room: claude.rooms.at(-1)! };
+  };
+
+  it('is never left behind by a single answer', async () => {
+    await enter();
+    const rich = await answered(film('A film?'));
+    expect(rich.room).toBeGreaterThan(50_000);
+    await spend(1, 1);
+    const poor = await answered(film('Another film?'));
+    // What is left of 1.2 dollars, at 20 dollars for a million tokens.
+    expect(poor.room).toBeGreaterThan(8000);
+    expect(poor.room).toBeLessThan(10_000);
+    // The plan of a whole film would not fit any more, but a few words still do.
+    await spend(0, 0.07);
+    const refused = await ask('/questions', { method: 'POST', body: film('One more?') });
+    expect([refused.status, await refused.json()]).toMatchObject([402, { error: { code: 'budget', message: expect.stringMatching(/kalan 0,1[23] \$ “En iyi” için yetmiyor.*“Ekonomik”.*kaldığı yerden sürer/) } }]);
+    await leave(questionAbout('A word?'));
+    // The cheaper model has room for it.
+    expect((await answered(filmWith('claude-thrifty', 'One more?'))).room).toBe(64_000);
+    // The same words weigh more when a picture or a long story comes with them.
+    expect((await ask('/questions', { method: 'POST', body: questionAbout(`A word? ${'And so on. '.repeat(10_000)}`) })).status).toBe(402);
+  });
+
+  it('decides how much Claude thinks, once for every film', async () => {
+    await enter();
+    expect(await answered(film('A long one?'))).toMatchObject({ effort: 'medium' });
+    await spend(1, 0.6);
+    expect(await answered(film('A short one?'))).toMatchObject({ effort: 'low' });
+    // Another amount would make everything that was said before cost as much as the first time.
+    expect(await answered(film('A long one?', 'Shorter, please.'))).toMatchObject({ effort: 'medium' });
+    expect(await answered(questionAbout('What is this?'))).toMatchObject({ effort: 'low' });
+  });
+
+  it('only counts what its owner pays with the same money', async () => {
+    const { settings } = await import('../../src/site/settings.ts');
+    await enter();
+    await spend(1, 0.5);
+    const { traffic } = (await (await ask('')).json()) as SiteState;
+    const own = vi.spyOn(settings, 'isThroughNetlify', 'get').mockReturnValue(false);
+    claude.isNetlify = false;
+    expect(await (await ask('')).json()).toMatchObject({ spent: 0, limit: null });
+    expect(await answered(film('With my key?'))).toMatchObject({ effort: 'high', room: 64_000 });
+    const mine = (await (await ask('')).json()) as SiteState;
+    expect(mine.spent).toBeGreaterThan(0);
+    // The credits that are gone do not come back with the key.
+    expect(mine.traffic * (21 / 180 / 1e9)).toBeCloseTo(0.7, 3);
+    own.mockRestore();
+    expect(((await (await ask('')).json()) as SiteState).traffic).toBe(traffic);
   });
 
   it('is what the owner says', async () => {

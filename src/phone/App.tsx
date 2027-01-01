@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import NotFound from '@/app/not-found';
 import { api, ApiError, messageOf } from '@/client/api';
+import { formatDollars } from '@/core/money';
 import type { ProjectSummary } from '@/core/project';
 import { EditorLoader } from '@/editor/EditorLoader';
 import { LoadingScreen } from '@/editor/LoadingScreen';
@@ -82,8 +83,6 @@ function Page() {
   return <NotFound />;
 }
 
-const money = (dollars: number) => dollars.toLocaleString('tr-TR', { style: 'currency', currency: 'USD' });
-
 function Home({ projects }: { projects: ProjectSummary[] }) {
   const site = useVisit(({ visit }) => (visit?.state === 'open' && visit.site.model ? visit.site : null));
   return (
@@ -92,7 +91,7 @@ function Home({ projects }: { projects: ProjectSummary[] }) {
       <footer className="grid gap-1 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center text-xs text-faint tabular-nums">
         {site && (
           <p>
-            Claude için son 31 günde {money(site.spent)} harcandı{site.limit !== null && `, sınır ${money(site.limit)}`}
+            Son 31 günde {formatDollars(site.spent)} harcandı{site.limit !== null && `, sınır ${formatDollars(site.limit)}`}
           </p>
         )}
         <p>Sürüm {VERSION}</p>

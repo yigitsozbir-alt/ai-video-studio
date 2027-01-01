@@ -4,6 +4,7 @@ import type { Config } from '@netlify/functions';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import * as claude from '../../netlify/functions/claude.mts';
 import * as claudeAnswer from '../../netlify/functions/claude-answer.mts';
 import { temporaryDirectory } from './media.ts';
@@ -47,6 +48,16 @@ export class Site {
   static async start(settings: Record<string, string>): Promise<Site> {
     const { directory, remove } = await temporaryDirectory('site');
     const blobs = new BlobsServer({ directory: path.join(directory, 'blobs'), token: 'test' });
+    // The real store looks and writes in one step. This one could bring back what was deleted in between.
+    const store = blobs as unknown as { handleRequest(request: Request): Promise<Response> };
+    const answer = store.handleRequest.bind(blobs);
+    let last: Promise<unknown> = Promise.resolve();
+    store.handleRequest = (request) => {
+      if (request.method === 'GET') return answer(request);
+      const done = last.then(() => answer(request));
+      last = done.catch(() => {});
+      return done;
+    };
     const { port } = await blobs.start();
     const address = `http://127.0.0.1:${port}`;
     setEnvironmentContext({ edgeURL: address, uncachedEdgeURL: address, siteID: 'test-site', token: 'test' });
@@ -108,6 +119,10 @@ export class Site {
       return;
     }
     const answer = await work;
-    response.writeHead(answer.status, Object.fromEntries(answer.headers)).end(Buffer.from(await answer.arrayBuffer()));
+    // Netlify does not say how long an answer is.
+    answer.headers.delete('content-length');
+    response.writeHead(answer.status, Object.fromEntries(answer.headers));
+    // Whoever goes away, the site or the page, takes the other one along.
+    await pipeline(answer.body ?? [], response).catch(() => response.destroy());
   }
 }

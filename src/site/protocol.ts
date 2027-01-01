@@ -10,16 +10,27 @@ import { createHash } from 'node:crypto';
 /** Where the site is found, next to the page. */
 export const ROOT = 'claude';
 
+/** What the page asks for in the place of a model: the best one, or one that costs a fraction of it. */
+export const BEST = 'claude';
+export const THRIFTY = 'claude-thrifty';
+
 /** What the site is like at the moment. */
 export interface SiteState {
   model: string;
-  /** Dollars for Claude in the last 31 days. */
+  /** Dollars in the last 31 days: for Claude, and for files from Drive where both are paid with the same credits. */
   spent: number;
   /** Null when nobody has set one. */
   limit: number | null;
+  /** Bytes that may still come from Drive. */
+  traffic: number;
   /** Why no film can be started. */
   problem: string | null;
+  /** Whether that may be over in a moment. */
+  mayPass: boolean;
 }
+
+/** Bytes of a file from Drive in one answer. Netlify gives a function 20 MB and a minute for it. */
+export const DRIVE_PART = 5 * 1024 * 1024;
 
 export interface Question {
   /** Features of the API that have to be asked for. */

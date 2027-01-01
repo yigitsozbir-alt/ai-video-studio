@@ -9,8 +9,6 @@ export const HOST: typeof server = {
   },
   hasGoogleAccounts: false,
   hearsWords: false,
-  // Claude watches all of it. With more, that alone would use up what a site may spend in a month.
-  mostFootage: 30,
   // Phones close pages in the background all the time, which says nothing about the work.
   attempts: 6,
   words: {
@@ -24,6 +22,6 @@ export const HOST: typeof server = {
     exportFailed: 'Video oluşturulamadı. Yeniden deneyin.',
     preparationInterrupted: 'Bu dosya hazırlanırken sayfa birkaç kez kapandı.',
     listeningOff: 'Bu cihazda konuşma tanıma kullanılamıyor.',
-    googleUnreachable: 'Google Drive’a ulaşılamadı. İnternet bağlantınızı kontrol edip yeniden deneyin.',
+    googleUnreachable: 'Google Drive’a şu an ulaşılamıyor. Biraz sonra yeniden deneyin.',
   },
 };

@@ -1,4 +1,4 @@
-import { CloudDownload, Plus, Trash2 } from 'lucide-react';
+import { CloudDownload, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useStore } from 'zustand';
 import { ACCEPT_ALL, pickFiles } from '@/client/files';
@@ -37,6 +37,7 @@ export function FootageTray({ production, onFiles, onOpenDrive }: FootageActions
   };
 
   const count = footage.length + uploads.length;
+  const failed = footage.filter(({ status }) => status === 'failed').map(({ id }) => id);
   return (
     <section aria-label="Çekimler" className="flex min-h-0 min-w-0 flex-col">
       <header className="flex min-h-9 flex-wrap items-center justify-between gap-2">
@@ -54,6 +55,14 @@ export function FootageTray({ production, onFiles, onOpenDrive }: FootageActions
           </Button>
         </div>
       </header>
+      {failed.length > 1 && (
+        <div className="mt-3 flex items-center justify-between gap-2 text-sm">
+          <p className="min-w-0 text-bad tabular-nums">{failed.length} dosya eklenemedi</p>
+          <Button icon={RotateCw} onClick={() => void production.retryAssets(failed)} className="h-9! px-3! md:h-8!">
+            Hepsini yeniden dene
+          </Button>
+        </div>
+      )}
       <ul className="scrollbar-quiet mt-3 grid max-h-[46dvh] grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-x-2 gap-y-3 overflow-y-auto overscroll-contain lg:max-h-none">
         {footage.map((asset) => (
           <li key={asset.id} data-asset={asset.id} className="group min-w-0">
@@ -68,7 +77,7 @@ export function FootageTray({ production, onFiles, onOpenDrive }: FootageActions
               </TileButton>
               <TurnButton asset={asset} onTurn={() => void production.turnAsset(asset)} />
             </AssetPicture>
-            <AssetCaption asset={asset} onRetry={() => void production.retryAsset(asset.id)} />
+            <AssetCaption asset={asset} onRetry={() => void production.retryAssets([asset.id])} />
           </li>
         ))}
         {uploads.map((upload) => (

@@ -7,6 +7,7 @@ import { linkCredential } from '../../../src/phone/instead/server/google/api.ts'
 import { transferDriveFile } from '../../../src/phone/instead/server/google/download.ts';
 import { enter, useVisit } from '../../../src/phone/site/visit.ts';
 import { readLinks } from '../../../src/server/google/drive.ts';
+import { stores } from '../../../src/site/stores.ts';
 import { FakeGoogle, FOLDER, type FakeFile } from '../../support/google.ts';
 import { CODE, Site } from '../../support/site.ts';
 import { TestStore } from '../../support/store.ts';
@@ -59,24 +60,26 @@ const failureOf = (work: Promise<unknown>) => work.then(() => null, (error: unkn
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const digestOnPhone = async () => digest(await toBytes(await disk().read(TARGET)));
 const around = async () => (await disk().list('/data/projects/p/media/a')).map(({ name }) => name);
-/** The parts of files that were asked for. */
-const ranges = () => google.requests.filter(({ method, path }) => method === 'GET' && path === '/download').map(({ headers }) => headers.range);
-const ALL = `bytes=0-${20 * MIB - 1}`;
-
-/** Eight megabytes, and what came together with the last of them. */
-const AFTER_ONE_PIECE = expect.stringMatching(/^bytes=8[34]\d{5}-20971519$/);
+/** The parts of files that Google was asked for, as the first and the last byte. */
+const parts = () =>
+  google.requests
+    .filter(({ method, path }) => method === 'GET' && path === '/download')
+    .map(({ headers }) => headers.range!.slice('bytes='.length).split('-').map(Number) as [number, number]);
+const ALL = [0, 5, 10, 15].map((from) => [from * MIB, (from + 5) * MIB - 1]);
+const sorted = (ranges: Array<[number, number]>) => ranges.toSorted(([a], [b]) => a - b);
 
 describe('a shared file on its way to the phone', () => {
-  it('comes straight from Google, and in one go', async () => {
+  it('comes through the site, in parts that it can send', async () => {
     const file = video();
     const fractions: number[] = [];
     expect(await bring(file, { onProgress: (fraction) => fractions.push(fraction) })).toEqual({ size: 20 * MIB });
     expect(await digestOnPhone()).toBe(digest(file.content!));
-    expect(ranges()).toEqual([ALL]);
+    expect(parts()[0]).toEqual(ALL[0]);
+    expect(sorted(parts())).toEqual(ALL);
     expect(fractions.at(-1)).toBe(1);
     expect(fractions.toSorted((a, b) => a - b)).toEqual(fractions);
-    // The site has only told what it is, and nothing is left of the pieces.
-    expect(site.requests.filter((request) => request.includes('drive'))).toEqual([`GET /claude/drive/v3/files/${file.id}`]);
+    // It is paid for once, and nothing is left of the parts.
+    expect((await stores.spending().list()).blobs).toMatchObject([{ key: expect.stringMatching(/^\d+-2447-traffic$/) }]);
     expect(await around()).toEqual(['original']);
     await openPage();
     expect(await digestOnPhone()).toBe(digest(file.content!));
@@ -84,18 +87,14 @@ describe('a shared file on its way to the phone', () => {
 
   it('goes on where the connection broke', async () => {
     const file = video();
-    google.faults = [9, 3].map((size) => ({ path: '/download', method: 'GET', times: 1, dropAfter: size * MIB }));
+    google.faults = [{ dropAfter: 3 * MIB }, { isSilent: true }, { dropAfter: MIB }].map((fault) => ({ path: '/download', method: 'GET', times: 1, ...fault }));
     expect(await bring(file)).toEqual({ size: 20 * MIB });
     expect(await digestOnPhone()).toBe(digest(file.content!));
-    // Everything that has arrived is kept, also what was less than a whole piece.
-    expect(ranges()).toEqual([ALL, expect.stringMatching(/^bytes=9\d{6}-20971519$/), expect.stringMatching(/^bytes=12\d{6}-20971519$/)]);
-  });
-
-  it('never comes in larger parts than a phone has memory for', async () => {
-    const file = video({ content: randomBytes(70 * MIB) });
-    await bring(file);
-    expect(ranges()).toEqual([`bytes=0-${64 * MIB - 1}`, `bytes=${64 * MIB}-${70 * MIB - 1}`]);
-    expect(await digestOnPhone()).toBe(digest(file.content!));
+    // Everything that has arrived is kept, also what was less than a whole part.
+    const first = parts().filter(([, last]) => last === 5 * MIB - 1).map(([from]) => from / MIB);
+    expect(first).toEqual([0, expect.closeTo(3, 0), expect.closeTo(3, 0), expect.closeTo(4, 0)]);
+    expect(first.every((from, index) => index === 0 || from > 2)).toBe(true);
+    expect((await stores.spending().list()).blobs).toHaveLength(1);
   });
 
   it('goes on where the page was closed, unless there is another file by now', async () => {
@@ -104,42 +103,56 @@ describe('a shared file on its way to the phone', () => {
     const first = failureOf(bring(file, { signal: closed.signal, onProgress: (fraction) => fraction > 0.5 && closed.abort() }));
     expect(await first).toMatchObject({ name: 'AbortError' });
     await openPage();
+    google.requests.length = 0;
     await bring(file);
-    expect(ranges()).toEqual([ALL, AFTER_ONE_PIECE]);
+    expect(parts().every(([from]) => from >= 5 * MIB)).toBe(true);
     expect(await digestOnPhone()).toBe(digest(file.content!));
 
     const again = new AbortController();
     await failureOf(bring(file, { signal: again.signal, onProgress: (fraction) => fraction > 0.5 && again.abort() }));
     google.files.set(file.id, { ...file, content: randomBytes(9 * MIB), modifiedTime: '2026-12-24T18:00:00.000Z' });
+    google.requests.length = 0;
     expect(await bring(file)).toEqual({ size: 9 * MIB });
-    expect(ranges().at(-1)).toBe(`bytes=0-${9 * MIB - 1}`);
+    expect(parts()).toEqual([[0, 5 * MIB - 1], [5 * MIB, 9 * MIB - 1]]);
     expect(await digestOnPhone()).toBe(digest(google.files.get(file.id)!.content!));
     expect(await around()).toEqual(['original']);
   });
 
+  it('is not put together from two files', async () => {
+    const file = video();
+    const replace = () => google.files.set(file.id, { ...file, content: randomBytes(18 * MIB) });
+    expect(await failureOf(bring(file, { onProgress: replace }))).toMatchObject({ code: 'drive_file_changed' });
+    expect(await around()).not.toContain('original');
+  });
+
   it('does not stay in memory when the phone is full', async () => {
     const file = video();
-    let pieces = 0;
-    store.fails = () => store.blobs.size > 0 && (pieces += 1) > 0;
+    store.fails = () => store.blobs.size > 0;
     expect(await failureOf(bring(file))).toMatchObject({ status: 507, code: 'disk_full' });
     // What is there already is kept for the next time.
     store.fails = () => false;
+    google.requests.length = 0;
     await bring(file);
-    expect(ranges()).toEqual([ALL, AFTER_ONE_PIECE]);
+    expect(sorted(parts())).toEqual(ALL.slice(1));
+    expect(await digestOnPhone()).toBe(digest(file.content!));
   });
 
-  it('tells why Google does not give it', async () => {
+  it('tells why it does not come', async () => {
     const gone = video({ isPublic: false });
     expect(await failureOf(bring(gone))).toMatchObject({ code: 'drive_not_shared', message: expect.stringContaining('Bağlantıya sahip olan herkes') });
-
-    // A page learns nothing about why it did not work, so it has to ask the site.
-    const taken = video();
-    google.faults = [{ path: '/download', method: 'GET', times: 10, status: 403 }, { path: '/download', times: 10, reason: 'page' }];
-    expect(await failureOf(bring(taken))).toMatchObject({ code: 'drive_download_quota' });
-
-    google.faults = [];
     const locked = video({ canDownload: false });
     expect(await failureOf(bring(locked))).toMatchObject({ code: 'drive_download_quota' });
+
+    // Google may give it at first, and then no more.
+    const file = video();
+    google.faults = [{ path: '/download', method: 'GET', times: 10, reason: 'page' }];
+    expect(await failureOf(bring(file))).toMatchObject({ code: 'drive_download_quota' });
+    google.faults = [];
+    vi.stubEnv('AI_MONTHLY_DOLLARS', '0.15');
+    google.requests.length = 0;
+    expect(await failureOf(bring(file))).toMatchObject({ status: 402, code: 'budget', message: expect.stringContaining('yer kalmadı') });
+    expect(parts()).toEqual([]);
+    vi.unstubAllEnvs();
     expect(await around()).not.toContain('original');
   });
 
@@ -179,7 +192,7 @@ describe('what is behind a link', () => {
       ['yüksekten.mp4', 'video', 'Drone’dan', 300, null],
     ]);
     // Nothing was fetched for that, and nothing but reading was tried.
-    expect(ranges()).toEqual([]);
+    expect(parts()).toEqual([]);
     expect(new Set(google.requests.map(({ method }) => method))).toEqual(new Set(['GET', 'HEAD']));
   });
 

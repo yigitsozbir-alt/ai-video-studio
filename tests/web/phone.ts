@@ -45,7 +45,6 @@ export class Phone {
   readonly said: string[] = [];
   /** Run before anything else of the page, after Claude's app has opened it. */
   readonly #scripts: string[] = [];
-  #rules = RULES;
   readonly #server: Server;
   readonly #remove: () => Promise<void>;
 
@@ -80,19 +79,6 @@ export class Phone {
     this.#scripts.push(`(${work})(${JSON.stringify(input)});`);
   }
 
-  /** Has what the page asks another server for come from the test. The site has to allow that server. */
-  divert(from: string, to: string): void {
-    if (!this.#rules.includes(` ${from}`)) throw new Error(`The page may not ask ${from}.`);
-    this.#rules = this.#rules.replaceAll(from, to);
-    this.inject(
-      ([real, test]) => {
-        const usual = window.fetch;
-        window.fetch = (input, init) => usual(String(input).startsWith(real) ? String(input).replace(real, test) : input, init);
-      },
-      [from, to] as const,
-    );
-  }
-
   async stop(): Promise<void> {
     this.#server.closeAllConnections();
     await new Promise((resolve) => this.#server.close(resolve));
@@ -102,7 +88,7 @@ export class Phone {
   async #answer(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const { pathname, searchParams } = new URL(request.url!, this.url);
     const send = (type: string, body: string | Buffer) =>
-      response.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'content-security-policy': this.#rules, 'x-content-type-options': 'nosniff' }).end(body);
+      response.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'content-security-policy': RULES, 'x-content-type-options': 'nosniff' }).end(body);
     if (pathname === '/test/claude') {
       const say = await this.#ask(await formIn(request)).catch((error: unknown) => {
         if (error instanceof No) return { code: error.code, message: 'As the test says.' };

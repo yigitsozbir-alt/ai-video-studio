@@ -16,6 +16,7 @@ import { Notice } from '@/ui/Notice';
 import { Composer, WISH_EXAMPLES, WISH_PLACEHOLDER } from './Composer';
 import { EditProgress } from './EditProgress';
 import { EmptyTray, FootageTray, useFootage, type FootageActions } from './FootageTray';
+import { ModelChoice } from './ModelChoice';
 import { isOpen, productionOf, strangerOf, type Production, type ProductionRecord } from './production';
 import { Actions, Result, ResultDetails } from './Result';
 import { useFileDrop } from './useFileDrop';
@@ -32,7 +33,7 @@ export function FilmPage({ record }: { record: ProductionRecord }) {
   useEffect(() => production.open(), [production]);
   const [drive, setDrive] = useState<{ links: string; order: Order | null } | null>(null);
   const isGone = useStore(production.store, (state) => state.isGone);
-  const onFiles = (files: File[]) => void production.add(files);
+  const onFiles = (files: File[]) => production.library.add(files);
   const isDropping = useFileDrop(onFiles);
   if (isGone) return <Gone />;
   return (
@@ -50,7 +51,6 @@ export function FilmPage({ record }: { record: ProductionRecord }) {
       {drive && (
         <DriveDialog
           links={drive.links}
-          room={production.room}
           submit={drive.order ? (drive.order.isChange ? 'Aktar ve değiştir' : 'Aktar ve videoyu hazırla') : undefined}
           onImport={(items) => production.library.importFromDrive(items)}
           onClose={(isDone) => {
@@ -320,6 +320,7 @@ function Failure({ edit, production, isBusy }: { edit: EditJob; production: Prod
       {error && <Notice message={error.message} detail={error.detail} className="mt-4" />}
       <p className="mt-4 text-sm leading-6 break-words whitespace-pre-line text-soft">{edit.brief.request}</p>
       {failure && <Notice message={failure.message} detail={failure.detail} className="mt-4" />}
+      <ModelChoice className="mt-5 sm:max-w-60" />
       <div className="mt-5 flex flex-wrap gap-2">
         <Button tone="primary" icon={RotateCw} disabled={isBusy} onClick={() => void production.retry(edit.id)}>
           Yeniden dene
