@@ -90,8 +90,8 @@ export async function importFromDrive(
 }
 
 function refusal(file: DriveFile): string | null {
-  if (mediaKind(file) === null || file.size === undefined) return 'Video, ses veya fotoğraf değil';
-  return importProblem(file);
+  if (mediaKind(file) === null) return 'Video, ses veya fotoğraf değil';
+  return importProblem(file) ?? (file.size === undefined ? 'Google bu dosyayı şu anda vermiyor' : null);
 }
 
 /** The files behind one chosen item: itself, or everything in the folder. */

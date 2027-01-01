@@ -32,7 +32,7 @@ export function FilmPage({ record }: { record: ProductionRecord }) {
   useEffect(() => production.open(), [production]);
   const [drive, setDrive] = useState<{ links: string; order: Order | null } | null>(null);
   const isGone = useStore(production.store, (state) => state.isGone);
-  const onFiles = (files: File[]) => production.library.add(files);
+  const onFiles = (files: File[]) => void production.add(files);
   const isDropping = useFileDrop(onFiles);
   if (isGone) return <Gone />;
   return (
@@ -50,6 +50,7 @@ export function FilmPage({ record }: { record: ProductionRecord }) {
       {drive && (
         <DriveDialog
           links={drive.links}
+          room={production.room}
           submit={drive.order ? (drive.order.isChange ? 'Aktar ve değiştir' : 'Aktar ve videoyu hazırla') : undefined}
           onImport={(items) => production.library.importFromDrive(items)}
           onClose={(isDone) => {

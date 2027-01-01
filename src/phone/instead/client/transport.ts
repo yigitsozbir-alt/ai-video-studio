@@ -1,5 +1,7 @@
 import type { send as server } from '../../../client/transport.ts';
 import * as claude from '../../../app/api/claude/route.ts';
+import * as google from '../../../app/api/google/route.ts';
+import * as links from '../../../app/api/google/links/route.ts';
 import * as projects from '../../../app/api/projects/route.ts';
 import * as project from '../../../app/api/projects/[projectId]/route.ts';
 import * as captions from '../../../app/api/projects/[projectId]/captions/route.ts';
@@ -9,6 +11,7 @@ import * as edit from '../../../app/api/projects/[projectId]/edits/[editId]/rout
 import * as retry from '../../../app/api/projects/[projectId]/edits/[editId]/retry/route.ts';
 import * as exports from '../../../app/api/projects/[projectId]/exports/route.ts';
 import * as oneExport from '../../../app/api/projects/[projectId]/exports/[jobId]/route.ts';
+import * as imports from '../../../app/api/projects/[projectId]/imports/route.ts';
 import * as media from '../../../app/api/projects/[projectId]/media/route.ts';
 import * as asset from '../../../app/api/projects/[projectId]/media/[assetId]/route.ts';
 import * as restore from '../../../app/api/projects/[projectId]/restore/route.ts';
@@ -22,6 +25,8 @@ type Handler = (request: Request, context: { params: Promise<Record<string, stri
 
 const ROUTES: Array<[address: string, methods: object]> = [
   ['/claude', claude],
+  ['/google', google],
+  ['/google/links', links],
   ['/projects', projects],
   ['/projects/[projectId]', project],
   ['/projects/[projectId]/captions', captions],
@@ -31,6 +36,7 @@ const ROUTES: Array<[address: string, methods: object]> = [
   ['/projects/[projectId]/edits/[editId]/retry', retry],
   ['/projects/[projectId]/exports', exports],
   ['/projects/[projectId]/exports/[jobId]', oneExport],
+  ['/projects/[projectId]/imports', imports],
   ['/projects/[projectId]/media', media],
   ['/projects/[projectId]/media/[assetId]', asset],
   ['/projects/[projectId]/restore', restore],
@@ -67,16 +73,20 @@ function match(address: string, pathname: string): Record<string, string> | null
   return params;
 }
 
+const ADDRESSES = /"\/api\/(?:projects\/|google\/thumbnail\?)[^"\\]+"/g;
+
 /** Puts addresses that work in this page in the place of those on a server. */
 async function withAddresses(json: string): Promise<string> {
-  const found = new Set(json.match(/"\/api\/projects\/[^"\\]+"/g));
+  const found = new Set(json.match(ADDRESSES));
   const known = new Map(await Promise.all(Array.from(found, async (text) => [text, await inPage(text.slice(1, -1))] as const)));
-  return known.size === 0 ? json : json.replace(/"\/api\/projects\/[^"\\]+"/g, (text) => JSON.stringify(known.get(text)));
+  return known.size === 0 ? json : json.replace(ADDRESSES, (text) => JSON.stringify(known.get(text)));
 }
 
 /** Null when the file is not there, so the page shows that there is none. */
 async function inPage(address: string): Promise<string | null> {
   const { pathname, searchParams } = new URL(address, 'https://phone.invalid');
+  // Pictures of shared files need no key.
+  if (pathname === '/api/google/thumbnail') return searchParams.get('src');
   const [, , , projectId = '', kind, id = '', name = ''] = pathname.split('/');
   try {
     if (kind === 'media') {

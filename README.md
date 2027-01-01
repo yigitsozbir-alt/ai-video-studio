@@ -67,11 +67,14 @@ Sayfayı Netlify yayınlar, Claude’a da orada çalışan üç küçük işlev 
 | `AI_MODEL` | Varsayılan `claude-opus-5-6`. `claude-sonnet-5-6` yaklaşık yarı fiyatınadır. |
 | `AI_EFFORT` | Claude’un ne kadar düşüneceği: `low`, `medium`, `high`, `xhigh`, `max`. |
 | `AI_MONTHLY_DOLLARS` | 31 günde Claude’a harcanacak en çok dolar. Netlify’ın kredileriyle 1,2’dir, kendi anahtarınızla sınır yoktur. |
+| `GOOGLE_API_KEY` | İsteğe bağlı. Yazılırsa paylaşılan klasörler Google’ın API’siyle okunur, yazılmazsa herkese açık sayfalarından. |
 
 - Netlify’ın kredileri bitince hesaptaki bütün siteler dönem sonuna kadar durur. Sınır bunun için var. Ne harcandığı uygulamanın ana sayfasında yazar.
 - Bütçe bir filmin ortasında dolarsa uygulama o ana kadarki kurguyu teslim eder, ilk kurgu çıkmadıysa film yer açılınca kaldığı yerden sürer.
 - Sorular ve seçilen kareler sitede en çok bir gün durur, her gece silinir. Claude kareleri siteden alır. Adresleri tahmin edilemez, ama bilen herkes açabilir.
-- Konuşma tanıma bu sürümde yok, yani altyazı da yok. Google Drive bağlantısı da çalışmaz.
+- Google Drive’dan “Bağlantıya sahip olan herkes” ile paylaşılmış bir dosyanın ya da klasörün bağlantısını yapıştırmak yeter. Listeyi site okur, videolar Google’dan doğrudan telefona iner, Netlify’dan geçmez. Google hesabı bağlama bu sürümde yok.
+- Bir filmde en çok 30 dosya kullanılır. Claude hepsini izler, daha fazlası bir aylık bütçeyi film çıkmadan bitirebilir.
+- Konuşma tanıma bu sürümde yok, yani altyazı da yok.
 - Filmi Remotion çizer ve her filmde yalnızca bir sayaca haber verir (`remotion.pro`), içeriğini göndermez.
 - Sayfayı kendiniz derlemek için `npm run build:web`, denemek için `npm run dev:web`.
 
@@ -225,7 +228,7 @@ Bağlantı, isteğin içine de yapıştırılabilir. Dosyalar aktarılınca kurg
 
 **Güvenlik**
 
-- Yalnızca okuma izni istenir. Drive ile konuşan tek modül (`src/server/google/api.ts`) yalnız `GET` gönderebilir, bu izinle değişiklik ve silme isteklerini Google da reddeder. Render edilen video Drive’a yazılmaz, ayrı bir dosya olarak indirilir.
+- Yalnızca okuma izni istenir. Hesabın anahtarını kullanan tek modül (`src/server/google/api.ts`) yalnız `GET` gönderebilir, bu izinle değişiklik ve silme isteklerini Google da reddeder. Telefona kurulan uygulama paylaşılan dosyaları hesapsız okur (`src/site/shared-drive.ts`). Render edilen video Drive’a yazılmaz, ayrı bir dosya olarak indirilir.
 - OAuth, PKCE ve tek kullanımlık `state` değeriyle yapılır. Google’ın verdiği anahtarlar AES-256-GCM ile şifrelenip sunucuda saklanır, tarayıcıya gönderilmez. Şifreyi `TOKEN_SECRET` ayarı veya istemcinin gizli anahtarı açar, `data/` klasörünün bir kopyası tek başına yetmez. Linux ve macOS’ta bu dosyaları yalnız uygulamayı çalıştıran kullanıcı okuyabilir. Windows’ta bunu klasörün izinleri belirler, bu yüzden uygulamayı kendi kullanıcı klasörünüze kurun. “Bağlantıyı kes” hem kaydı siler hem izni Google’da geri çeker.
 - Dosyalar 64 MB’lık parçalarla doğrudan diske akar, belleğe yüklenmez. Bağlantı kopar veya sunucu yeniden başlarsa aktarım kaldığı bayttan sürer, bitince Google’ın verdiği özetle karşılaştırılır.
 
@@ -262,7 +265,7 @@ Claude’un ve Google’ın yerine, onların protokolünü konuşan yerel sunucu
 - Render hızı makineye bağlıdır. 4 çekirdekli ve 16 GB bellekli bir makinede 1080p bir filmin bir dakikası yaklaşık 2,5 dakikada çizildi, 4K bunun dört katı sürer.
 - Kareli kumaş veya panjur gibi çok ince, düzenli desenler bölünmüş ekranda küçülünce titreyebilir.
 - Konuşma tanıma gürültülü yerde ve lehçelerde yanılır. Claude yanlışları bağlamdan düzeltir, kalanlar “Altyazı” panelinden elle düzeltilir.
-- Tek dosya 4 GB’ı (`MAX_UPLOAD_MB`) ve 24 saati, bir Drive aktarımı 300 dosyayı geçemez.
+- Tek dosya 4 GB’ı (`MAX_UPLOAD_MB`) ve 24 saati, bir Drive aktarımı 300 dosyayı geçemez. Telefona kurulan uygulamada bir film en çok 30 dosyadan yapılır.
 
 ## Sorun giderme
 

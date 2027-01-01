@@ -2,6 +2,7 @@ import { HttpError } from '../server/errors.ts';
 import { checkCode, checkVisitor, cookieFor } from './access.ts';
 import { answerQuestion } from './answer.ts';
 import { readBudget, tellToWait } from './budget.ts';
+import { askDrive } from './drive.ts';
 import { hashIn, hashOf, picturesOf, type Progress, type Question, type SiteState } from './protocol.ts';
 import { settings } from './settings.ts';
 import { isHash, readAnswer, stamp, stores, type Answer } from './stores.ts';
@@ -17,6 +18,7 @@ export async function gate(request: Request): Promise<Response> {
     checkVisitor(request);
     if (what === 'GET') return Response.json(await stateNow(), { headers: { 'set-cookie': cookieFor(request), 'cache-control': 'no-store' } });
     if (what === 'POST questions') return takeQuestion(await request.text());
+    if (what === 'GET drive') return askDrive(request);
     if (!isHash(id)) throw new HttpError(404, 'not_found', 'Böyle bir adres yok.');
     if (what === 'PUT pictures') return takePicture(id, await request.text());
     if (what === 'GET questions') return tellProgress(id, Number(new URL(request.url).searchParams.get('from')));

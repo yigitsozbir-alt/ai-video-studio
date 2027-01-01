@@ -6,6 +6,7 @@ import { sendUnsaved } from '@/client/unsaved';
 import type { Asset } from '@/core/asset';
 import { stampOf, type Brief, type EditError, type EditJob, type EditList } from '@/core/edit';
 import { isRunning } from '@/core/export';
+import { HOST } from '@/core/host';
 import { createId } from '@/core/ids';
 import { UNNAMED } from '@/core/project';
 import { removeAssetClips, usesAsset } from '@/core/timeline';
@@ -84,6 +85,22 @@ export class Production {
       window.removeEventListener('online', onShow);
       if (this.#users === 0) clearTimeout(this.#timer);
     };
+  }
+
+  /** How many more files a film of this project can have. */
+  get room(): number {
+    const { assets, uploads } = this.library.store.getState();
+    return Math.max(0, HOST.mostFootage - uploads.length - assets.filter(({ made }) => made === null).length);
+  }
+
+  /** Adds as many of the files as there is room for. Returns whether that was all of them. */
+  add(files: File[]): boolean {
+    const { room } = this;
+    this.library.add(files.slice(0, room));
+    if (files.length <= room) return true;
+    const outcome = room > 0 ? `Seçtiğiniz ${files.length} dosyadan ilk ${room} tanesi eklendi.` : 'Yenisini eklemek için önce birini silin.';
+    this.store.setState({ failure: { message: `Bir filmde en fazla ${HOST.mostFootage} dosya kullanılabilir. ${outcome}`, detail: null } });
+    return false;
   }
 
   /* ---------------------------------------------------------------- */

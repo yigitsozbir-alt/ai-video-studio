@@ -1,4 +1,4 @@
-import { DiskError, type Contents, type Disk, type Entry, type Excerpt, type Whole } from './disk.ts';
+import { DiskError, type Contents, type Disk, type Entry, type Excerpt, type Whole, type WriteOptions } from './disk.ts';
 
 /** Lets a Web Worker use the files of its page. Large files are not copied on the way. */
 
@@ -56,7 +56,7 @@ export class RemoteDisk implements Disk {
   stat = (path: string) => this.#ask<Entry>('stat', path);
   list = (folder: string) => this.#ask<Array<{ name: string; isFolder: boolean }>>('list', folder);
   read = (file: string) => this.#ask<Contents>('read', file);
-  write = (file: string, contents: Whole, isNew?: boolean) => this.#ask<void>('write', file, contents, isNew);
+  write = (file: string, contents: Whole, options?: WriteOptions) => this.#ask<void>('write', file, contents, options);
   compose = (file: string, parts: Array<Uint8Array<ArrayBuffer> | Excerpt>) => this.#ask<void>('compose', file, parts);
   makeFolder = (folder: string, isWhole?: boolean) => this.#ask<void>('makeFolder', folder, isWhole);
   move = (from: string, to: string) => this.#ask<void>('move', from, to);

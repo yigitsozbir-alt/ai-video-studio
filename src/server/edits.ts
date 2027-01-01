@@ -246,6 +246,11 @@ export async function createEdit(projectId: string, { brief, isChange }: { brief
     if (!footage.some(({ kind, status }) => kind !== 'audio' && status !== 'failed')) {
       throw new HttpError(400, 'no_footage', 'Önce en az bir video ya da fotoğraf ekleyin.');
     }
+    const count = footage.filter(({ status }) => status !== 'failed').length;
+    if (count > HOST.mostFootage) {
+      const message = `Bir filmde en fazla ${HOST.mostFootage} dosya kullanılabilir, burada ${count} dosya var. Kullanılmayacakları silip yeniden deneyin.`;
+      throw new HttpError(400, 'too_much_footage', message);
+    }
     const edits = await storedEdits(projectId);
     if (edits.some(isOpen)) throw new HttpError(409, 'edit_running', 'Bu proje için zaten bir kurgu hazırlanıyor.');
     await requireClaude();

@@ -28,13 +28,20 @@ export interface Entry {
   modified: number;
 }
 
+export interface WriteOptions {
+  /** There must not be a file yet. */
+  isNew?: boolean;
+  /** When there is no room it fails, instead of staying in memory for as long as the page is open. */
+  mustLast?: boolean;
+}
+
 /** Every path begins with a slash. What goes wrong is thrown as a DiskError. */
 export interface Disk {
   stat(path: string): Promise<Entry>;
   list(folder: string): Promise<Array<{ name: string; isFolder: boolean }>>;
   read(file: string): Promise<Contents>;
-  /** The file is there completely or not at all. With `isNew` there must not be one yet. */
-  write(file: string, contents: Whole, isNew?: boolean): Promise<void>;
+  /** The file is there completely or not at all. */
+  write(file: string, contents: Whole, options?: WriteOptions): Promise<void>;
   /** Makes a file out of bytes and parts of other files, which are not copied. */
   compose(file: string, parts: Array<Uint8Array<ArrayBuffer> | Excerpt>): Promise<void>;
   /** With `isWhole` the folders around it are made as well, and it may exist already. */

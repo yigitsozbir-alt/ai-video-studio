@@ -1,4 +1,5 @@
 import type { config as server } from '../../../server/config.ts';
+import { ROOT } from '../../../site/protocol.ts';
 import { isInClaude } from '../../capability.ts';
 
 /** The settings in a browser. Nobody has to set anything there. */
@@ -22,4 +23,10 @@ export const config = {
   // For people and small teams Remotion is free: https://remotion.dev/license
   remotionLicenseKey: 'free-license',
   appUrl: null,
+  /** The site asks Google, because Google does not answer pages. */
+  get googleApiUrl() {
+    return new URL(ROOT, document.baseURI).href;
+  },
+  googleDownloadUrl: 'https://drive.usercontent.google.com',
+  googleRetryDelay: 500,
 } satisfies Partial<typeof server>;

@@ -1,18 +1,21 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { DriveAccess } from '../../core/drive.ts';
+import type { DriveAccess, DriveReference } from '../../core/drive.ts';
+import { HOST } from '../../core/host.ts';
 import { config } from '../config.ts';
 import { HttpError } from '../errors.ts';
 
 /**
- * Read access to the Drive API. This is the only place that talks to Drive and
- * it can only send GET requests, so the app cannot change or delete anything
- * even if a token allowed it.
+ * Read access to the Drive API. This is the only place that uses the token of
+ * an account and it can only send GET requests, so the app cannot change or
+ * delete anything even if a token allowed it.
  */
 
 export interface DriveCredential {
   access: DriveAccess;
   /** Request headers that prove access. `renew` asks for a new token after the last one was refused. */
   headers: (renew?: boolean) => Promise<Record<string, string>>;
+  /** How requests get to Google. Missing where nothing is in between. */
+  send?: typeof fetch;
 }
 
 /** What Google answered, reduced to the parts that decide how to react. */
@@ -102,8 +105,7 @@ export function explainFailure(failure: GoogleFailure, access: DriveAccess): Htt
 const isTemporary = ({ status, reasons }: GoogleFailure) =>
   status === 429 || status >= 500 || (status === 403 && RATE_LIMITS.some((reason) => reasons.includes(reason)));
 
-export const unreachable = () =>
-  new HttpError(502, 'google_unreachable', 'Google Drive’a ulaşılamadı. Sunucunun internet bağlantısını kontrol edin.');
+export const unreachable = () => new HttpError(502, 'google_unreachable', HOST.words.googleUnreachable);
 
 const ATTEMPTS = 5;
 
@@ -122,7 +124,7 @@ interface RequestOptions {
 
 /** Sends a GET request, repeating it when Google is busy. Resolves only with a successful response. */
 export async function driveGet(credential: DriveCredential, path: string, options: RequestOptions = {}): Promise<Response> {
-  const url = new URL(`/drive/v3/${path}`, config.googleApiUrl);
+  const url = new URL(`drive/v3/${path}`, `${config.googleApiUrl}/`);
   for (const [name, value] of Object.entries(options.query ?? {})) {
     if (value !== undefined) url.searchParams.set(name, value);
   }
@@ -134,13 +136,14 @@ export async function driveGet(credential: DriveCredential, path: string, option
     }),
   };
 
+  const { send = fetch } = credential;
   let wasRefused = false;
   let renew = false;
   for (let attempt = 0; ; attempt += 1) {
     const isLast = attempt >= ATTEMPTS - 1;
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = await send(url, {
         headers: { ...headers, ...(await credential.headers(renew)) },
         signal: options.signal,
       });
@@ -164,6 +167,13 @@ export async function driveGet(credential: DriveCredential, path: string, option
     }
     throw explainFailure(failure, credential.access);
   }
+}
+
+/** Where a browser gets a file that is shared with everyone. */
+export function downloadAddress({ id, resourceKey }: DriveReference): URL {
+  const address = new URL('/download', config.googleDownloadUrl);
+  address.search = new URLSearchParams({ id, export: 'download', confirm: 't', ...(resourceKey && { resourcekey: resourceKey }) }).toString();
+  return address;
 }
 
 /** Reads items shared with everyone. Null when the server has no API key. */

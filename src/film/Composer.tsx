@@ -24,14 +24,12 @@ export function Composer({ footage, wish, isDropping }: { footage: ReactNode; wi
   );
 }
 
-export const WISH_PLACEHOLDER =
-  'Bir dakikalık, sıcak bir düğün filmi. Gelinle damadın sözleri duyulsun, altında sakin bir müzik çalsın.';
+const WEDDING = `Bir dakikalık, sıcak bir düğün filmi. ${HOST.hearsWords ? 'Gelinle damadın sözleri duyulsun' : 'En mutlu anlar öne çıksın'}, altında sakin bir müzik çalsın.`;
+
+export const WISH_PLACEHOLDER = WEDDING;
 
 export const WISH_EXAMPLES = [
-  {
-    name: 'Düğün',
-    text: 'Bir dakikalık, sıcak bir düğün filmi. Gelinle damadın sözleri duyulsun, altında sakin bir müzik çalsın.',
-  },
+  { name: 'Düğün', text: WEDDING },
   {
     name: 'Gezi',
     text: 'Gezimizin en güzel anlarından hareketli bir özet. Sahneler müziğin vuruşunda değişsin, renkler canlı olsun.',

@@ -17,8 +17,9 @@
 [[headers]]
   for = "/*"
   [headers.values]
-    # Sayfa yalnızca kendi dosyalarını çalıştırır. Dışarıdan tek istek, Remotion'ın film sayacına gider.
-    Content-Security-Policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob: data: https://www.remotion.pro; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    # Sayfa yalnızca kendi dosyalarını çalıştırır. Dışarıya üç yere istek gider: Remotion'ın film sayacına,
+    # paylaşılan dosyalar ve onların küçük resimleri için de Google Drive'ın dosya sunucularına.
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://lh3.googleusercontent.com; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob: data: https://www.remotion.pro https://drive.usercontent.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "no-referrer"
     X-Robots-Tag = "noindex"

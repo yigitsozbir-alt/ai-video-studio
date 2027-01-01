@@ -53,9 +53,11 @@ export function MediaPanel({ isCompact = false, onAdded }: MediaPanelProps) {
             <Button icon={UploadIcon} onClick={upload} className="flex-1">
               Dosya yükle
             </Button>
-            <Button icon={CloudDownload} onClick={() => setIsDriveOpen(true)} className="flex-1">
-              Google Drive
-            </Button>
+            {HOST.hasDrive && (
+              <Button icon={CloudDownload} onClick={() => setIsDriveOpen(true)} className="flex-1">
+                Google Drive
+              </Button>
+            )}
           </>
         ) : (
           <>

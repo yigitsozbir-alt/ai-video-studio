@@ -1,5 +1,5 @@
 import { createId } from '../../core/ids.ts';
-import { cut, DiskError, lengthOf, sizeOf, toBlob, toBytes, type Contents, type Disk, type Entry, type Excerpt, type Whole } from './disk.ts';
+import { cut, DiskError, lengthOf, sizeOf, toBlob, toBytes, type Contents, type Disk, type Entry, type Excerpt, type Whole, type WriteOptions } from './disk.ts';
 
 /**
  * All names are in memory, and a store keeps them together with the contents
@@ -119,20 +119,20 @@ export class PageDisk implements Disk {
     return parts.length === 1 ? parts[0]! : new Blob(parts);
   }
 
-  async write(file: string, contents: Whole, isNew = false): Promise<void> {
-    await this.#make(file, [contents], isNew);
+  async write(file: string, contents: Whole, options?: WriteOptions): Promise<void> {
+    await this.#make(file, [contents], options);
   }
 
   async compose(file: string, parts: Array<Uint8Array<ArrayBuffer> | Excerpt>): Promise<void> {
     await this.#make(file, parts);
   }
 
-  async #make(file: string, parts: Array<Whole | Excerpt>, isNew = false): Promise<void> {
+  async #make(file: string, parts: Array<Whole | Excerpt>, { isNew = false, mustLast = false }: WriteOptions = {}): Promise<void> {
     this.#placeOf(file, isNew);
     const pieces: Piece[] = [];
     try {
       for (const part of parts) {
-        const next = 'file' in part ? cut(this.#file(part.file).pieces, part.from, part.until) : [await this.#take(part)];
+        const next = 'file' in part ? cut(this.#file(part.file).pieces, part.from, part.until) : [await this.#take(part, mustLast ? file : null)];
         // Whoever deletes a file now does not take away what this one is made of.
         this.#use(next);
         pieces.push(...next);
@@ -243,8 +243,8 @@ export class PageDisk implements Disk {
     return { parent, name };
   }
 
-  /** Large contents are stored before a name leads to them. */
-  async #take(contents: Whole): Promise<Piece> {
+  /** Large contents are stored before a name leads to them. With `lasting` that has to work for this file. */
+  async #take(contents: Whole, lasting: string | null): Promise<Piece> {
     const size = sizeOf(contents);
     if (size <= SMALL) return (await toBytes(contents)).slice();
     const id = createId();
@@ -252,6 +252,7 @@ export class PageDisk implements Disk {
       if (!this.#store) throw new Error('Nothing can be stored here');
       await this.#store.keep(id, toBlob(contents));
     } catch (error) {
+      if (this.#store && lasting) throw new DiskError('ENOSPC', lasting);
       if (this.#store) console.warn('There is no room for a file, so it only lasts as long as the page:', error);
       this.#loose.set(id, toBlob(contents));
       this.#hasLoose = true;

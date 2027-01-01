@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { findDriveLinks, withoutDriveLinks } from '../../src/core/drive.ts';
+import type { AssetKind } from '../../src/core/asset.ts';
+import { chooseItems, findDriveLinks, withoutDriveLinks, type DriveItem } from '../../src/core/drive.ts';
 
 const ID = '1AbC-dEf_GhIjKlMnOpQrStUvWxYz0123';
 const only = (text: string) => {
@@ -66,5 +67,34 @@ Tekrar: https://drive.google.com/open?id=${ID}`;
 
   it('finds nothing in plain text', () => {
     expect(findDriveLinks('Tatil videoları, düğün 2026')).toEqual([]);
+  });
+});
+
+describe('choosing among many files', () => {
+  const list = (kind: AssetKind, count: number, more: Partial<DriveItem> = {}): DriveItem[] =>
+    Array.from({ length: count }, (_, index) => ({
+      ...{ id: `${kind}${index}`, resourceKey: null, access: 'link', kind, name: `${kind} ${index}`, folder: '', size: 1, duration: null },
+      ...{ modifiedAt: null, thumbnailUrl: null, problem: null, ...more },
+    }));
+  const chosen = (items: DriveItem[], room: number) => chooseItems(items, room).map(({ id }) => id);
+
+  it('takes them from everywhere in the list, in its order', () => {
+    expect(chosen(list('video', 10), 5)).toEqual(['video0', 'video2', 'video4', 'video6', 'video8']);
+    expect(chosen(list('video', 7), 3)).toEqual(['video0', 'video2', 'video4']);
+    const [first, second] = [list('video', 200), list('image', 90)];
+    expect(chosen([...first.slice(0, 100), ...second, ...first.slice(100)], 30)).toEqual(Array.from({ length: 30 }, (_, index) => `video${Math.floor((index * 200) / 30)}`));
+  });
+
+  it('takes the music, then videos, and photos where there is room left', () => {
+    const items = [...list('image', 8), ...list('video', 4), ...list('audio', 1)];
+    expect(chosen(items, 7)).toEqual(['image0', 'image4', 'video0', 'video1', 'video2', 'video3', 'audio0']);
+    expect(chosen(items, 3)).toEqual(['video0', 'video2', 'audio0']);
+  });
+
+  it('takes everything that can be used where there is no limit, and nothing where there is no room', () => {
+    const items = [...list('video', 3), ...list('image', 2, { problem: 'Dosya boş' }), ...list('audio', 2)];
+    expect(chosen(items, Number.POSITIVE_INFINITY)).toEqual(['video0', 'video1', 'video2', 'audio0', 'audio1']);
+    expect(chosen(items, 5)).toHaveLength(5);
+    expect(chosen(items, 0)).toEqual([]);
   });
 });

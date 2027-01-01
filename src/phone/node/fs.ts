@@ -17,7 +17,7 @@ export async function readFile(file: string, encoding?: 'utf8'): Promise<string 
 }
 
 export async function writeFile(file: string, data: Data, { flag = 'w' }: { flag?: string; mode?: number } = {}): Promise<void> {
-  await disk().write(file, contentsOf(data), flag === 'wx');
+  await disk().write(file, contentsOf(data), { isNew: flag === 'wx' });
 }
 
 export async function copyFile(from: string, to: string): Promise<void> {

@@ -4,10 +4,14 @@
  * the place of this one: src/phone/instead/core/host.ts.
  */
 export const HOST = {
-  /** Google only gives keys to servers. */
+  /** Whether files can be fetched from Google Drive. */
   hasDrive: true,
+  /** Whether somebody can connect their Google account. Google only gives keys for that to servers. */
+  hasGoogleAccounts: true,
   /** Whether somebody's words can be understood, which captions need. */
   hearsWords: true,
+  /** Files that one film can be made of. */
+  mostFootage: Number.POSITIVE_INFINITY,
   /** Restarts after which a piece of work is given up, in case it is the reason for them. */
   attempts: 3,
   words: {
@@ -21,5 +25,6 @@ export const HOST = {
     exportFailed: 'Video oluşturulamadı. Yeniden deneyin; sorun sürerse sunucu günlüğüne bakın.',
     preparationInterrupted: 'Sunucu bu dosya hazırlanırken birkaç kez kapandı.',
     listeningOff: 'Bu sunucuda konuşma tanıma kapalı. SPEECH_MODEL ayarıyla açılabilir.',
+    googleUnreachable: 'Google Drive’a ulaşılamadı. Sunucunun internet bağlantısını kontrol edin.',
   },
 };

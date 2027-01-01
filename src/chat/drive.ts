@@ -10,6 +10,7 @@ import type { AssetKind } from '../core/asset.ts';
 import { config } from '../server/config.ts';
 import { hasErrorCode } from '../server/errors.ts';
 import { listDirectory, readJson, remove, writeJson } from '../server/files.ts';
+import { downloadAddress } from '../server/google/api.ts';
 import { mediaKind } from '../server/google/drive.ts';
 import { mapLimited } from '../server/parallel.ts';
 
@@ -132,9 +133,7 @@ async function transfer({ id, size }: SharedFile, part: string): Promise<void> {
     await remove(part);
     there = 0;
   }
-  const address = new URL('/download', config.googleDownloadUrl);
-  address.search = new URLSearchParams({ id, export: 'download', confirm: 't' }).toString();
-  const response = await fetch(address, there > 0 ? { headers: { range: `bytes=${there}-` } } : {}).catch(unreachable);
+  const response = await fetch(downloadAddress({ id, resourceKey: null }), there > 0 ? { headers: { range: `bytes=${there}-` } } : {}).catch(unreachable);
   const isPage = response.headers.get('content-type')?.startsWith('text/html');
   if (response.status === 404) throw new Final('Drive has no such file, or it is not shared with everybody who has the link');
   if (response.status === 401 || response.status === 403) throw new Final('Drive does not give this file to everybody who has the link');

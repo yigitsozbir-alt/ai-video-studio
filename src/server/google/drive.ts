@@ -14,7 +14,7 @@ import { driveGet, type DriveCredential } from './api.ts';
 
 /** Finds files in Drive: behind shared links and in a connected account. */
 
-const FOLDER = 'application/vnd.google-apps.folder';
+export const FOLDER = 'application/vnd.google-apps.folder';
 const SHORTCUT = 'application/vnd.google-apps.shortcut';
 
 const FILE_FIELDS =
@@ -116,6 +116,14 @@ export async function getFile(
   const target = file.shortcutDetails?.targetId;
   if (file.mimeType !== SHORTCUT || !target) return file;
   return read({ id: target, resourceKey: file.shortcutDetails?.targetResourceKey ?? null });
+}
+
+/** Reads a file that is about to be transferred. */
+export async function getMedia(credential: DriveCredential, reference: DriveReference, signal: AbortSignal): Promise<{ file: DriveFile; size: number }> {
+  const file = await getFile(credential, reference, signal);
+  const problem = file.size === undefined ? 'İndirilebilir bir dosya değil' : importProblem(file);
+  if (problem !== null) throw new HttpError(422, 'drive_file_unusable', `Drive’dan alınamadı: ${problem.toLocaleLowerCase('tr')}.`);
+  return { file, size: Number(file.size) };
 }
 
 interface ListQuery {

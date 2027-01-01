@@ -1,7 +1,8 @@
 import { LoaderCircle } from 'lucide-react';
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { api, detailOf, messageOf } from '@/client/api';
-import { findDriveLinks, type GoogleStatus, type LinkResult } from '@/core/drive';
+import { chooseItems, findDriveLinks, type GoogleStatus, type LinkResult } from '@/core/drive';
+import { HOST } from '@/core/host';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import { ItemList, type Selection } from './ItemList';
@@ -17,10 +18,12 @@ interface LinkTabProps {
   selection: Selection;
   /** Links that are looked up right away. */
   links?: string;
+  /** How many files can be chosen. */
+  room: number;
 }
 
 /** Lists what is behind links that people share. */
-export function LinkTab({ google, selection, links: given = '' }: LinkTabProps) {
+export function LinkTab({ google, selection, links: given = '', room }: LinkTabProps) {
   const inputId = useId();
   const [text, setText] = useState(given);
   const [state, setState] = useState<State>({ type: given === '' ? 'idle' : 'reading' });
@@ -40,7 +43,7 @@ export function LinkTab({ google, selection, links: given = '' }: LinkTabProps) 
     try {
       const result = await api.readDriveLinks(links, abort.signal);
       setState({ type: 'done', result });
-      selection.change(result.items, true);
+      selection.change(chooseItems(result.items, room), true);
     } catch (error) {
       if (!abort.signal.aborted) setState({ type: 'failed', message: messageOf(error), detail: detailOf(error) });
     }
@@ -103,13 +106,14 @@ export function LinkTab({ google, selection, links: given = '' }: LinkTabProps) 
       <div className="mt-4" aria-live="polite">
         {state.type === 'reading' && <p className="text-sm text-soft">Bağlantı okunuyor</p>}
         {state.type === 'failed' && <Notice message={state.message} detail={state.detail} />}
-        {state.type === 'done' && <Found result={state.result} selection={selection} />}
+        {state.type === 'done' && <Found result={state.result} selection={selection} room={room} />}
       </div>
     </>
   );
 }
 
-function Found({ result, selection }: { result: LinkResult; selection: Selection }) {
+function Found({ result, selection, room }: { result: LinkResult; selection: Selection; room: number }) {
+  const count = result.items.filter(({ problem }) => problem === null).length;
   return (
     <>
       {result.failures.map(({ link, message, detail }) => (
@@ -122,6 +126,13 @@ function Found({ result, selection }: { result: LinkResult; selection: Selection
       ))}
       {result.isTruncated && (
         <p className="mb-2 text-sm text-soft">Klasör çok büyük, yalnızca ilk {result.items.length} dosya listelendi</p>
+      )}
+      {count > room && (
+        <p className="mb-2 text-sm text-soft">
+          {room > 0
+            ? `Bir filmde en fazla ${HOST.mostFootage} dosya kullanılabilir. ${count} dosyanın içinden ${room} tanesi seçildi, seçimi değiştirebilirsiniz.`
+            : `Bir filmde en fazla ${HOST.mostFootage} dosya kullanılabilir, projede o kadar dosya var. Yenisini eklemek için önce birini silin.`}
+        </p>
       )}
       <ItemList items={result.items} selection={selection} />
     </>

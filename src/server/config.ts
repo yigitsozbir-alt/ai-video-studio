@@ -100,6 +100,10 @@ export const config = {
   get googleDownloadUrl() {
     return process.env.GOOGLE_DOWNLOAD_URL || 'https://drive.usercontent.google.com';
   },
+  /** Where a browser looks at folders that everybody with the link may see. */
+  get googleDriveUrl() {
+    return process.env.GOOGLE_DRIVE_URL || 'https://drive.google.com';
+  },
   /** Milliseconds before the first repeat of a failed request to Google. */
   get googleRetryDelay() {
     return positiveInteger('GOOGLE_RETRY_DELAY', 500);

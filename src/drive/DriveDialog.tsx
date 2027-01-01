@@ -5,6 +5,7 @@ import { useCallback, useState } from 'react';
 import { detailOf, messageOf } from '@/client/api';
 import { useGoogle } from '@/client/google';
 import type { DriveItem, ImportItem, ImportResult } from '@/core/drive';
+import { HOST } from '@/core/host';
 import { formatBytes } from '@/core/size';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
@@ -18,18 +19,20 @@ import { LinkTab } from './LinkTab';
 type Tab = 'link' | 'account';
 
 interface DriveDialogProps {
-  /** Starts the transfer of the chosen files. It runs on the server from then on. */
+  /** Starts the transfer of the chosen files. It goes on without this window. */
   onImport: (items: ImportItem[]) => Promise<ImportResult>;
   /** `isDone` says whether the chosen files are on their way, or somebody only closed the window. */
   onClose: (isDone: boolean) => void;
   /** Links that are looked up right away. */
   links?: string;
+  /** How many files can be chosen. */
+  room?: number;
   /** For the button, where the transfer is not all that it starts. */
   submit?: string;
 }
 
 /** Brings files in from Google Drive: behind shared links, or from a connected account. */
-export function DriveDialog({ onImport, onClose, links, submit = 'Seçilenleri aktar' }: DriveDialogProps) {
+export function DriveDialog({ onImport, onClose, links, room = HOST.mostFootage, submit = 'Seçilenleri aktar' }: DriveDialogProps) {
   const google = useGoogle();
   const [tab, setTab] = useState<Tab>('link');
   const [chosen, setChosen] = useState<ReadonlyMap<string, DriveItem>>(new Map());
@@ -75,11 +78,16 @@ export function DriveDialog({ onImport, onClose, links, submit = 'Seçilenleri a
         <>
           {failure && <Notice message={failure.message} detail={failure.detail} className="mb-3" />}
           <div className="flex items-center justify-between gap-4">
-            <p className="min-w-0 text-sm text-soft tabular-nums">{describe([...chosen.values()])}</p>
+            <p className="min-w-0 text-sm text-soft tabular-nums">
+              {describe([...chosen.values()])}
+              {chosen.size > room && (
+                <span className="block text-bad">{room > 0 ? `En fazla ${room} dosya seçilebilir` : 'Önce projeden bir dosya silin'}</span>
+              )}
+            </p>
             <Button
               tone="primary"
               className="h-11 md:h-9"
-              disabled={chosen.size === 0 || isImporting}
+              disabled={chosen.size === 0 || chosen.size > room || isImporting}
               onClick={() => void start()}
             >
               {isImporting && <LoaderCircle size={16} strokeWidth={1.75} className="animate-spin" aria-hidden />}
@@ -89,24 +97,30 @@ export function DriveDialog({ onImport, onClose, links, submit = 'Seçilenleri a
         </>
       }
     >
-      <Segmented
-        label="Erişim yöntemi"
-        isLabelHidden
-        value={tab}
-        options={[
-          { value: 'link', label: 'Paylaşım bağlantısı' },
-          { value: 'account', label: 'Google hesabım' },
-        ]}
-        onChange={setTab}
-      />
-      {google.error && <Notice message={google.error} className="mt-4" />}
+      {HOST.hasGoogleAccounts && (
+        <div className="mb-5">
+          <Segmented
+            label="Erişim yöntemi"
+            isLabelHidden
+            value={tab}
+            options={[
+              { value: 'link', label: 'Paylaşım bağlantısı' },
+              { value: 'account', label: 'Google hesabım' },
+            ]}
+            onChange={setTab}
+          />
+        </div>
+      )}
+      {google.error && <Notice message={google.error} className="mb-5" />}
       {/* Both stay mounted, so switching between them loses nothing. */}
-      <div className={cx('mt-5', tab !== 'link' && 'hidden')}>
-        <LinkTab google={google.status} selection={selection} links={links} />
+      <div className={cx(tab !== 'link' && 'hidden')}>
+        <LinkTab {...{ google: google.status, selection, links, room }} />
       </div>
-      <div className={cx('mt-5', tab !== 'account' && 'hidden')}>
-        <AccountTab google={google.status} onChanged={google.refresh} selection={selection} />
-      </div>
+      {HOST.hasGoogleAccounts && (
+        <div className={cx(tab !== 'account' && 'hidden')}>
+          <AccountTab google={google.status} onChanged={google.refresh} selection={selection} />
+        </div>
+      )}
     </Dialog>
   );
 }

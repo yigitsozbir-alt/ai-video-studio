@@ -7,7 +7,7 @@ import type { DriveReference } from '../../core/drive.ts';
 import { hasErrorCode, HttpError } from '../errors.ts';
 import { putInPlace, remove } from '../files.ts';
 import { backoff, driveGet, unreachable, type DriveCredential } from './api.ts';
-import { getFile, importProblem, type DriveFile } from './drive.ts';
+import { getMedia, type DriveFile } from './drive.ts';
 
 /**
  * Copies a Drive file to disk. It is requested in parts and every part is
@@ -34,10 +34,7 @@ export async function transferDriveFile(
   const partial = `${target}.part`;
   // A file that was replaced in Drive meanwhile does not match its checksum and is fetched once more.
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const file = await getFile(credential, reference, signal);
-    const problem = file.size === undefined ? 'İndirilebilir bir dosya değil' : importProblem(file);
-    if (problem !== null) throw new HttpError(422, 'drive_file_unusable', `Drive’dan alınamadı: ${problem.toLocaleLowerCase('tr')}.`);
-    const size = Number(file.size);
+    const { file, size } = await getMedia(credential, reference, signal);
     await receive(credential, file, size, partial, { signal, onProgress });
     if (await matchesChecksum(partial, file, signal)) {
       await putInPlace(partial, target);

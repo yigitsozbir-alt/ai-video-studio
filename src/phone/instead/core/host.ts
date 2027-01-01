@@ -1,9 +1,16 @@
 import type { HOST as server } from '../../../core/host.ts';
+import { isInClaude } from '../../capability.ts';
 
 /** What is different when the phone does all the work itself. */
 export const HOST: typeof server = {
-  hasDrive: false,
+  /** Pages in Claude’s app reach nobody else. */
+  get hasDrive() {
+    return !isInClaude();
+  },
+  hasGoogleAccounts: false,
   hearsWords: false,
+  // Claude watches all of it. With more, that alone would use up what a site may spend in a month.
+  mostFootage: 30,
   // Phones close pages in the background all the time, which says nothing about the work.
   attempts: 6,
   words: {
@@ -17,5 +24,6 @@ export const HOST: typeof server = {
     exportFailed: 'Video oluşturulamadı. Yeniden deneyin.',
     preparationInterrupted: 'Bu dosya hazırlanırken sayfa birkaç kez kapandı.',
     listeningOff: 'Bu cihazda konuşma tanıma kullanılamıyor.',
+    googleUnreachable: 'Google Drive’a ulaşılamadı. İnternet bağlantınızı kontrol edip yeniden deneyin.',
   },
 };

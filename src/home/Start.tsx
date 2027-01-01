@@ -65,8 +65,8 @@ export function Start() {
     setFailure(null);
     try {
       const production = await createProduction();
-      production.library.add(files);
-      if (isReady) void production.start(false);
+      // Whoever chose too many may want to choose again.
+      if (production.add(files) && isReady) void production.start(false);
       goTo(production.projectId);
     } catch (error) {
       setFailure({ message: messageOf(error), detail: detailOf(error) });

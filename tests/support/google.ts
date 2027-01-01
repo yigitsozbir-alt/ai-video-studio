@@ -4,8 +4,9 @@ import type { AddressInfo } from 'node:net';
 
 /**
  * Stands in for Google in the tests: the parts of the Drive API and of the
- * OAuth server that the app uses. Error bodies are copied from real replies.
- * It records every request, so tests can prove that Drive is only ever read.
+ * OAuth server that the app uses, and the pages that everybody can open without
+ * a key. Error bodies are copied from real replies. It records every request,
+ * so tests can prove that Drive is only ever read.
  */
 
 export const FOLDER = 'application/vnd.google-apps.folder';
@@ -41,11 +42,17 @@ export interface FakeRequest {
 interface Fault {
   /** Applies to requests whose path contains this text. */
   path: string;
+  /** Applies to all methods when missing. */
+  method?: string;
   times: number;
   /** Cut the connection after this many bytes, or answer with an error. */
   dropAfter?: number;
+  /** There is no answer at all. */
+  isSilent?: boolean;
   status?: number;
   reason?: string;
+  /** Where a browser is sent instead. */
+  location?: string;
 }
 
 /** Google serves thumbnails from another host, whatever the address of the API is. */
@@ -80,6 +87,8 @@ export class FakeGoogle {
     this.#origin = `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}`;
     return {
       GOOGLE_API_URL: this.#origin,
+      GOOGLE_DRIVE_URL: this.#origin,
+      GOOGLE_DOWNLOAD_URL: this.#origin,
       GOOGLE_TOKEN_URL: this.#origin,
       GOOGLE_SIGN_IN_URL: this.#origin,
       GOOGLE_API_KEY: API_KEY,
@@ -87,6 +96,10 @@ export class FakeGoogle {
       GOOGLE_CLIENT_SECRET: CLIENT.secret,
       GOOGLE_RETRY_DELAY: '5',
     };
+  }
+
+  get url(): string {
+    return this.#origin;
   }
 
   async stop(): Promise<void> {
@@ -134,8 +147,15 @@ export class FakeGoogle {
     const query = Object.fromEntries(url.searchParams);
     this.requests.push({ method: request.method ?? '', path: url.pathname, query, headers: request.headers, body });
 
-    const fault = this.faults.find(({ path, times }) => times > 0 && `${url.pathname}${url.search}`.includes(path));
+    const fault = this.faults.find(
+      ({ path, method = request.method, times }) => times > 0 && method === request.method && `${url.pathname}${url.search}`.includes(path),
+    );
     if (fault) fault.times -= 1;
+    if (fault?.isSilent) {
+      response.destroy();
+      return;
+    }
+    if (['/download', '/embeddedfolderview'].includes(url.pathname)) return this.#showOpenly(request, response, url, fault);
     if (fault?.status) {
       return apiError(response, fault.status, fault.reason ?? 'backendError', 'Simulated failure');
     }
@@ -186,7 +206,7 @@ export class FakeGoogle {
     if (path === 'drives') return json(response, 200, { drives: this.drives });
     if (path === 'files') return this.#list(response, query, isSignedIn, request);
     const file = this.files.get(path.replace(/^files\//, ''));
-    if (!file || !this.#canRead(file, isSignedIn, request)) {
+    if (!file || !this.#canRead(file, isSignedIn, keysOf(request))) {
       return apiError(response, 404, 'notFound', `File not found: ${path.replace(/^files\//, '')}.`);
     }
     if (query.alt !== 'media') return json(response, 200, this.#describe(file));
@@ -196,11 +216,36 @@ export class FakeGoogle {
     return this.#send(request, response, file.content ?? Buffer.alloc(0), fault?.dropAfter);
   }
 
-  #canRead(file: FakeFile, isSignedIn: boolean, request: IncomingMessage): boolean {
+  /** What browsers get. Errors do not say that other sites may read them, so the script of a page cannot tell them apart. */
+  #showOpenly(request: IncomingMessage, response: ServerResponse, url: URL, fault: Fault | undefined): void {
+    if (request.method === 'OPTIONS') {
+      response.writeHead(200, { ...FOR_ALL, 'Access-Control-Allow-Methods': 'GET,HEAD,OPTIONS', 'Access-Control-Allow-Headers': 'Range' }).end();
+      return;
+    }
+    const page = (status: number, html: string) => response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...(fault?.location && { Location: fault.location }) }).end(html);
+    const id = url.searchParams.get('id') ?? '';
+    const file = this.files.get(id);
+    if (fault?.status) return void page(fault.status, '<html><title>Error</title></html>');
+    if (!file || !this.#canRead(file, false, [`${id}/${url.searchParams.get('resourcekey')}`])) return void page(404, '<html><title>Error 404 (Not Found)!!1</title></html>');
+    if (url.pathname === '/embeddedfolderview') {
+      if (file.mimeType !== FOLDER) return void page(404, '<html><title>Error 404 (Not Found)!!1</title></html>');
+      if (fault?.reason === 'page') return void page(200, '<html><script>show([])</script></html>');
+      return void page(200, folderPage(file, [...this.files.values()].filter(({ parent, trashed }) => parent === id && !trashed)));
+    }
+    if (!file.content) return void page(404, '<html><title>Error 404 (Not Found)!!1</title></html>');
+    if (file.canDownload === false || fault?.reason === 'page') return void page(200, '<html><title>Google Drive - Quota exceeded</title></html>');
+    this.#send(request, response, file.content, fault?.dropAfter, {
+      ...FOR_ALL,
+      // Google sends the letters as they are, although headers are not made for that.
+      'Content-Disposition': Buffer.from(`attachment; filename="${file.name}"`, 'utf8').toString('latin1'),
+      'Last-Modified': new Date(file.modifiedTime ?? '2026-12-01T10:00:00.000Z').toUTCString(),
+    });
+  }
+
+  #canRead(file: FakeFile, isSignedIn: boolean, keys: string[]): boolean {
     if (isSignedIn) return true;
     for (let item: FakeFile | undefined = file; item; item = this.files.get(item.parent ?? '')) {
       if (!item.isPublic) continue;
-      const keys = String(request.headers['x-goog-drive-resource-keys'] ?? '').split(',');
       return item.resourceKey === undefined || keys.includes(`${item.id}/${item.resourceKey}`);
     }
     return false;
@@ -235,7 +280,7 @@ export class FakeGoogle {
     const types = [...q.matchAll(/mimeType (=|contains) '([^']+)'/g)].map((match) => ({ exact: match[1] === '=', type: match[2]! }));
     if (parent && parent !== 'root') {
       const folder = this.files.get(parent);
-      if (!folder || !this.#canRead(folder, isSignedIn, request)) {
+      if (!folder || !this.#canRead(folder, isSignedIn, keysOf(request))) {
         return apiError(response, 404, 'notFound', 'File not found: .');
       }
     }
@@ -263,15 +308,16 @@ export class FakeGoogle {
     });
   }
 
-  #send(request: IncomingMessage, response: ServerResponse, content: Buffer, dropAfter: number | undefined): void {
-    const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? '');
+  #send(request: IncomingMessage, response: ServerResponse, content: Buffer, dropAfter: number | undefined, headers: Record<string, string> = {}): void {
+    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
     const start = Number(range?.[1] ?? 0);
-    const end = Math.min(Number(range?.[2] ?? content.length - 1), content.length - 1);
+    const end = Math.min(Number(range?.[2] || content.length - 1), content.length - 1);
     if (start > end) {
       response.writeHead(416, { 'Content-Range': `bytes */${content.length}` }).end();
       return;
     }
     response.writeHead(range ? 206 : 200, {
+      ...headers,
       'Content-Type': 'application/octet-stream',
       'Content-Length': end + 1 - start,
       ...(range && { 'Content-Range': `bytes ${start}-${end}/${content.length}` }),
@@ -335,6 +381,25 @@ export class FakeGoogle {
     this.#refreshTokens.add(refreshToken);
     json(response, 200, { ...issued, refresh_token: refreshToken, scope: code.scope });
   }
+}
+
+/** Google lets the scripts of all pages read the files that everybody may see. */
+const FOR_ALL = { 'Access-Control-Allow-Origin': '*' };
+
+const keysOf = ({ headers }: IncomingMessage) => String(headers['x-goog-drive-resource-keys'] ?? '').split(',');
+
+const escaped = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll("'", '&#39;');
+
+/** How Google shows a folder to those who have the link, without what nobody needs. */
+function folderPage(folder: FakeFile, entries: FakeFile[]): string {
+  const linkTo = ({ id, name, mimeType, resourceKey }: FakeFile) => {
+    const key = resourceKey ? `&amp;resourcekey=${resourceKey}` : '';
+    const symbol = `<img src="https://drive-thirdparty.googleusercontent.com/16/type/${mimeType}" alt="">`;
+    if (mimeType === FOLDER) return `<a href="https://drive.google.com/drive/folders/${id}?usp=drive_web${key}">\n${symbol}\n${escaped(name)}\n</a>`;
+    if (mimeType.startsWith('application/vnd.google-apps.')) return `<a href="https://docs.google.com/document/d/${id}/edit">\n${escaped(name)}\n</a>`;
+    return `<a href="https://drive.google.com/file/d/${id}/view?usp=drive_web${key}">\n${symbol}\n${escaped(name)}\n</a>`;
+  };
+  return `<html>\n<head><title>${escaped(folder.name)}</title></head>\n<body>\n<div>\n${entries.map(linkTo).join('\n')}\n</div>\n</body>\n</html>`;
 }
 
 function json(response: ServerResponse, status: number, body: unknown): void {
