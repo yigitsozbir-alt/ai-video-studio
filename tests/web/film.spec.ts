@@ -123,6 +123,34 @@ test('says what is wrong with a file and works with the others', async ({ page, 
   await expect(page.getByText('0:03')).toBeVisible();
 });
 
+test('makes its film although every second decoder fails', async ({ page, phone }) => {
+  // Safari on a busy Mac did this to a video with which nothing was wrong.
+  phone.inject(() => {
+    let made = 0;
+    window.VideoDecoder = new Proxy(VideoDecoder, {
+      construct(Usual, [init]: [VideoDecoderInit]) {
+        const decoder = new Usual(init);
+        made += 1;
+        if (made % 2 === 1) {
+          decoder.decode = () => {
+            decoder.close();
+            init.error(new DOMException('Decoder failure', 'EncodingError'));
+          };
+        }
+        return decoder;
+      },
+    });
+  }, null);
+  phone.script = { turn: ({ number }) => (number === 1 ? [compose, submit()] : [FINISH]) };
+  await page.goto('/');
+  await wishFor(page).fill('Kısa ve sakin bir film olsun.');
+  await choose(button(page, 'Videoyu hazırla'), await footageFor(phone));
+  await projectOf(page);
+  await expect(titleOf(page)).toBeVisible({ timeout: 150_000 });
+  expect(phone.turns[0]!.text).toContain('iki.mp4');
+  expect(await readFrames(await save(page, phone))).toEqual([...range(1, 15, 30), ...range(2, 30, 30), ...range(1, 60, 30)]);
+});
+
 test('does not promise a film where Claude cannot be asked', async ({ page, phone, problems }) => {
   phone.isInClaude = false;
   await page.goto('/');

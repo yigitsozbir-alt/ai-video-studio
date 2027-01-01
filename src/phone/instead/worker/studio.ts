@@ -9,6 +9,7 @@ import type * as server from '../../../worker/studio.ts';
 import { addressOf } from '../../addresses.ts';
 import { disk, toBytes } from '../../disk/disk.ts';
 import { inForeground } from '../../foreground.ts';
+import { setTimeout as sleep } from '../../node/timers.ts';
 
 export type { PictureFiles, Studio } from '../../../worker/studio.ts';
 
@@ -22,8 +23,9 @@ const STANDARD = 23;
 const CACHE = 256 * 2 ** 20;
 /** Stills that are drawn before the first of them is given back. */
 const STILLS = 12;
-/** How often something is drawn before it counts as failed. */
-const ATTEMPTS = 2;
+/** How often something is drawn before it counts as failed, and milliseconds before the next time. */
+const ATTEMPTS = 3;
+const PAUSE = 1000;
 
 const View: ComponentType<SceneProps> = SceneView;
 
@@ -72,6 +74,7 @@ export const openStudio: typeof server.openStudio = async ({ files, signal, onPr
         signal.throwIfAborted();
         if (attempt === ATTEMPTS) throw error;
         console.warn('Could not draw, trying again:', error);
+        await sleep(attempt * PAUSE, undefined, { signal });
       }
     }
   };

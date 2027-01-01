@@ -1,5 +1,7 @@
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import type { VideoSample } from 'mediabunny';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { picturesAt, samplesOf } from '../../../src/phone/media/open.ts';
 import { Resampler } from '../../../src/phone/media/resampler.ts';
 import { Stretcher } from '../../../src/phone/media/stretch.ts';
 
@@ -86,5 +88,77 @@ describe('another speed', () => {
       }),
       { numRuns: 25 },
     );
+  });
+});
+
+describe('decoders that fail', () => {
+  /** A video with ten pictures a second. Its decoders break when they come to one of these seconds for the first time, or every time. */
+  class Footage {
+    readonly #breaks: number[];
+    readonly #isBroken: boolean;
+    opened = 0;
+    closed = 0;
+
+    constructor(breaks: number[], isBroken = false) {
+      this.#breaks = [...breaks];
+      this.#isBroken = isBroken;
+    }
+
+    #picture(timestamp: number): VideoSample {
+      if (this.#breaks.includes(timestamp)) {
+        if (!this.#isBroken) this.#breaks.splice(this.#breaks.indexOf(timestamp), 1);
+        throw new DOMException('Decoder failure', 'EncodingError');
+      }
+      const close = () => {
+        this.closed += 1;
+      };
+      return { timestamp, close } as VideoSample;
+    }
+
+    async *samples(from = 0, until = Number.POSITIVE_INFINITY) {
+      this.opened += 1;
+      for (let at = Math.floor(from * 10); at < 10 && at / 10 < until; at += 1) yield this.#picture(at / 10);
+    }
+
+    async *samplesAtTimestamps(seconds: number[]) {
+      this.opened += 1;
+      for (const second of seconds) yield second < 0 ? null : this.#picture(second);
+    }
+  }
+
+  const read = async (pictures: AsyncIterable<VideoSample | null>) => {
+    const seconds: Array<number | null> = [];
+    for await (const picture of pictures) seconds.push(picture?.timestamp ?? null);
+    return seconds;
+  };
+  const all = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 500 });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('do not cost a video its pictures', async () => {
+    const footage = new Footage([0, 0.3, 0.9]);
+    expect(await read(samplesOf(footage))).toEqual(all);
+    expect(footage.opened).toBe(4);
+    // What is read a second time is given back at once.
+    expect(footage.closed).toBe(2);
+  });
+
+  it('do not cost it the few that are wanted', async () => {
+    const footage = new Footage([0.5, 0.2, 0.7]);
+    expect(await read(picturesAt(footage, [0.5, -1, 0.2, 0.2, 0.7]))).toEqual([0.5, null, 0.2, 0.2, 0.7]);
+    expect(footage.opened).toBe(4);
+  });
+
+  it('are not asked for ever', async () => {
+    const pictures = [picturesAt(new Footage([0.2], true), [0.1, 0.2]), samplesOf(new Footage([0.2], true))];
+    for (const broken of pictures) await expect(read(broken)).rejects.toThrow('Decoder failure');
+    expect(console.warn).toHaveBeenCalledTimes(6);
   });
 });

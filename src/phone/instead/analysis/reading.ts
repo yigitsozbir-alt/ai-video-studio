@@ -2,7 +2,7 @@ import { EncodedPacketSink, VideoSampleSink, type VideoSample } from 'mediabunny
 import type * as server from '../../../analysis/reading.ts';
 import { disk, toBlob } from '../../disk/disk.ts';
 import type { Size } from '../../media/canvas.ts';
-import { openMedia, samplesOf } from '../../media/open.ts';
+import { openMedia, picturesAt, samplesOf } from '../../media/open.ts';
 import { soundOf } from '../../media/sound.ts';
 import { open } from '../../node/fs.ts';
 
@@ -146,7 +146,7 @@ export const everySecond: typeof server.everySecond = async function* ({ file, m
       const key = (await packets.getKeyPacket(second, { metadataOnly: true }))?.timestamp ?? first;
       times.push(second - key < NEAR ? key : second);
     }
-    for await (const picture of new VideoSampleSink(video).samplesAtTimestamps(times)) {
+    for await (const picture of picturesAt(new VideoSampleSink(video), times)) {
       if (!picture) continue;
       sheet.add(picture);
       picture.close();

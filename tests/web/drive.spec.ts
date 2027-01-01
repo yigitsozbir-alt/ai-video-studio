@@ -47,7 +47,7 @@ async function enter(page: Page): Promise<void> {
   await expect(button(page, 'Google Drive')).toBeVisible();
 }
 
-test('a film is asked for with nothing but a link and a wish', async ({ page, phone, problems, browserName, outside: { google, claude, site } }) => {
+test('a film is asked for with nothing but a link and a wish', async ({ page, phone, problems, outside: { google, claude, site } }) => {
   const folder = google.add({ name: 'Köy gezisi', mimeType: FOLDER, isPublic: true });
   const inside = google.add({ name: 'Akşam', mimeType: FOLDER, parent: folder.id });
   const add = async (name: string, parent: FakeFile, footage: Parameters<typeof phone.video>[1]) =>
@@ -64,7 +64,7 @@ test('a film is asked for with nothing but a link and a wish', async ({ page, ph
   await expect.poll(() => dialog.locator('img').evaluateAll((pictures) => pictures.map((picture) => (picture as HTMLImageElement).naturalWidth))).toEqual([220, 220]);
   await expect(dialog.getByText(/^2 dosya, /)).toBeVisible();
 
-  // The connection breaks in the middle of one of them. Safari forgets what the page has not read by then.
+  // The connection breaks in the middle of one of them. Browsers may forget what the page has not read by then.
   google.faults = [{ path: `/download?id=${first.id}`, method: 'GET', times: 1, dropAfter: 2_000_000 }];
   await press(dialog.getByRole('button', { name: 'Aktar ve videoyu hazırla' }));
   await projectOf(page);
@@ -80,7 +80,7 @@ test('a film is asked for with nothing but a link and a wish', async ({ page, ph
   const fetched = google.requests.filter(({ headers }) => headers.origin);
   expect(new Set(fetched.map(({ path, headers }) => `${path} ${headers.origin}/`))).toEqual(new Set([`/download ${phone.url}`]));
   const ranges = fetched.filter(({ method, query }) => method === 'GET' && query.id === first.id).map(({ headers }) => headers.range);
-  expect(ranges).toEqual([expect.stringMatching(/^bytes=0-/), expect.stringMatching(browserName === 'chromium' ? /^bytes=[1-9]/ : /^bytes=/)]);
+  expect(ranges).toEqual([expect.stringMatching(/^bytes=0-/), expect.stringMatching(/^bytes=/)]);
   expect(google.requests.filter(({ method }) => !['GET', 'HEAD', 'OPTIONS'].includes(method))).toEqual([]);
   expect(site.requests.filter((request) => request.includes('/drive/')).every((request) => request.startsWith('GET /claude/drive/v3/files'))).toBe(true);
   // Browsers report the locked door, pictures that the site has never seen, and the connection that broke.

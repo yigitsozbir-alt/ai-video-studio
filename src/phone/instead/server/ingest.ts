@@ -1,4 +1,4 @@
-import { EncodedPacketSink, VideoSampleSink, type InputAudioTrack, type InputVideoTrack } from 'mediabunny';
+import { EncodedPacketSink, VideoSampleSink, type InputAudioTrack, type InputVideoTrack, type VideoSample } from 'mediabunny';
 import type * as server from '../../../server/ingest.ts';
 import type { QuarterTurns } from '../../../core/asset.ts';
 import { HttpError } from '../../../server/errors.ts';
@@ -22,7 +22,7 @@ import {
 import { awake } from '../../awake.ts';
 import { disk, toBlob, toBytes, type Contents } from '../../disk/disk.ts';
 import { drawTurned, onCanvas, within, type Context, type Size } from '../../media/canvas.ts';
-import { openMedia, type Media } from '../../media/open.ts';
+import { openMedia, picturesAt, type Media } from '../../media/open.ts';
 import { isSeeThrough, openPhoto, photoType } from '../../media/photo.ts';
 import { soundOf } from '../../media/sound.ts';
 import { turnedNote } from '../../media/turn.ts';
@@ -145,11 +145,15 @@ async function frameRateOf(video: InputVideoTrack): Promise<number> {
 
 const asJpeg = (canvas: OffscreenCanvas, quality: number): Promise<Blob> => canvas.convertToBlob({ type: 'image/jpeg', quality });
 
+async function pictureAt(video: InputVideoTrack, second: number): Promise<VideoSample | null> {
+  for await (const picture of picturesAt(new VideoSampleSink(video), [second])) return picture;
+  return null;
+}
+
 function drawCover(video: InputVideoTrack, size: Size, duration: number): Promise<Blob> {
   const cover = within(size, COVER_LONG_SIDE);
   return onCanvas(cover, async (context, canvas) => {
-    const sink = new VideoSampleSink(video);
-    const picture = (await sink.getSample(coverSecond(duration))) ?? (await sink.getSample(await video.getFirstTimestamp()));
+    const picture = (await pictureAt(video, coverSecond(duration))) ?? (await pictureAt(video, await video.getFirstTimestamp()));
     if (!picture) throw unreadable();
     picture.draw(context, 0, 0, cover.width, cover.height);
     picture.close();
@@ -173,7 +177,7 @@ function drawStrip(video: InputVideoTrack, size: Size, duration: number, signal:
       times.push(key?.timestamp ?? first);
     }
     let index = 0;
-    for await (const picture of new VideoSampleSink(video).samplesAtTimestamps(times)) {
+    for await (const picture of picturesAt(new VideoSampleSink(video), times)) {
       picture?.draw(context, (index % columns) * cell.width, Math.floor(index / columns) * cell.height, cell.width, cell.height);
       picture?.close();
       signal?.throwIfAborted();

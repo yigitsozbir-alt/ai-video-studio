@@ -26,31 +26,17 @@ export async function openMedia(contents: Blob): Promise<Media> {
 const TRIES = 4;
 const PAUSE = 1000;
 
-interface Sink<Sample> {
-  samples(from?: number, until?: number): AsyncGenerator<Sample, void, unknown>;
-}
-
 /**
- * Everything between two seconds, in order. Each sample has to be closed.
- *
- * Phones take the decoder away while the page is in the background. Then this
- * goes on where it stopped.
+ * Everything that `read` gives. Browsers have few decoders, now and then one of
+ * them fails for no reason, and phones take them away while the page is in the
+ * background. So `read` is called again after a failure, and has to go on where
+ * it stopped.
  */
-export async function* samplesOf<Sample extends VideoSample | AudioSample>(
-  sink: Sink<Sample>,
-  from = 0,
-  until = Number.POSITIVE_INFINITY,
-): AsyncGenerator<Sample, void, undefined> {
-  let last = Number.NEGATIVE_INFINITY;
+async function* persistently<Sample>(read: () => AsyncGenerator<Sample, void, undefined>): AsyncGenerator<Sample, void, undefined> {
   let failures = 0;
   for (;;) {
     try {
-      for await (const sample of sink.samples(Math.max(from, last), until)) {
-        if (sample.timestamp <= last) {
-          sample.close();
-          continue;
-        }
-        last = sample.timestamp;
+      for await (const sample of read()) {
         failures = 0;
         yield sample;
       }
@@ -58,8 +44,46 @@ export async function* samplesOf<Sample extends VideoSample | AudioSample>(
     } catch (error) {
       failures += 1;
       if (failures >= TRIES) throw error;
-      console.warn(`Reading stopped after second ${last}:`, error);
+      console.warn('Reading stopped in the middle of a file, so it goes on in a moment:', error);
       await sleep(PAUSE);
     }
   }
+}
+
+interface Range<Sample> {
+  samples(from?: number, until?: number): AsyncGenerator<Sample, void, unknown>;
+}
+
+/** Everything between two seconds, in order. Each sample has to be closed. */
+export function samplesOf<Sample extends VideoSample | AudioSample>(
+  sink: Range<Sample>,
+  from = 0,
+  until = Number.POSITIVE_INFINITY,
+): AsyncGenerator<Sample, void, undefined> {
+  let last = Number.NEGATIVE_INFINITY;
+  return persistently(async function* () {
+    for await (const sample of sink.samples(Math.max(from, last), until)) {
+      if (sample.timestamp <= last) {
+        sample.close();
+        continue;
+      }
+      last = sample.timestamp;
+      yield sample;
+    }
+  });
+}
+
+interface Places<Sample> {
+  samplesAtTimestamps(seconds: number[]): AsyncGenerator<Sample | null, void, unknown>;
+}
+
+/** The pictures at these seconds, and null where there is none. Each has to be closed. */
+export function picturesAt<Sample extends VideoSample>(sink: Places<Sample>, seconds: readonly number[]): AsyncGenerator<Sample | null, void, undefined> {
+  let given = 0;
+  return persistently(async function* () {
+    for await (const sample of sink.samplesAtTimestamps(seconds.slice(given))) {
+      given += 1;
+      yield sample;
+    }
+  });
 }

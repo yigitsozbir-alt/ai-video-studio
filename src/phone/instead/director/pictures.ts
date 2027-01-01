@@ -6,7 +6,7 @@ import type { RawPicture } from '../../../director/pictures.ts';
 import { disk, toBlob } from '../../disk/disk.ts';
 import { inForeground } from '../../foreground.ts';
 import { drawTurned, onCanvas, type Context, type Size } from '../../media/canvas.ts';
-import { openMedia } from '../../media/open.ts';
+import { openMedia, picturesAt } from '../../media/open.ts';
 import { openPhoto, photoType } from '../../media/photo.ts';
 
 /** What the director does with pictures, done by the browser. */
@@ -62,7 +62,7 @@ async function readVideo(file: string, together: Wish[]): Promise<void> {
     const start = await video.getFirstTimestamp();
     const times = together.map(({ second }) => Math.max(second, start));
     // After the end this gives the last picture.
-    for await (const sample of new VideoSampleSink(video).samplesAtTimestamps(times)) {
+    for await (const sample of picturesAt(new VideoSampleSink(video), times)) {
       const wish = together[0]!;
       if (!sample) throw new Error(`There is no picture at second ${wish.second} of ${file}`);
       try {
